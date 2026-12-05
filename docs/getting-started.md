@@ -121,22 +121,36 @@ the first queued handoff. The preview does not execute anything.
 
 ### Local llama.cpp
 
-You need a `llama-server` binary and a GGUF model.
+You can let the app install llama.cpp and download a model.
 
-```bash
-git clone https://github.com/ggml-org/llama.cpp
-cmake -B llama.cpp/build -S llama.cpp
-cmake --build llama.cpp/build --config Release -t llama-server
-```
+1. Open **Settings → Local llama.cpp**.
+2. Accept the detected acceleration variant (CPU, Vulkan, CUDA, ROCm, or Metal)
+   and press **Download llama.cpp**.
+3. Press **Browse Hugging Face models**, search for a GGUF repository, choose a
+   quantization, and download it.
+4. Press **Start** to load the model.
+5. Return to the queue and run a handoff.
 
-In **Settings → Local llama.cpp**:
+The managed binary is stored under `data/tools/llama.cpp/`. Models are stored
+under the configured models folder (`models/hf/<author>/<repo>/` by default).
 
-1. Point **llama-server binary** at the built binary.
-2. Scan for models and choose a `.gguf` file.
-3. Start the model from the status card.
-4. Return to the queue and run a handoff.
+You can still build llama.cpp yourself and point the binary field at
+`llama-server`, or place an existing `.gguf` file in the models folder and press
+**Scan models**.
 
 The model stays warm between runs until you stop it or the app exits.
+
+### Local API
+
+If you already run LM Studio, Ollama, vLLM, or another OpenAI-compatible
+server, choose **Local API** instead:
+
+1. Set the base URL, for example `http://127.0.0.1:1234`.
+2. Press **Load models** and choose an id, or type it manually.
+3. Optionally add an API key.
+4. Start running handoffs.
+
+The app does not manage that server's process or models.
 
 ## Next steps
 

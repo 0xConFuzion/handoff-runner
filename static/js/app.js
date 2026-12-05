@@ -30,6 +30,7 @@ const ICONS = {
   folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
 };
 
 const TERM_MAX = 4000;
@@ -43,6 +44,11 @@ const S = {
   llama: {},
   llamaLastLog: '',
   sandbox: { available: true },
+  gpu: {},
+  installer: {},
+  installOptions: null,
+  modelDownload: {},
+  hf: { query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
   version: '',
   paths: {},
   system: null,
@@ -56,6 +62,7 @@ const S = {
   opencodeAuth: [],
   opencodeTotal: 0,
   ggufModels: [],
+  apiModels: [],
   tab: 'queue',
   dragFilename: null,
   es: null,
@@ -194,6 +201,7 @@ function engineLabelFrom(value) {
   if (value === 'opencode') return 'OpenCode';
   if (value === 'cli') return 'Custom CLI';
   if (value === 'local') return 'llama.cpp';
+  if (value === 'api') return 'Local API';
   return value;
 }
 
@@ -203,6 +211,7 @@ function runEngineLabel(run) {
   const template = run.command_template || '';
   if (template.startsWith('OpenCode')) return 'OpenCode';
   if (template.startsWith('llama.cpp')) return 'llama.cpp';
+  if (template.startsWith('Local API')) return 'Local API';
   return 'Custom CLI';
 }
 
@@ -348,6 +357,10 @@ function applyTab(tab, push = true) {
     loadOpenCodeModels(false);
     loadGgufModels(false);
     loadSystem();
+    loadLlamaInstallOptions(false);
+    renderApiMeta();
+    renderLlamaInstaller();
+    renderModelDownload(S.modelDownload);
   }
   if (tab === 'queue') refreshFilesQuiet();
   if (tab === 'runner') {
@@ -453,6 +466,10 @@ function renderEngineCard() {
     name = 'Custom CLI';
     model = S.settings.command_template || 'No command set';
     hint = 'Any command template you like.';
+  } else if (engine === 'api') {
+    name = 'Local API';
+    model = S.settings.api_model || 'No model selected';
+    hint = S.settings.api_base_url ? 'OpenAI-compatible server · ' + S.settings.api_base_url : 'Set a base URL in Settings.';
   }
 
   if (S.settings.plan_then_code) hint += ' Plan → code mode is on.';
@@ -1237,6 +1254,14 @@ function connectEvents() {
     S.llamaLastLog = data.text;
     renderLlama();
   });
+
+  source.addEventListener('llama_install', (event) => {
+    renderInstallerState(JSON.parse(event.data));
+  });
+
+  source.addEventListener('model_download', (event) => {
+    renderModelDownload(JSON.parse(event.data));
+  });
 }
 
 function applyRunnerSnapshot(data, rebuild) {
@@ -1285,6 +1310,13 @@ async function loadHistory(force = false) {
   } catch (error) {
     if (force) toast(error.message, 'error');
   }
+}
+
+function historySubtitle(run) {
+  const engine = runEngineLabel(run);
+  const command = String(run.command_template || '');
+  if (command && !command.startsWith(engine)) return engine + ' · ' + command;
+  return command || engine;
 }
 
 function historyMatches(run, filter) {
@@ -1389,7 +1421,7 @@ function renderHistory() {
         '<span class="pill is-' + esc(run.status) + '">' + esc(run.status) + '</span>' +
         '<div class="history-title-wrap">' +
           '<div class="history-title">Run #' + run.id + ' <span>· ' + run.total_items + ' file' + (run.total_items === 1 ? '' : 's') + '</span></div>' +
-          '<div class="history-sub">' + esc(runEngineLabel(run)) + (run.command_template ? ' · ' + esc(run.command_template) : '') + '</div>' +
+          '<div class="history-sub">' + esc(historySubtitle(run)) + '</div>' +
         '</div>' +
       '</div>' +
       '<div class="history-meta">' + esc(runDate(run.started_at)) + ' · ' + formatDuration(durationOf(run)) + '</div>' +
@@ -1586,11 +1618,19 @@ function populateSettings(force = false) {
     if (element.type === 'checkbox') element.checked = Boolean(value);
     else element.value = value == null ? '' : value;
   });
+  const apiKey = form.elements.api_key;
+  if (apiKey) {
+    apiKey.value = '';
+    apiKey.placeholder = S.settings.api_key_set ? 'Saved key — leave blank to keep' : 'Optional bearer token';
+  }
   setEngineUI(S.settings.engine || 'opencode');
   renderCliPresets();
   renderOpenCodeMeta();
   renderLlama();
   renderSettingsSafety();
+  renderApiMeta();
+  renderLlamaInstaller();
+  renderModelDownload();
   updateEnginePanels();
   S.settingsPopulated = true;
   setDirty(false);
@@ -1870,6 +1910,544 @@ function renderLlama() {
   if (startButton) startButton.disabled = busy;
   const stopButton = $('#llamaStopBtn');
   if (stopButton) stopButton.disabled = !busy;
+}
+
+/* -- local API ----------------------------------------------------------- */
+function renderApiMeta() {
+  const meta = $('#apiModelMeta');
+  if (meta) meta.textContent = S.apiModels.length ? S.apiModels.length + ' models' : '';
+  const note = $('#apiNote');
+  if (!note) return;
+  if (S.apiModels.length) {
+    note.textContent = 'Found ' + S.apiModels.length + ' model' + (S.apiModels.length === 1 ? '' : 's') + ' on ' + (S.settings.api_base_url || 'the local API') + '.';
+  } else if (S.settings.api_key_set) {
+    note.textContent = 'A server-side API key is saved. Enter a base URL and load models.';
+  } else {
+    note.textContent = 'Enter a base URL and load models, or type a model id manually.';
+  }
+}
+
+async function loadApiModels() {
+  const form = $('#settingsForm');
+  const button = $('#apiRefresh');
+  if (!form) return;
+  const base = form.elements.api_base_url.value.trim();
+  const key = form.elements.api_key.value;
+  if (!base) {
+    toast('Set the Local API base URL first.', 'info');
+    return;
+  }
+  setPending(button, true, 'Loading…');
+  try {
+    const data = await api('/api/localapi/models', { method: 'POST', body: { base_url: base, api_key: key } });
+    S.apiModels = data.models || [];
+    const datalist = $('#apiModels');
+    if (datalist) {
+      datalist.innerHTML = S.apiModels
+        .map((model) => '<option value="' + esc(model.id) + '">' + esc(model.name || model.id) + '</option>')
+        .join('');
+    }
+    if (S.apiModels.length && !form.elements.api_model.value.trim()) {
+      form.elements.api_model.value = S.apiModels[0].id;
+      setDirty(true);
+    }
+    renderApiMeta();
+    toast(S.apiModels.length + ' model' + (S.apiModels.length === 1 ? '' : 's') + ' loaded.', 'success');
+  } catch (error) {
+    S.apiModels = [];
+    renderApiMeta();
+    toast(error.message, 'error');
+  } finally {
+    setPending(button, false);
+  }
+}
+
+/* -- llama.cpp installer ------------------------------------------------- */
+function platformText() {
+  const gpu = S.gpu || {};
+  const bits = [];
+  if (gpu.platform) bits.push((gpu.platform.os || '') + ' ' + (gpu.platform.arch || ''));
+  if (gpu.name) bits.push(gpu.name.split('\n')[0]);
+  if (gpu.vram_mb) bits.push(Math.round(gpu.vram_mb / 1024) + ' GB VRAM');
+  if (gpu.vulkan) bits.push('Vulkan');
+  if (gpu.rocm) bits.push('ROCm');
+  return bits.filter(Boolean).join(' · ');
+}
+
+function formatSpeed(bytes) {
+  const value = Number(bytes) || 0;
+  if (!value) return '';
+  return ' · ' + formatBytes(value) + '/s';
+}
+
+function variantLabel(value) {
+  const found = (S.installOptions && S.installOptions.variants || []).find((variant) => variant.id === value);
+  if (found) return found.label;
+  const fallback = { cpu: 'CPU', vulkan: 'Vulkan', rocm: 'ROCm', metal: 'Metal', cuda12: 'CUDA 12.x', cuda13: 'CUDA 13.x', 'cuda12-bundled': 'CUDA 12.x + runtime', 'cuda13-bundled': 'CUDA 13.x + runtime' };
+  return fallback[value] || value || '';
+}
+
+function renderLlamaInstaller() {
+  const state = S.installer || {};
+  const options = S.installOptions;
+  const binary = (S.settings && S.settings.llama_binary) || '';
+  const dot = $('#llamaInstallDot');
+  const title = $('#llamaInstallTitle');
+  const line = $('#llamaInstallLine');
+  const meta = $('#llamaInstallMeta');
+  const select = $('#llamaVariant');
+  const installBtn = $('#llamaInstallBtn');
+  const cancelBtn = $('#llamaInstallCancel');
+  const progress = $('#llamaInstallProgress');
+  const fill = $('#llamaInstallProgressFill');
+  if (!title) return;
+
+  const active = ['resolving', 'downloading', 'extracting', 'verifying', 'cancelling'].includes(state.state);
+  const installed = Boolean(binary);
+  if (dot) dot.className = 'status-dot ' + (state.state === 'error' ? 'is-error' : active ? 'is-loading' : installed ? 'is-running' : '');
+  title.textContent = installed ? 'llama-server ready' : 'llama-server not found';
+  line.textContent = installed
+    ? binary + (S.settings.llama_variant ? ' · ' + variantLabel(S.settings.llama_variant) : '')
+    : 'Download a managed build, or point the binary field at an existing llama-server.';
+
+  if (select && options && options.variants) {
+    const current = select.value;
+    select.innerHTML = options.variants
+      .map((variant) => '<option value="' + esc(variant.id) + '">' +
+        esc(variant.label) + (variant.recommended ? ' · recommended' : '') +
+        ' · ' + formatBytes(variant.size) + '</option>')
+      .join('');
+    const recommended = options.variants.find((variant) => variant.recommended);
+    select.value = current && options.variants.some((variant) => variant.id === current)
+      ? current
+      : (recommended ? recommended.id : options.variants[0].id);
+  }
+
+  if (installBtn) {
+    installBtn.disabled = active || !options;
+    installBtn.textContent = active ? 'Installing…' : installed ? 'Update / reinstall' : 'Download llama.cpp';
+  }
+  if (cancelBtn) cancelBtn.hidden = !active;
+
+  if (progress && fill) {
+    const showProgress = active && (state.percent != null || state.state === 'downloading' || state.state === 'extracting');
+    progress.hidden = !showProgress;
+    fill.style.width = (state.percent || 0) + '%';
+  }
+  if (meta) {
+    if (state.state === 'error') meta.textContent = state.message || 'Install failed.';
+    else if (active) {
+      meta.textContent = (state.message || 'Working…') +
+        (state.percent != null ? ' · ' + state.percent + '%' : '') +
+        (state.bytes && state.total ? ' · ' + formatBytes(state.bytes) + ' / ' + formatBytes(state.total) : '') +
+        formatSpeed(state.speed);
+    } else if (options) {
+      const recommended = options.variants.find((variant) => variant.recommended);
+      meta.textContent = platformText() + ' · ' + options.tag +
+        (recommended ? ' · recommended ' + recommended.label + ' (' + formatBytes(recommended.size) + ')' : '');
+    } else {
+      meta.textContent = platformText() || 'Detecting platform and GPU…';
+    }
+  }
+}
+
+async function loadLlamaInstallOptions(force = false) {
+  try {
+    const data = await api('/api/llama/install-options' + (force ? '?refresh=1' : ''));
+    S.installOptions = data;
+    if (data.gpu) S.gpu = data.gpu;
+    renderLlamaInstaller();
+    return true;
+  } catch (error) {
+    const meta = $('#llamaInstallMeta');
+    if (meta) meta.textContent = error.message;
+    return false;
+  }
+}
+
+async function installLlama() {
+  const select = $('#llamaVariant');
+  if (!select || !select.value) {
+    toast('Choose a llama.cpp variant first.', 'info');
+    return;
+  }
+  try {
+    const data = await api('/api/llama/install', { method: 'POST', body: { variant: select.value } });
+    S.installer = data;
+    renderLlamaInstaller();
+    toast('Downloading llama.cpp…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function cancelLlamaInstall() {
+  try {
+    const data = await api('/api/llama/install/cancel', { method: 'POST' });
+    S.installer = data;
+    renderLlamaInstaller();
+    toast('Cancelling install…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function applyInstalledBinary(state) {
+  if (!state || state.state !== 'done' || !state.binary || S._installSeen === state.binary) return;
+  S._installSeen = state.binary;
+  const form = $('#settingsForm');
+  if (form) {
+    form.elements.llama_binary.value = state.binary;
+    form.elements.llama_gpu_layers.value = state.variant === 'cpu' ? '0' : '99';
+  }
+  S.settings.llama_binary = state.binary;
+  S.settings.llama_gpu_layers = state.variant === 'cpu' ? '0' : '99';
+  S.settings.llama_variant = state.variant || '';
+  S.settings.llama_tag = state.tag || '';
+  loadGgufModels(false);
+  renderEngineCard();
+  toast('llama.cpp installed and selected.', 'success');
+}
+
+function renderInstallerState(state) {
+  S.installer = state || {};
+  renderLlamaInstaller();
+  if (S.installer.state === 'done') applyInstalledBinary(S.installer);
+  if (S.installer.state === 'error' && S.installer.message && S._installError !== S.installer.message) {
+    S._installError = S.installer.message;
+    toast(S.installer.message, 'error');
+  }
+}
+
+/* -- Hugging Face & model downloads ------------------------------------- */
+function modelDownloadActive() {
+  return ['resolving', 'downloading', 'verifying', 'cancelling'].includes((S.modelDownload || {}).state);
+}
+
+function renderModelDownload(status) {
+  S.modelDownload = status || {};
+  const state = S.modelDownload;
+  const card = $('#modelDownloadCard');
+  if (!card) return;
+  const active = modelDownloadActive();
+  const show = active || ['done', 'error', 'cancelled'].includes(state.state);
+  card.hidden = !show;
+  if (!show) return;
+  const title = $('#modelDownloadTitle');
+  const line = $('#modelDownloadLine');
+  const fill = $('#modelDownloadProgressFill');
+  const cancel = $('#modelDownloadCancel');
+  if (title) title.textContent = state.repo ? state.repo + ' · ' + state.file : 'Model download';
+  if (line) {
+    line.textContent = (state.message || 'Preparing…') +
+      (state.percent != null ? ' · ' + state.percent + '%' : '') +
+      (state.bytes && state.total ? ' · ' + formatBytes(state.bytes) + ' / ' + formatBytes(state.total) : '') +
+      formatSpeed(state.speed);
+  }
+  if (fill) fill.style.width = (state.percent || 0) + '%';
+  if (cancel) cancel.hidden = !active;
+  if (state.state === 'done' && state.path && S._modelDownloadSeen !== state.path) {
+    S._modelDownloadSeen = state.path;
+    const form = $('#settingsForm');
+    if (form) {
+      form.elements.model_path.value = state.path;
+      S.settings.model_path = state.path;
+      setDirty(true);
+    }
+    loadGgufModels(false);
+    toast('Model downloaded and selected. Save settings to use it.', 'success');
+  }
+  if (state.state === 'error' && state.message && S._modelDownloadError !== state.message) {
+    S._modelDownloadError = state.message;
+    toast(state.message, 'error');
+  }
+  if (document.getElementById('hfStatus')) {
+    if (active) {
+      hfSetStatus((state.message || 'Downloading…') +
+        (state.percent != null ? ' · ' + state.percent + '%' : '') +
+        (state.bytes && state.total ? ' · ' + formatBytes(state.bytes) + ' / ' + formatBytes(state.total) : ''));
+    } else if (state.state === 'done') {
+      hfSetStatus('Downloaded ' + (state.file || '') + ' and selected in Settings.');
+    } else if (state.state === 'error') {
+      hfSetStatus(state.message || 'Download failed.', true);
+    } else if (state.state === 'cancelled') {
+      hfSetStatus('Download cancelled. Partial data is kept for resume.');
+    }
+    if (!active && (state.state === 'done' || state.state === 'error' || state.state === 'cancelled')) {
+      renderHfBrowser();
+    }
+  }
+  renderHfDownloadState(state);
+}
+
+async function cancelModelDownload() {
+  try {
+    const data = await api('/api/models/download/cancel', { method: 'POST' });
+    renderModelDownload(data);
+    toast('Cancelling model download…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function fitLabel(size) {
+  const vram = Number((S.gpu || {}).vram_mb || 0);
+  if (!vram || !size) return { text: 'VRAM unknown', className: 'is-muted' };
+  const estimated = Number(size) + 512 * 1024 ** 2 + ((Number(S.settings.llama_ctx) || 8192) / 8192) * 512 * 1024 ** 2;
+  if (estimated <= vram * 1024 ** 2) return { text: 'Likely fits GPU', className: 'is-ok' };
+  if (estimated <= vram * 1024 ** 2 * 1.25) return { text: 'May fit GPU', className: 'is-warn' };
+  return { text: 'May exceed VRAM', className: 'is-warn' };
+}
+
+function formatHfFile(file) {
+  const splitInfo = file.split && file.shard
+    ? ' · shard ' + file.shard.index + '/' + file.shard.count
+    : '';
+  return [
+    file.quant || 'GGUF',
+    formatBytes(file.size),
+    splitInfo ? splitInfo.replace(' · ', '') : '',
+    file.is_mmproj ? 'vision projector' : '',
+  ].filter(Boolean).join(' · ');
+}
+
+function hfDisplayFiles(files) {
+  const seen = new Set();
+  const output = [];
+  files.forEach((file) => {
+    if (file.is_mmproj) {
+      output.push({ ...file, groupSize: file.size, groupFiles: [file] });
+      return;
+    }
+    if (file.split && file.shard) {
+      const key = file.shard.prefix + '-' + file.shard.count;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const group = files.filter((entry) => entry.split && entry.shard &&
+        entry.shard.prefix === file.shard.prefix && entry.shard.count === file.shard.count);
+      output.push({ ...file, groupSize: group.reduce((sum, entry) => sum + entry.size, 0), groupFiles: group });
+      return;
+    }
+    output.push({ ...file, groupSize: file.size, groupFiles: [file] });
+  });
+  return output;
+}
+
+function hfSetStatus(text, isError = false) {
+  const status = document.getElementById('hfStatus');
+  if (!status) return;
+  status.textContent = text || '';
+  status.classList.toggle('is-error', isError);
+}
+
+function renderHfBrowser() {
+  const container = document.getElementById('hfContent');
+  if (!container) return;
+  if (S.hf.loading) {
+    container.innerHTML = '<div class="hf-empty"><span class="mini-spinner"></span><span>Loading…</span></div>';
+    return;
+  }
+  if (S.hf.detail) {
+    const detail = S.hf.detail;
+    const files = hfDisplayFiles(detail.files || []);
+    container.innerHTML =
+      '<div class="hf-model-head">' +
+        '<button class="link-btn" data-hf-back type="button">← Back to results</button>' +
+        '<h3>' + esc(detail.id) + '</h3>' +
+        '<p class="hint">' + esc(detail.license || 'License unknown') + ' · ' +
+          esc(detail.pipeline_tag || 'GGUF model') + ' · ' +
+          Number(detail.downloads || 0).toLocaleString() + ' downloads</p>' +
+        '<a class="link-btn" href="' + esc(detail.url) + '" target="_blank" rel="noreferrer">Open on Hugging Face</a>' +
+      '</div>' +
+      '<div class="hf-files">' + files.map((file) => {
+        const fit = fitLabel(file.groupSize);
+        const downloaded = S.settings.model_path && S.settings.model_path.endsWith(file.name);
+        const downloadDisabled = file.is_mmproj || modelDownloadActive();
+        return '<div class="hf-file-row' + (file.name === detail.recommended ? ' is-recommended' : '') + '">' +
+          '<div class="hf-file-main">' +
+            '<strong title="' + esc(file.name) + '">' + esc(file.name) + (file.name === detail.recommended ? ' <span class="hf-rec">Recommended</span>' : '') + '</strong>' +
+            '<span class="hint">' + esc(formatHfFile(file)) + (file.groupFiles.length > 1 ? ' · ' + file.groupFiles.length + ' shards · ' + formatBytes(file.groupSize) : '') + '</span>' +
+          '</div>' +
+          '<span class="hf-fit ' + fit.className + '">' + esc(fit.text) + '</span>' +
+          '<button class="btn btn-small ' + (downloaded ? 'btn-secondary' : 'btn-primary') + '" type="button" data-hf-download="' + esc(file.name) + '" data-hf-repo="' + esc(detail.id) + '"' + (downloaded ? ' data-hf-existing="1"' : '') + (downloadDisabled ? ' disabled' : '') + '>' +
+            (downloaded ? 'Use existing' : file.is_mmproj ? 'Projector' : modelDownloadActive() ? 'Downloading…' : 'Download') +
+          '</button>' +
+        '</div>';
+      }).join('') + '</div>';
+    return;
+  }
+  if (!S.hf.models.length) {
+    container.innerHTML = '<div class="hf-empty"><span data-icon="search"></span><span>Search for a GGUF model above.</span></div>';
+    applyIcons(container);
+    return;
+  }
+  container.innerHTML = S.hf.models.map((model) => {
+    const gated = model.gated ? '<span class="hf-badge is-warn">Gated</span>' : '';
+    return '<button class="hf-model-row" type="button" data-hf-repo="' + esc(model.id) + '">' +
+      '<div class="hf-model-main">' +
+        '<strong>' + esc(model.id) + '</strong>' +
+        '<span class="hint">' + esc(model.pipeline_tag || 'GGUF') + ' · ' + Number(model.downloads || 0).toLocaleString() + ' downloads · ' + Number(model.likes || 0).toLocaleString() + ' likes</span>' +
+      '</div>' +
+      gated +
+      '<span class="hf-row-arrow">' + icon('chevronRight') + '</span>' +
+    '</button>';
+  }).join('') + '<div class="hf-pagination"><button class="btn btn-secondary btn-small" id="hfMoreBtn" type="button"' + (!S.hf.hasMore ? ' disabled' : '') + '>Load more</button></div>';
+  document.getElementById('hfMoreBtn').addEventListener('click', () => hfSearch(false));
+}
+
+async function hfSearch(reset = true) {
+  if (S.hf.loading) return;
+  const input = document.getElementById('hfSearch');
+  const sort = document.getElementById('hfSort');
+  if (reset) {
+    S.hf.query = input ? input.value.trim() : S.hf.query;
+    S.hf.sort = sort ? sort.value : S.hf.sort;
+    S.hf.skip = 0;
+    S.hf.models = [];
+    S.hf.detail = null;
+  }
+  S.hf.loading = true;
+  hfSetStatus('Searching Hugging Face…');
+  renderHfBrowser();
+  try {
+    const params = new URLSearchParams({
+      q: S.hf.query,
+      sort: S.hf.sort,
+      skip: String(S.hf.skip),
+      limit: '30',
+    });
+    const data = await api('/api/huggingface/search?' + params.toString());
+    const received = data.models || [];
+    S.hf.models = reset ? received : S.hf.models.concat(received);
+    S.hf.hasMore = Boolean(data.has_more);
+    S.hf.skip += received.length;
+    hfSetStatus(S.hf.models.length + ' GGUF repositories found.');
+  } catch (error) {
+    hfSetStatus(error.message, true);
+  } finally {
+    S.hf.loading = false;
+    renderHfBrowser();
+  }
+}
+
+async function hfOpenModel(repo) {
+  S.hf.loading = true;
+  S.hf.detail = null;
+  hfSetStatus('Loading model files…');
+  renderHfBrowser();
+  try {
+    S.hf.detail = await api('/api/huggingface/models/' + repo.split('/').map(encodeURIComponent).join('/'));
+    hfSetStatus('Choose a GGUF file to download.');
+  } catch (error) {
+    S.hf.detail = null;
+    hfSetStatus(error.message, true);
+  } finally {
+    S.hf.loading = false;
+    renderHfBrowser();
+  }
+}
+
+async function hfDownload(repo, filename) {
+  if (modelDownloadActive()) {
+    toast('A model download is already in progress.', 'info');
+    return;
+  }
+  try {
+    const data = await api('/api/models/download', { method: 'POST', body: { repo_id: repo, filename } });
+    renderModelDownload(data);
+    toast('Model download started.', 'info');
+    hfSetStatus('Downloading ' + filename + '…');
+  } catch (error) {
+    hfSetStatus(error.message, true);
+    toast(error.message, 'error');
+  }
+}
+
+function selectModelPath(path) {
+  const form = $('#settingsForm');
+  if (form) form.elements.model_path.value = path;
+  S.settings.model_path = path;
+  setDirty(true);
+  loadGgufModels(false);
+  hfSetStatus('Selected ' + path.split('/').pop() + '. Save settings to use it.');
+  renderHfBrowser();
+  toast('Model selected. Save settings to use it.', 'success');
+}
+
+function renderHfDownloadState(state) {
+  const status = document.getElementById('hfDownloadStatus');
+  if (!status) return;
+  if (!state || !state.repo) {
+    status.textContent = '';
+    return;
+  }
+  status.textContent = state.repo + ' · ' + state.file + ' · ' + (state.message || '') +
+    (state.percent != null ? ' · ' + state.percent + '%' : '');
+}
+
+function openHfBrowser() {
+  S.hf = { query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false };
+  openModal({
+    title: 'Hugging Face models',
+    subtitle: 'Search public GGUF repositories and download a model into your models folder.',
+    wide: true,
+    focus: 'first',
+    body:
+      '<div class="hf-browser">' +
+        '<div class="hf-search-row">' +
+          '<label class="search"><span data-icon="search" aria-hidden="true"></span><input id="hfSearch" type="search" placeholder="Search GGUF models" aria-label="Search Hugging Face models" autocomplete="off"></label>' +
+          '<select id="hfSort" class="hf-select" aria-label="Sort models">' +
+            '<option value="downloads">Most downloaded</option>' +
+            '<option value="likes">Most liked</option>' +
+            '<option value="recent">Recently updated</option>' +
+          '</select>' +
+          '<button class="btn btn-small btn-secondary" id="hfSearchBtn" type="button">Search</button>' +
+        '</div>' +
+        '<div class="hf-status" id="hfStatus"></div>' +
+        '<div id="hfContent"></div>' +
+        '<div class="hf-download-status" id="hfDownloadStatus"></div>' +
+      '</div>',
+    footer:
+      '<span class="hint hf-token-note">Gated models need HF_TOKEN in the app environment.</span>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-secondary" type="button" data-close>Close</button>',
+    onMount(root) {
+      const input = $('#hfSearch', root);
+      const sort = $('#hfSort', root);
+      input.addEventListener('input', () => {
+        clearTimeout(S.hf.searchTimer);
+        S.hf.searchTimer = setTimeout(() => hfSearch(true), 350);
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); hfSearch(true); }
+      });
+      $('#hfSearchBtn', root).addEventListener('click', () => hfSearch(true));
+      sort.addEventListener('change', () => hfSearch(true));
+      $('#hfContent', root).addEventListener('click', (event) => {
+        const download = event.target.closest('[data-hf-download]');
+        if (download) {
+          if (download.dataset.hfExisting) {
+            const path = S.modelDownload && S.modelDownload.path;
+            if (path && path.endsWith(download.dataset.hfDownload)) selectModelPath(path);
+            else hfDownload(download.dataset.hfRepo, download.dataset.hfDownload);
+            return;
+          }
+          hfDownload(download.dataset.hfRepo, download.dataset.hfDownload);
+          return;
+        }
+        if (event.target.closest('[data-hf-back]')) {
+          S.hf.detail = null;
+          hfSetStatus(S.hf.models.length + ' GGUF repositories found.');
+          renderHfBrowser();
+          return;
+        }
+        const model = event.target.closest('[data-hf-repo]');
+        if (model && !event.target.closest('button[data-hf-download]')) hfOpenModel(model.dataset.hfRepo);
+      });
+      hfSearch(true);
+      renderHfDownloadState(S.modelDownload);
+    },
+  });
 }
 
 function previewCliCommand() {
@@ -2401,7 +2979,11 @@ function bindStaticEvents() {
       setEngineUI(button.dataset.engine);
       setDirty(true);
       if (button.dataset.engine === 'opencode') loadOpenCodeModels(false);
-      if (button.dataset.engine === 'local') loadGgufModels(false);
+      if (button.dataset.engine === 'local') {
+        loadGgufModels(false);
+        loadLlamaInstallOptions(false);
+      }
+      if (button.dataset.engine === 'api') renderApiMeta();
     });
   });
   $('#cliPresets').addEventListener('click', (event) => {
@@ -2412,6 +2994,11 @@ function bindStaticEvents() {
     setDirty(true);
   });
   $('#cliPreviewBtn').addEventListener('click', previewCliCommand);
+  $('#apiRefresh').addEventListener('click', loadApiModels);
+  $('#llamaInstallBtn').addEventListener('click', installLlama);
+  $('#llamaInstallCancel').addEventListener('click', cancelLlamaInstall);
+  $('#browseModelsBtn').addEventListener('click', openHfBrowser);
+  $('#modelDownloadCancel').addEventListener('click', cancelModelDownload);
   $('#opencodeRefresh').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     setPending(button, true, 'Refreshing…');
@@ -2752,6 +3339,9 @@ async function refreshState() {
     S.detected = data.detected || [];
     S.llama = data.llama || {};
     S.sandbox = data.sandbox || { available: true };
+    S.gpu = data.gpu || {};
+    S.installer = data.installer || {};
+    S.modelDownload = data.model_download || {};
     S.version = data.version || '';
     S.paths = data.paths || {};
     populateSettings(true);
@@ -2761,6 +3351,9 @@ async function refreshState() {
     renderEngineCard();
     renderLlama();
     renderHistory();
+    renderLlamaInstaller();
+    renderModelDownload(S.modelDownload);
+    renderApiMeta();
     if (data.runner && data.runner.logs) rebuildTerminal(data.runner.logs);
     else showTerminalEmpty();
     hideAppError();

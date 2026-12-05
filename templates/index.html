@@ -296,7 +296,12 @@
             <button class="engine-option" type="button" data-engine="local" aria-pressed="false">
               <span class="engine-option-icon" data-icon="chip" aria-hidden="true"></span>
               <strong>Local llama.cpp</strong>
-              <small>Load a GGUF model on this machine and keep it warm.</small>
+              <small>Download or run a managed GGUF model locally.</small>
+            </button>
+            <button class="engine-option" type="button" data-engine="api" aria-pressed="false">
+              <span class="engine-option-icon" data-icon="server" aria-hidden="true"></span>
+              <strong>Local API</strong>
+              <small>Use an existing OpenAI-compatible server such as LM Studio, Ollama, or vLLM.</small>
             </button>
           </div>
           <input type="hidden" id="engineInput" name="engine" value="opencode">
@@ -363,7 +368,57 @@
               </div>
             </div>
 
+            <div class="engine-panel" data-engine-panel="api" hidden>
+              <div class="field-row">
+                <label class="field">
+                  <span>Base URL</span>
+                  <input name="api_base_url" spellcheck="false" placeholder="http://127.0.0.1:1234">
+                </label>
+                <button class="btn btn-secondary btn-small field-button" id="apiRefresh" type="button">Load models</button>
+              </div>
+              <p class="hint">OpenAI-compatible endpoint. <code>/v1</code> is added when needed. Works with LM Studio, Ollama, vLLM, and llama.cpp servers.</p>
+
+              <label class="field">
+                <span>Model <em id="apiModelMeta"></em></span>
+                <input name="api_model" list="apiModels" spellcheck="false" placeholder="model-id">
+                <datalist id="apiModels"></datalist>
+              </label>
+              <div class="note" id="apiNote">Enter a base URL and load models, or type a model id manually.</div>
+
+              <label class="field">
+                <span>API key <em>optional, stored server-side</em></span>
+                <input name="api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="Optional bearer token">
+              </label>
+
+              <label class="field">
+                <span>System prompt</span>
+                <textarea name="api_system_prompt" rows="3"></textarea>
+              </label>
+
+              <div class="field-grid two">
+                <label class="field"><span>Temperature</span><input name="api_temperature" type="number" min="0" max="2" step="0.1"></label>
+                <label class="field"><span>Max tokens</span><input name="api_max_tokens" type="number" min="-1" step="1"></label>
+              </div>
+            </div>
+
             <div class="engine-panel" data-engine-panel="local" hidden>
+              <div class="toolchain-card" id="llamaToolchain">
+                <div class="toolchain-main">
+                  <span class="status-dot" id="llamaInstallDot"></span>
+                  <div>
+                    <strong id="llamaInstallTitle">Checking for llama-server…</strong>
+                    <p class="muted" id="llamaInstallLine">Managed installs land under data/tools/llama.cpp.</p>
+                  </div>
+                </div>
+                <div class="toolchain-actions">
+                  <select id="llamaVariant" aria-label="llama.cpp acceleration variant"></select>
+                  <button class="btn btn-secondary btn-small" id="llamaInstallBtn" type="button">Download llama.cpp</button>
+                  <button class="btn btn-secondary btn-small" id="llamaInstallCancel" type="button" hidden>Cancel</button>
+                </div>
+                <div class="download-progress" id="llamaInstallProgress" hidden><div class="download-progress-fill" id="llamaInstallProgressFill"></div></div>
+                <p class="hint" id="llamaInstallMeta">Detecting platform and GPU…</p>
+              </div>
+
               <div class="field-row">
                 <label class="field">
                   <span>llama-server binary</span>
@@ -377,6 +432,18 @@
                 <input name="model_path" list="ggufModels" spellcheck="false" placeholder="/path/to/model.gguf">
                 <datalist id="ggufModels"></datalist>
               </label>
+              <div class="inline-actions">
+                <button class="btn btn-secondary btn-small" id="browseModelsBtn" type="button">Browse Hugging Face models</button>
+              </div>
+
+              <div class="download-card" id="modelDownloadCard" hidden>
+                <div class="download-card-head">
+                  <strong id="modelDownloadTitle">Model download</strong>
+                  <button class="link-btn" id="modelDownloadCancel" type="button">Cancel</button>
+                </div>
+                <p class="hint" id="modelDownloadLine">Preparing…</p>
+                <div class="download-progress"><div class="download-progress-fill" id="modelDownloadProgressFill"></div></div>
+              </div>
 
               <label class="field">
                 <span>Models folder</span>

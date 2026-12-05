@@ -16,7 +16,11 @@ from typing import Any
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 import config
+import huggingface
+from downloads import DownloadCancelled
+import llama_installer
 import opencode
+import openai_api
 import sandbox
 from llamacpp import LlamaError, scan_models
 from runner import RunManager, RunnerError
@@ -28,8 +32,27 @@ app.json.sort_keys = False
 store = Store(config.DB_PATH)
 store.ensure_settings(config.default_settings())
 manager = RunManager(store)
+model_downloads = huggingface.ModelDownloadManager(manager.publish)
 
 atexit.register(manager.shutdown)
+
+installer_lock = threading.Lock()
+installer_state: dict[str, Any] = {
+    "state": "idle",
+    "label": "",
+    "variant": "",
+    "tag": "",
+    "bytes": 0,
+    "total": 0,
+    "percent": 0,
+    "speed": 0,
+    "eta": None,
+    "message": "",
+    "binary": "",
+    "started_at": None,
+    "updated_at": None,
+}
+installer_cancel = threading.Event()
 
 ALLOWED_SETTINGS = {
     "handoff_dir",
@@ -53,6 +76,14 @@ ALLOWED_SETTINGS = {
     "local_system_prompt",
     "local_temperature",
     "local_max_tokens",
+    "llama_variant",
+    "llama_tag",
+    "api_base_url",
+    "api_model",
+    "api_key",
+    "api_system_prompt",
+    "api_temperature",
+    "api_max_tokens",
     "per_file_timeout",
     "stop_on_failure",
     "backup_before_run",
@@ -74,6 +105,8 @@ NUMERIC_SETTINGS = {
     "llama_ctx": (0, 4_000_000),
     "local_max_tokens": (-1, 4_000_000),
     "local_temperature": (0.0, 2.0),
+    "api_temperature": (0.0, 2.0),
+    "api_max_tokens": (-1, 4_000_000),
     "per_file_timeout": (0, 86_400),
 }
 
@@ -82,12 +115,18 @@ NUMERIC_SETTINGS = {
 def raw_settings() -> dict[str, str]:
     values = config.default_settings()
     values.update(store.get_settings())
+    if not values.get("llama_binary"):
+        detected = config.find_llama_binary()
+        if detected:
+            values["llama_binary"] = detected
     return values
 
 
 def public_settings() -> dict[str, Any]:
     raw = raw_settings()
     result: dict[str, Any] = dict(raw)
+    result["api_key_set"] = bool(raw.get("api_key"))
+    result["api_key"] = ""
     for key in BOOLEAN_SETTINGS:
         result[key] = raw.get(key, "0") in {"1", "true", "True", "on"}
     for key, (low, high) in NUMERIC_SETTINGS.items():
@@ -201,6 +240,7 @@ def queue_payload() -> list[dict]:
 
 def run_options() -> dict[str, Any]:
     settings = public_settings()
+    raw = raw_settings()
     return {
         "engine": settings["engine"],
         "handoff_dir": settings["handoff_dir"],
@@ -229,6 +269,12 @@ def run_options() -> dict[str, Any]:
         "local_system_prompt": settings["local_system_prompt"],
         "local_temperature": settings["local_temperature"],
         "local_max_tokens": settings["local_max_tokens"],
+        "api_base_url": settings["api_base_url"],
+        "api_model": settings["api_model"],
+        "api_key": raw.get("api_key", ""),
+        "api_system_prompt": settings["api_system_prompt"],
+        "api_temperature": settings["api_temperature"],
+        "api_max_tokens": settings["api_max_tokens"],
     }
 
 
@@ -242,6 +288,9 @@ def state_payload() -> dict[str, Any]:
         "detected": config.detect_clis(),
         "llama": manager.llama.status(),
         "sandbox": {"available": sandbox.bwrap_available()},
+        "gpu": llama_installer.detect_gpu(),
+        "installer": _installer_snapshot(),
+        "model_download": model_downloads.status(),
         "paths": {
             "base": str(config.BASE_DIR),
             "data": str(config.DATA_DIR),
@@ -300,6 +349,8 @@ def api_system():
                 "backups": str(backups),
             },
             "sandbox": {"available": sandbox.bwrap_available()},
+            "gpu": llama_installer.detect_gpu(),
+            "installer": _installer_snapshot(),
             "backups": {**_directory_stats(backups), "runs": backup_dirs},
         }
     )
@@ -583,6 +634,9 @@ def api_settings_save():
     for key, value in data.items():
         if key not in ALLOWED_SETTINGS:
             continue
+        if key == "api_key" and isinstance(value, str) and not value.strip() and current.get("api_key"):
+            # An empty field in the UI means "keep the stored key".
+            continue
         if key in BOOLEAN_SETTINGS:
             updated[key] = "1" if bool(value) else "0"
             continue
@@ -602,7 +656,7 @@ def api_settings_save():
             return error(f"{key} is too long.")
         updated[key] = value.strip()
 
-    if "engine" in updated and updated["engine"] not in {"opencode", "cli", "local"}:
+    if "engine" in updated and updated["engine"] not in {"opencode", "cli", "local", "api"}:
         return error("Unknown engine.")
 
     if "handoff_dir" in updated:
@@ -644,6 +698,11 @@ def api_settings_save():
         model = updated["opencode_model"]
         if model and "/" not in model:
             return error("OpenCode models use the form provider/model.")
+    if "api_base_url" in updated and updated["api_base_url"]:
+        try:
+            updated["api_base_url"] = openai_api.normalize_base_url(updated["api_base_url"])
+        except openai_api.LlamaError as exc:
+            return error(str(exc))
 
     llama_changed = any(
         key in updated
@@ -695,6 +754,22 @@ def api_opencode_models():
             "models": data["models"],
         }
     )
+
+
+# -- local OpenAI-compatible API ------------------------------------------
+@app.route("/api/localapi/models", methods=["GET", "POST"])
+def api_localapi_models():
+    settings = raw_settings()
+    data = request.get_json(silent=True) or {}
+    base = str(data.get("base_url") or settings.get("api_base_url") or "").strip()
+    key = str(data.get("api_key") or settings.get("api_key") or "").strip()
+    if not base:
+        return error("Set the Local API base URL first.")
+    try:
+        models = openai_api.list_models(base, key)
+    except openai_api.LlamaError as exc:
+        return error(str(exc), 502)
+    return jsonify({"models": models, "base_url": openai_api.normalize_base_url(base)})
 
 
 # -- llama.cpp ------------------------------------------------------------
@@ -767,6 +842,168 @@ def api_models():
             "selected": settings.get("model_path", ""),
         }
     )
+
+
+# -- Hugging Face models ---------------------------------------------------
+@app.get("/api/huggingface/search")
+def api_huggingface_search():
+    try:
+        data = huggingface.search_models(
+            query=request.args.get("q", ""),
+            sort=request.args.get("sort", "downloads"),
+            skip=request.args.get("skip", "0"),
+            limit=request.args.get("limit", "30"),
+        )
+    except huggingface.HuggingFaceError as exc:
+        return error(str(exc), 502)
+    return jsonify(data)
+
+
+@app.get("/api/huggingface/models/<path:repo_id>")
+def api_huggingface_model(repo_id: str):
+    try:
+        return jsonify(huggingface.model_detail(repo_id))
+    except huggingface.HuggingFaceError as exc:
+        return error(str(exc), 502)
+
+
+@app.post("/api/models/download")
+def api_models_download():
+    data = request.get_json(silent=True) or {}
+    repo_id = str(data.get("repo_id") or "").strip()
+    filename = str(data.get("filename") or "").strip()
+    if not repo_id or not filename:
+        return error("Choose a Hugging Face model file to download.")
+    models_dir = resolve_dir(raw_settings().get("models_dir") or str(config.MODELS_DIR))
+    try:
+        status = model_downloads.start(repo_id, filename, models_dir)
+    except huggingface.HuggingFaceError as exc:
+        return error(str(exc))
+    return jsonify(status), 202
+
+
+@app.get("/api/models/download/status")
+def api_models_download_status():
+    return jsonify(model_downloads.status())
+
+
+@app.post("/api/models/download/cancel")
+def api_models_download_cancel():
+    try:
+        return jsonify(model_downloads.cancel()), 202
+    except huggingface.HuggingFaceError as exc:
+        return error(str(exc), 409)
+
+
+# -- llama.cpp installer ---------------------------------------------------
+def _installer_snapshot() -> dict[str, Any]:
+    with installer_lock:
+        return dict(installer_state)
+
+
+def _update_installer(**updates: Any) -> dict[str, Any]:
+    with installer_lock:
+        installer_state.update(updates)
+        installer_state["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        snapshot = dict(installer_state)
+    manager.publish("llama_install", snapshot)
+    return snapshot
+
+
+def _installer_progress(payload: dict[str, Any]) -> None:
+    allowed = {"state", "label", "variant", "tag", "bytes", "total", "percent", "speed", "eta", "message", "binary", "verification"}
+    _update_installer(**{key: value for key, value in payload.items() if key in allowed})
+
+
+def _run_install(variant: str) -> None:
+    try:
+        _update_installer(state="resolving", message="Resolving the latest llama.cpp release…", label="llama.cpp")
+        manifest = llama_installer.install_variant(
+            variant,
+            progress=_installer_progress,
+            cancel_event=installer_cancel,
+            force=True,
+        )
+        store.set_settings(
+            {
+                "llama_binary": manifest["binary"],
+                "llama_gpu_layers": "0" if variant == "cpu" else "99",
+                "llama_variant": variant,
+                "llama_tag": manifest.get("tag", ""),
+            }
+        )
+        manager.llama.stop()
+        llama_installer.detect_gpu(force=True)
+        _update_installer(
+            state="done",
+            label=manifest.get("label") or variant,
+            variant=variant,
+            tag=manifest.get("tag") or "",
+            percent=100,
+            bytes=manifest.get("bytes") or 0,
+            total=manifest.get("bytes") or 0,
+            binary=manifest["binary"],
+            verification=manifest.get("verification") or {},
+            message="llama.cpp installed. Save settings to review the selected binary.",
+        )
+    except DownloadCancelled:
+        _update_installer(state="cancelled", message="Install cancelled. Partial download data is kept for resume.")
+    except llama_installer.InstallerError as exc:
+        _update_installer(state="error", message=str(exc))
+    except Exception as exc:
+        _update_installer(state="error", message=f"Install failed: {exc}")
+
+
+@app.get("/api/llama/install-options")
+def api_llama_install_options():
+    try:
+        return jsonify(llama_installer.install_options(force=request.args.get("refresh") == "1"))
+    except llama_installer.InstallerError as exc:
+        return error(str(exc), 502)
+
+
+@app.get("/api/llama/install/status")
+def api_llama_install_status():
+    return jsonify(_installer_snapshot())
+
+
+@app.post("/api/llama/install")
+def api_llama_install():
+    data = request.get_json(silent=True) or {}
+    variant = str(data.get("variant") or "").strip()
+    if not variant:
+        return error("Choose a llama.cpp variant to install.")
+    with installer_lock:
+        if installer_state.get("state") in {"resolving", "downloading", "extracting", "verifying"}:
+            return error("A llama.cpp install is already in progress.", 409)
+    installer_cancel.clear()
+    _update_installer(
+        state="resolving",
+        label="llama.cpp",
+        variant=variant,
+        tag="",
+        bytes=0,
+        total=0,
+        percent=0,
+        speed=0,
+        eta=None,
+        message="Starting install…",
+        binary="",
+        started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
+    threading.Thread(target=_run_install, args=(variant,), daemon=True, name="llama-install").start()
+    return jsonify(_installer_snapshot()), 202
+
+
+@app.post("/api/llama/install/cancel")
+def api_llama_install_cancel():
+    with installer_lock:
+        active = installer_state.get("state") in {"resolving", "downloading", "extracting", "verifying"}
+    if not active:
+        return error("No llama.cpp install is in progress.", 409)
+    installer_cancel.set()
+    _update_installer(state="cancelling", message="Cancelling install…")
+    return jsonify(_installer_snapshot()), 202
 
 
 # -- entry point ----------------------------------------------------------

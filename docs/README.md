@@ -26,9 +26,9 @@ This documentation is organised by what you are trying to do.
 - **[Troubleshooting](troubleshooting.md)** — common setup, engine, and UI
   problems.
 
-## What changed in 1.4
+## What changed recently
 
-The 1.4 UI pass focused on:
+The recent UI and engine pass added:
 
 - a compact, contextual shell with the global Run control in the top bar;
 - a viewport-bound runner terminal with internal scrolling;
@@ -38,8 +38,12 @@ The 1.4 UI pass focused on:
 - accessible dialogs (labelled, focus-trapped, safe initial focus);
 - guarded settings with a sticky save bar and save-before-run handling;
 - honest refresh/save feedback, toast actions, and undo for handoff delete;
-- `PUT /api/files/<name>`, lazy history item logs, `/api/system`, and per-run
-  history deletion.
+- GPU-aware llama.cpp installation (CPU/Vulkan/CUDA/ROCm/Metal);
+- a Hugging Face GGUF browser with download, resume, checksum, and VRAM fit
+  estimates;
+- a fourth **Local API** engine for existing OpenAI-compatible servers;
+- lazy history item logs, per-run history deletion, `/api/system`, and
+  `PUT /api/files/<name>`.
 
-The detailed audit that drove this pass lives outside the app source; the
+The detailed audit that drove the UI pass lives outside the app source; the
 resulting behaviour is documented here.

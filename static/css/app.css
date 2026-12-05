@@ -3691,3 +3691,377 @@ code {
     font-size: 12.5px;
   }
 }
+
+/* ==========================================================================
+   Local API, managed llama.cpp install, and Hugging Face browser
+   ========================================================================== */
+
+.engine-picker {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.toolchain-card {
+  margin-bottom: 16px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.toolchain-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.toolchain-main .status-dot {
+  margin-top: 6px;
+  flex: none;
+}
+
+.toolchain-main strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.toolchain-main p {
+  margin-top: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.toolchain-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 11px;
+}
+
+.toolchain-actions select {
+  min-width: 0;
+  flex: 1 1 220px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.download-progress {
+  height: 7px;
+  margin-top: 11px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(120, 120, 128, 0.18);
+}
+
+.download-progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+  transition: width 0.35s var(--spring);
+}
+
+.download-card {
+  margin-top: 14px;
+  padding: 12px 13px;
+  border: 1px solid var(--accent-soft);
+  border-radius: 13px;
+  background: var(--accent-soft);
+}
+
+.download-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.download-card-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.download-card .hint {
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+.hf-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 280px;
+}
+
+.hf-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hf-search-row .search {
+  flex: 1 1 240px;
+}
+
+.hf-search-row .search input {
+  width: 100%;
+}
+
+.hf-select {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.hf-status {
+  min-height: 17px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.hf-status.is-error {
+  color: var(--red);
+}
+
+.hf-model-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.18s, background 0.18s, transform 0.15s;
+}
+
+.hf-model-row + .hf-model-row {
+  margin-top: 6px;
+}
+
+.hf-model-row:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.hf-model-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hf-model-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.hf-model-main .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hf-row-arrow {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.hf-row-arrow svg {
+  width: 14px;
+  height: 14px;
+}
+
+.hf-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.hf-badge.is-warn {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.hf-model-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hf-model-head h3 {
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.hf-files {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hf-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.hf-file-row.is-recommended {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.hf-file-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hf-file-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.hf-file-main .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hf-rec {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+.hf-fit {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hf-fit.is-ok { color: var(--green); }
+.hf-fit.is-warn { color: var(--amber); }
+.hf-fit.is-muted { color: var(--text-tertiary); }
+
+.hf-file-row .btn {
+  flex: none;
+}
+
+.hf-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 140px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.hf-pagination {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.hf-download-status {
+  min-height: 17px;
+  font-size: 10.5px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.hf-token-note {
+  font-size: 10.5px;
+}
+
+@media (max-width: 980px) {
+  .engine-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .engine-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toolchain-actions select {
+    flex: 1 1 100%;
+  }
+
+  .toolchain-actions .btn {
+    flex: 1;
+  }
+
+  .hf-file-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .hf-file-main {
+    flex: 1 1 calc(100% - 80px);
+  }
+
+  .hf-fit {
+    order: 3;
+  }
+
+  .hf-file-row .btn {
+    order: 4;
+    margin-left: auto;
+  }
+
+  .hf-model-main .hint {
+    white-space: normal;
+  }
+}

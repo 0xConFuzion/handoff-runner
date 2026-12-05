@@ -19,7 +19,7 @@ Returns the complete initial screen state.
 
 ```json
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "files": [
     {
       "filename": "01-survey-repository.md",
@@ -63,7 +63,7 @@ latest item's `finished_at`; it is `null` when not computable.
 
 ```json
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "paths": {
     "base": "/path/to/app",
     "data": "/path/to/app/data",
@@ -204,6 +204,8 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `run` | final run |
 | `llama` | local model status |
 | `llama_log` | local model log line |
+| `llama_install` | managed llama.cpp install progress |
+| `model_download` | Hugging Face model download progress |
 
 A `: ping` comment is sent during idle periods.
 
@@ -382,3 +384,162 @@ parent folder of the current model path.
   "selected": "/path/model.gguf"
 }
 ```
+
+
+## llama.cpp installer
+
+### `GET /api/llama/install-options`
+
+Returns platform/GPU detection, the selected release tag, and compatible
+variants.
+
+```json
+{
+  "platform": { "os": "linux", "arch": "x64", "machine": "x86_64" },
+  "gpu": {
+    "vendor": "amd",
+    "name": "Radeon RX 9070 XT",
+    "vram_mb": 16304,
+    "vulkan": true,
+    "rocm": false,
+    "recommended": "vulkan"
+  },
+  "tag": "b13019",
+  "variants": [
+    {
+      "id": "vulkan",
+      "label": "Vulkan",
+      "tag": "b13019",
+      "asset": "llama-b13019-bin-ubuntu-vulkan-x64.tar.gz",
+      "size": 36587626,
+      "digest": "sha256:...",
+      "recommended": true,
+      "installed": false
+    }
+  ],
+  "installed": []
+}
+```
+
+### `POST /api/llama/install`
+
+```json
+{ "variant": "vulkan" }
+```
+
+Returns 202 and starts a background install. Progress is streamed as
+`llama_install` and is also available from:
+
+### `GET /api/llama/install/status`
+
+```json
+{
+  "state": "downloading",
+  "label": "Vulkan",
+  "variant": "vulkan",
+  "tag": "b13019",
+  "bytes": 12000000,
+  "total": 36587626,
+  "percent": 32.8,
+  "speed": 5400000,
+  "eta": 5,
+  "message": "Downloading llama.cpp b13019…"
+}
+```
+
+States: `idle`, `resolving`, `downloading`, `extracting`, `verifying`, `done`,
+`cancelled`, `error`.
+
+### `POST /api/llama/install/cancel`
+
+Cancels an active install. Partial download data is kept for resume.
+
+## Local API
+
+### `GET` or `POST /api/localapi/models`
+
+Returns models from an OpenAI-compatible server.
+
+```json
+{
+  "models": [
+    { "id": "mock-small", "name": "mock-small", "owned_by": null }
+  ],
+  "base_url": "http://127.0.0.1:1234/v1"
+}
+```
+
+Optional POST body:
+
+```json
+{
+  "base_url": "http://127.0.0.1:1234",
+  "api_key": "..."
+}
+```
+
+If `api_key` is blank, the saved server-side key is used.
+
+## Hugging Face
+
+### `GET /api/huggingface/search`
+
+Query params: `q`, `sort=downloads|likes|recent`, `skip`, `limit`.
+
+```json
+{
+  "models": [
+    {
+      "id": "bartowski/SmolLM2-135M-Instruct-GGUF",
+      "author": "bartowski",
+      "downloads": 121477,
+      "likes": 24,
+      "pipeline_tag": "text-generation",
+      "gated": false,
+      "private": false,
+      "last_modified": "2026-..."
+    }
+  ],
+  "skip": 0,
+  "limit": 30,
+  "has_more": true
+}
+```
+
+### `GET /api/huggingface/models/<author>/<model>`
+
+Returns model metadata and `.gguf` files with size, LFS SHA-256, quantization,
+split-shard information, and mmproj flags.
+
+### `POST /api/models/download`
+
+```json
+{
+  "repo_id": "bartowski/SmolLM2-135M-Instruct-GGUF",
+  "filename": "SmolLM2-135M-Instruct-Q4_K_M.gguf"
+}
+```
+
+Downloads into the configured models folder under
+`hf/<author>/<repo>/<file>.gguf`. Split shards download as a group. Gated models
+require `HF_TOKEN` in the environment.
+
+### `GET /api/models/download/status`
+
+```json
+{
+  "state": "downloading",
+  "repo": "bartowski/SmolLM2-135M-Instruct-GGUF",
+  "file": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+  "bytes": 55000000,
+  "total": 105454432,
+  "percent": 52.1,
+  "speed": 8300000,
+  "eta": 6,
+  "message": "Downloading SmolLM2..."
+}
+```
+
+### `POST /api/models/download/cancel`
+
+Cancels the active download. The `.part` file remains for resume.

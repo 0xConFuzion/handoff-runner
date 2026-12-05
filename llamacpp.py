@@ -7,6 +7,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -222,6 +223,13 @@ class LlamaServer:
         self._publish_status()
         self._append_log(f"$ {shlex.join(args)}")
 
+        child_env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        library_dir = str(binary_path.parent)
+        if os.name == "posix":
+            key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+            existing = child_env.get(key, "")
+            child_env[key] = library_dir + (os.pathsep + existing if existing else "")
+
         try:
             proc = subprocess.Popen(
                 args,
@@ -234,7 +242,7 @@ class LlamaServer:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
-                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+                env=child_env,
             )
         except OSError as exc:
             self._set_state("error", f"Could not launch llama-server: {exc}", str(exc))

@@ -8,7 +8,7 @@ output.
 No accounts, no cloud service, no frontend build step — just Flask, SQLite, and
 a browser.
 
-**Current version:** 1.4.0 · **[Documentation](docs/README.md)**
+**Current version:** 1.5.0 · **[Documentation](docs/README.md)**
 
 ---
 
@@ -22,8 +22,8 @@ already ran, and having no record of what the model did.
 Handoff Runner keeps that workflow in one local window:
 
 - A **queue** of markdown files in a deliberate order.
-- Three engines: OpenCode Go, any custom CLI (Claude Code, Codex, Aider, …), or
-  a local llama.cpp server.
+- Four engines: OpenCode Go, any custom CLI (Claude Code, Codex, Aider, …), a
+  managed local llama.cpp server, or an existing local OpenAI-compatible API.
 - A **live runner** with steps, progress, a terminal, and stop/retry controls.
 - **History** with every run, per-file notes, full logs, export, and re-run.
 - Optional **backups** and **bubblewrap confinement** so agent changes are
@@ -127,7 +127,7 @@ Press `?` in the app for the same list.
 
 ---
 
-## The three engines
+## The four engines
 
 Pick an engine under **Settings → Execution engine**.
 
@@ -191,24 +191,53 @@ combined stdout/stderr streams into the Runner tab line by line.
 
 Runs a GGUF model on this machine through a managed `llama-server` process.
 
-1. Build llama.cpp and make sure `llama-server` exists:
+The app can install llama.cpp for you:
 
-   ```bash
-   git clone https://github.com/ggml-org/llama.cpp
-   cmake -B llama.cpp/build -S llama.cpp
-   cmake --build llama.cpp/build --config Release -t llama-server
-   ```
+1. Open **Settings → Local llama.cpp**.
+2. The toolchain card detects the OS and GPU and recommends a compatible build:
+   CPU, Vulkan (NVIDIA/AMD/Intel), CUDA 12/13 (NVIDIA), ROCm (AMD), or Metal
+   (macOS).
+3. Press **Download llama.cpp**. The asset is downloaded from the official
+   GitHub release, verified with SHA-256, extracted under
+   `data/tools/llama.cpp/`, and tested with `--version` and `--list-devices`.
+4. GPU installs set **GPU layers** to `99`; CPU installs set it to `0`.
 
-2. In **Settings → Local llama.cpp**, point the binary field at `llama-server`
-   and choose a `.gguf` model (models in `./models/` and `~/models/` are
-   discovered automatically — press **Scan models**).
-3. Adjust context size, GPU layers, threads, or extra arguments if you like.
-4. Press **Start** to load the model. It stays warm between runs until you stop
-   it or the app exits.
+You can still point the binary field at an existing `llama-server` instead.
+
+For models:
+
+- Press **Browse Hugging Face models** to search public GGUF repositories, view
+  file sizes/quantizations, see a VRAM fit estimate, and download with progress,
+  resume, and checksum verification.
+- Or place `.gguf` files in `./models/` and press **Scan models**.
+
+Press **Start** to load the model. It stays warm between runs until you stop it
+or the app exits.
 
 Each handoff is sent as a user message to the server's OpenAI-compatible
 `/v1/chat/completions` endpoint and streamed back token by token. The system
 prompt, temperature, and max tokens are configurable.
+
+### 4. Local API
+
+Use an existing OpenAI-compatible server instead of managing llama.cpp:
+
+- LM Studio
+- Ollama (`/v1` endpoint)
+- vLLM
+- an existing llama.cpp server
+
+In **Settings → Local API**:
+
+1. Set the base URL, for example `http://127.0.0.1:1234` or
+   `http://127.0.0.1:11434`.
+2. Press **Load models** to query `/v1/models`, or type a model id manually.
+3. Optionally add an API key. It is stored server-side and never returned to
+   the browser.
+4. Tune the system prompt, temperature, and max tokens.
+
+Handoffs stream from `{base}/v1/chat/completions`. The Local API engine works
+with both SSE and NDJSON streaming responses.
 
 ---
 
@@ -230,8 +259,8 @@ Generated handoffs are added to the queue but left **disabled**, so a later
 **Run queue** does not repeat the work. Enable one manually if you want to run
 it again, and delete ones you do not need.
 
-With the Custom CLI or local llama.cpp engines, the same plan prompt drives
-phase one. If bubblewrap is unavailable, the prompt still asks the model not to
+With the Custom CLI, Local API, or local llama.cpp engines, the same plan prompt
+drives phase one. If bubblewrap is unavailable, the prompt still asks the model not to
 edit files, but the read-only guarantee is not enforced.
 
 ---
@@ -334,6 +363,10 @@ store.py        SQLite: settings, queue, runs, items, logs
 runner.py       Queue execution, streaming, cancellation, engines
 opencode.py     OpenCode model discovery and command builder
 llamacpp.py     Managed llama-server lifecycle and chat streaming
+openai_api.py   Local API engine client (OpenAI-compatible servers)
+downloads.py    Resumable downloads and safe archive extraction
+llama_installer.py  GPU/platform detection and llama.cpp installation
+huggingface.py Hugging Face search, GGUF browsing, and model downloads
 templates/      index.html
 static/         app.css, app.js
 handoffs/       Your markdown handoffs (three samples included)
@@ -356,7 +389,7 @@ GET    /api/files/<name>/content      read a handoff
 DELETE /api/files/<name>              delete a handoff
 POST   /api/queue/order|toggle|rescan reorder / enable / rescan
 POST   /api/run/start|stop            control the queue
-GET    /api/run/stream                SSE: snapshot/log/item/run/llama
+GET    /api/run/stream                SSE: snapshot/log/item/run/llama/install/download
 GET    /api/history[/<id>]            run history and detail (?lazy=1)
 GET    /api/history/<id>/items/<item>/logs  lazy item output
 DELETE /api/history/<id>              delete one run
@@ -366,6 +399,16 @@ POST   /api/settings                  save settings
 GET    /api/opencode/models           opencode-go models + auth
 GET    /api/llama/status              local model state
 POST   /api/llama/start|stop          load / unload the local model
+GET    /api/llama/install-options     platform/GPU + llama.cpp variants
+POST   /api/llama/install             download/install llama.cpp
+GET    /api/llama/install/status      install progress
+POST   /api/llama/install/cancel      cancel install
+GET    /api/localapi/models           models from an OpenAI-compatible server
+GET    /api/huggingface/search        search GGUF repositories
+GET    /api/huggingface/models/<id>   model files, sizes, hashes, fit data
+POST   /api/models/download           download a Hugging Face GGUF
+GET    /api/models/download/status    model download progress
+POST   /api/models/download/cancel    cancel model download
 GET    /api/models                    discover GGUF files
 ```
 
@@ -396,5 +439,7 @@ act without confirmation. Treat handoffs as code.
 
 - Python 3.10+ and Flask 3.x
 - Optional: the OpenCode CLI and an opencode-go subscription
-- Optional: a llama.cpp `llama-server` build and a GGUF model
+- Optional: a llama.cpp `llama-server` build and a GGUF model — the app can
+  download both a GPU-aware llama.cpp build and GGUF models from Hugging Face
+- Optional: an existing OpenAI-compatible local API (LM Studio, Ollama, vLLM)
 - Optional: bubblewrap for agent confinement

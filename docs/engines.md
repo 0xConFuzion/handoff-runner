@@ -1,6 +1,6 @@
 # Engines
 
-Handoff Runner supports three execution engines. Choose one under
+Handoff Runner supports four execution engines. Choose one under
 **Settings → Execution engine**. The current engine is shown in the queue
 sidebar and on the Runner page.
 
@@ -102,6 +102,51 @@ placeholder.
 
 **Best for:** fully local execution and no API account.
 
+The app can install llama.cpp for you. The toolchain card in Settings detects the
+OS, architecture, GPU vendor, VRAM (when available), and available acceleration
+runtimes.
+
+### Automatic llama.cpp install
+
+1. Open **Settings → Local llama.cpp**.
+2. Choose an acceleration variant:
+   - **CPU** — works everywhere.
+   - **Vulkan** — NVIDIA, AMD, and Intel GPUs with Vulkan drivers.
+   - **CUDA 12.x / 13.x** — NVIDIA; choose the bundled-runtime build if the CUDA
+     toolkit/runtime is not installed.
+   - **ROCm** — AMD with ROCm tooling.
+   - **Metal** — automatically selected on macOS.
+3. Press **Download llama.cpp**.
+4. The app downloads the official GitHub release asset, verifies its SHA-256,
+   safely extracts it under `data/tools/llama.cpp/`, and tests
+   `llama-server --version` plus `--list-devices`.
+5. GPU installs set GPU layers to `99`; CPU installs set it to `0`.
+
+Downloaded binaries are discovered automatically on restart. You can still
+enter an existing `llama-server` path manually.
+
+### Automatic model download
+
+Press **Browse Hugging Face models** in the local panel:
+
+- Search public GGUF repositories.
+- View file sizes, quantization, license, and recommendation.
+- See an estimated “fits GPU / may exceed VRAM” label using detected VRAM and
+  context size.
+- Download single-file or split-shard models with progress, resume, and SHA-256
+  verification.
+- The selected model is placed in the Settings model field after completion.
+
+Models are saved under the configured models folder:
+
+```text
+models/hf/<author>/<repo>/<file>.gguf
+```
+
+Gated/private Hugging Face models require `HF_TOKEN` in the app environment.
+Vision projector (`mmproj`) files are marked separately; split models download
+all shards together.
+
 **Requires:** a `llama-server` binary and a GGUF model.
 
 ### Build llama-server
@@ -146,3 +191,21 @@ The local engine uses the same planning prompt. The model is asked to work
 read-only and to return a complete markdown handoff. Bubblewrap confinement, if
 enabled and available, provides the hard read-only guarantee; otherwise the
 prompt is advisory.
+
+
+## Local API
+
+**Best for:** an existing model server you already run and manage.
+
+Use this engine when LM Studio, Ollama, vLLM, or another server already exposes
+an OpenAI-compatible API.
+
+- **Base URL** — for example `http://127.0.0.1:1234` (LM Studio) or
+  `http://127.0.0.1:11434` (Ollama). `/v1` is added automatically.
+- **Model** — press **Load models** to query `/v1/models`, or type an id.
+- **API key** — optional bearer token, stored server-side and never returned to
+  the browser.
+- **System prompt / temperature / max tokens** — sent with each handoff.
+
+The runner posts to `{base}/v1/chat/completions`, streams SSE or NDJSON output,
+and cancels through the same Stop control as the other engines.

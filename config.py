@@ -1,6 +1,7 @@
 """Paths, defaults, and CLI detection for Handoff Runner."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -9,10 +10,11 @@ HANDOFFS_DIR = BASE_DIR / "handoffs"
 DATA_DIR = BASE_DIR / "data"
 BACKUPS_DIR = DATA_DIR / "backups"
 MODELS_DIR = BASE_DIR / "models"
+TOOLS_DIR = DATA_DIR / "tools"
 DB_PATH = DATA_DIR / "app.db"
 
 APP_NAME = "Handoff Runner"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # Known autonomous coding CLIs, in order of preference.
 CLI_PRESETS = [
@@ -55,6 +57,20 @@ def find_llama_binary(configured: str = "") -> str:
         found = shutil.which(name)
         if found:
             return found
+    # Managed downloads installed by the app.
+    tools = TOOLS_DIR / "llama.cpp"
+    if tools.is_dir():
+        for manifest in tools.glob("*/install.json"):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                binary = Path(str(data.get("binary") or ""))
+            except (OSError, ValueError):
+                continue
+            if binary.is_file():
+                return str(binary)
+        for binary in tools.glob("*/payload/**/llama-server"):
+            if binary.is_file():
+                return str(binary)
     # Common build locations from source checkouts.
     for relative in (
         BASE_DIR / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server",
@@ -109,6 +125,15 @@ def default_settings() -> dict[str, str]:
         "local_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
         "local_temperature": "0.3",
         "local_max_tokens": "4096",
+        "llama_variant": "",
+        "llama_tag": "",
+        # Existing OpenAI-compatible local API (LM Studio, Ollama, vLLM, …)
+        "api_base_url": "http://127.0.0.1:1234",
+        "api_model": "",
+        "api_key": "",
+        "api_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
+        "api_temperature": "0.3",
+        "api_max_tokens": "4096",
         # Shared run behaviour
         "per_file_timeout": "1800",
         "stop_on_failure": "1",

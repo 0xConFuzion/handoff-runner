@@ -48,6 +48,24 @@ without executing it.
 
 ### Local llama.cpp
 
+The toolchain card detects the platform/GPU and offers compatible llama.cpp
+variants:
+
+- CPU
+- Vulkan (NVIDIA/AMD/Intel)
+- CUDA 12/13 (NVIDIA), with optional bundled runtime
+- ROCm (AMD)
+- Metal (macOS)
+
+**Download llama.cpp** installs into `data/tools/llama.cpp/`, verifies the
+release SHA-256, tests the binary, and selects it automatically. GPU installs
+set GPU layers to `99`; CPU installs set `0`.
+
+**Browse Hugging Face models** opens the GGUF browser. Downloaded models go under
+the configured models folder (`models/hf/<author>/<repo>/`). Downloads support
+resume and checksum verification, and show a VRAM fit estimate when GPU memory is
+known.
+
 Set the binary and model, then start the server from the status card.
 
 Basic fields:
@@ -64,6 +82,19 @@ temperature, and max tokens.
 
 Changing the binary, model, port, or context stops a running server so the next
 run starts with the new configuration.
+
+### Local API
+
+| Setting | Meaning |
+| --- | --- |
+| Base URL | OpenAI-compatible server root; `/v1` is added when missing |
+| Model | Id from `/v1/models` or typed manually |
+| API key | Optional bearer token; stored server-side, never returned to the browser |
+| System prompt | Sent with every handoff |
+| Temperature / Max tokens | Generation controls |
+
+Press **Load models** to query the server. Works with LM Studio, Ollama, vLLM,
+and existing llama.cpp servers.
 
 ## Workspace
 

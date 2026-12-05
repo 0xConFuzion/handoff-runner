@@ -59,6 +59,39 @@ opencode models
 - If the account has no `opencode-go` models, the UI says so; you can still type
   another provider/model manually.
 
+## llama.cpp download fails
+
+- GitHub API may be rate-limited. Try again later or open the releases page
+  manually.
+- Unsupported OS/architecture: use an existing binary via the binary field.
+- GPU variant fails to launch: choose CPU or Vulkan, or install the matching
+  runtime (CUDA toolkit, ROCm, Vulkan loader).
+- Checksum failures are rejected automatically; retry the download.
+- Installed binaries live under `data/tools/llama.cpp/` and can be removed
+  safely.
+
+## Hugging Face browsing or downloads fail
+
+- Public GGUF search requires network access to `huggingface.co`.
+- Gated models need `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) in the environment
+  running the app.
+- Split models download all shards as a group; wait for the whole group.
+- `mmproj` files are vision projectors, not standalone text models.
+- Large downloads need free disk space; the app checks before starting.
+- Cancelled downloads keep a `.part` file and can be resumed.
+- If a model does not appear in Settings, press **Scan models** or **Refresh**.
+
+## Local API engine cannot connect
+
+- Confirm the base URL is reachable from the machine running Handoff Runner.
+- Press **Load models** to test `/v1/models`.
+- LM Studio default: `http://127.0.0.1:1234`.
+- Ollama default: `http://127.0.0.1:11434` (the app adds `/v1`).
+- The model id must match exactly what the server reports.
+- If the server requires a key, enter it in Settings; it is stored server-side.
+- The Local API engine expects an OpenAI-compatible
+  `/v1/chat/completions` endpoint with streaming responses.
+
 ## llama-server will not start
 
 - Confirm the binary path is an executable file.

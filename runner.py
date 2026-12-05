@@ -1,9 +1,10 @@
 """Sequential handoff runner with live streaming and cancellation.
 
-Supports three execution engines:
+Supports four execution engines:
   * ``opencode`` — the OpenCode CLI with a model from a Go subscription
   * ``cli``      — any custom shell command template
   * ``local``    — a managed llama.cpp server running a local GGUF model
+  * ``api``      — an existing OpenAI-compatible local model server
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import opencode
+import openai_api
 import sandbox
 from backup import create_backup, timestamp_slug
 from llamacpp import LlamaCancelled, LlamaError, LlamaServer
@@ -39,6 +41,7 @@ ENGINE_LABELS = {
     "opencode": "OpenCode",
     "cli": "Custom CLI",
     "local": "Local llama.cpp",
+    "api": "Local API",
 }
 
 PLAN_PROMPT = """You are running a planning session only. Do not modify, create, or delete project files. Explore the repository read-only if you need to.
@@ -211,6 +214,10 @@ class RunManager:
             except queue.Full:
                 pass
 
+    def publish(self, event: str, data: Any) -> None:
+        """Publish an app-level event (downloads, installs) over the SSE stream."""
+        self._broadcast(event, data)
+
     # -- public API -------------------------------------------------------
     def snapshot(self) -> dict:
         with self._lock:
@@ -321,6 +328,19 @@ class RunManager:
             if options.get("opencode_attach_file"):
                 label += " · attached file"
             return label
+
+        if engine == "api":
+            base = str(options.get("api_base_url") or "").strip()
+            if not base:
+                raise RunnerError("Set the Local API base URL in Settings.")
+            try:
+                openai_api.normalize_base_url(base)
+            except LlamaError as exc:
+                raise RunnerError(str(exc)) from exc
+            model = str(options.get("api_model") or "").strip()
+            if not model:
+                raise RunnerError("Choose a model for the Local API engine.")
+            return f"Local API · {model}"
 
         if engine == "local":
             binary = Path(str(options.get("llama_binary") or "")).expanduser()
@@ -549,6 +569,10 @@ class RunManager:
                             status, exit_code, note = self._execute_local(
                                 exec_item, exec_path, workdir, options
                             )
+                        elif engine == "api":
+                            status, exit_code, note = self._execute_api(
+                                exec_item, exec_path, workdir, options
+                            )
                         elif engine == "opencode":
                             status, exit_code, note = self._execute_opencode(
                                 exec_item, exec_path, workdir, timeout, options
@@ -731,6 +755,8 @@ class RunManager:
         plan_options = dict(options)
         if engine == "local":
             plan_options["local_system_prompt"] = PLAN_SYSTEM_PROMPT
+        elif engine == "api":
+            plan_options["api_system_prompt"] = PLAN_SYSTEM_PROMPT
         elif engine == "opencode":
             plan_options["opencode_agent"] = str(
                 options.get("opencode_plan_agent") or "plan"
@@ -748,6 +774,10 @@ class RunManager:
         try:
             if engine == "local":
                 status, _code, note = self._execute_local(
+                    item, prompt_path, workdir, plan_options, capture=capture
+                )
+            elif engine == "api":
+                status, _code, note = self._execute_api(
                     item, prompt_path, workdir, plan_options, capture=capture
                 )
             elif engine == "opencode":
@@ -955,6 +985,68 @@ class RunManager:
             emit_lines(force=True)
             self._log(item_id, f"Local model error: {exc}", "error")
             return "failed", None, f"Local model error: {exc}"
+
+        emit_lines(force=True)
+        return "success", 0, None
+
+    def _execute_api(
+        self,
+        item: dict,
+        path: Path,
+        workdir: Path,
+        options: dict[str, Any],
+        *,
+        capture: list[str] | None = None,
+    ) -> tuple[str, int | None, str | None]:
+        item_id = item["id"]
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return "failed", None, f"Could not read handoff: {exc}"
+
+        self._log(item_id, "Sending handoff to the local API…", "system")
+        buffer = [""]
+
+        def emit_lines(force: bool = False) -> None:
+            while "\n" in buffer[0]:
+                line, buffer[0] = buffer[0].split("\n", 1)
+                self._log(item_id, line)
+            if force and buffer[0]:
+                self._log(item_id, buffer[0])
+                buffer[0] = ""
+            elif len(buffer[0]) > 240:
+                self._log(item_id, buffer[0])
+                buffer[0] = ""
+
+        def on_chunk(text: str) -> None:
+            if capture is not None:
+                capture.append(text)
+            buffer[0] += text
+            emit_lines()
+
+        try:
+            openai_api.chat_stream(
+                str(options.get("api_base_url") or ""),
+                str(options.get("api_model") or ""),
+                content,
+                system_prompt=str(options.get("api_system_prompt") or ""),
+                api_key=str(options.get("api_key") or ""),
+                temperature=float(options.get("api_temperature") or 0.3),
+                max_tokens=int(options.get("api_max_tokens") or 0),
+                stop_event=self._stop_event,
+                on_chunk=on_chunk,
+            )
+        except LlamaCancelled:
+            emit_lines(force=True)
+            return "cancelled", None, "Stopped by user"
+        except LlamaError as exc:
+            emit_lines(force=True)
+            self._log(item_id, str(exc), "error")
+            return "failed", None, str(exc)
+        except Exception as exc:  # noqa: BLE001
+            emit_lines(force=True)
+            self._log(item_id, f"Local API error: {exc}", "error")
+            return "failed", None, f"Local API error: {exc}"
 
         emit_lines(force=True)
         return "success", 0, None

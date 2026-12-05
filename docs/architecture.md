@@ -14,6 +14,10 @@ sandbox.py      Path allowlist and optional bubblewrap confinement
 backup.py       Pre-run working-directory snapshots
 opencode.py     OpenCode binary/model/auth discovery and command building
 llamacpp.py     Managed llama-server process and chat streaming
+openai_api.py   Local API engine client for OpenAI-compatible servers
+downloads.py    Streaming/resumable downloads and safe archive extraction
+llama_installer.py  GPU/platform detection and llama.cpp installation
+huggingface.py  Hugging Face search, GGUF metadata, model downloads
 templates/      Single-page shell
 static/         CSS design system and vanilla JS client
 ```
@@ -95,9 +99,38 @@ runs are marked failed on startup.
 - **Custom CLI**: substitutes shell-quoted placeholders and runs `/bin/bash`.
 - **Local**: manages `llama-server`, sends OpenAI-compatible chat requests, and
   streams the response.
+- **Local API**: sends the same OpenAI-compatible chat request to a base URL the
+  user already runs (LM Studio, Ollama, vLLM, external llama.cpp). No process
+  lifecycle is managed by the app.
 
 The engine-specific builders live in `opencode.py` and `llamacpp.py`; the
 orchestration is in `runner.py`.
+
+## Managed downloads
+
+`llama_installer.py` resolves official GitHub release assets, probes the CPU/GPU,
+and exposes CPU/Vulkan/CUDA/ROCm/Metal variants. `downloads.py` handles Range
+resume, SHA-256 verification, cancellation, disk-space checks, and safe archive
+extraction. Installed binaries live under:
+
+```text
+data/tools/llama.cpp/<tag>-<variant>/
+  payload/...
+  install.json
+```
+
+`config.find_llama_binary()` discovers these automatically.
+
+`huggingface.py` validates repository ids and filenames, reads the public model
+API with `?blobs=true` for sizes/LFS hashes, and downloads to:
+
+```text
+models/hf/<author>/<repo>/<file>.gguf
+```
+
+Both download managers publish progress over the existing SSE stream and only
+allow one download at a time. The UI can poll their status endpoints after a
+reconnect.
 
 ## Safety model
 
