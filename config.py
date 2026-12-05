@@ -1,0 +1,118 @@
+"""Paths, defaults, and CLI detection for Handoff Runner."""
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+HANDOFFS_DIR = BASE_DIR / "handoffs"
+DATA_DIR = BASE_DIR / "data"
+BACKUPS_DIR = DATA_DIR / "backups"
+MODELS_DIR = BASE_DIR / "models"
+DB_PATH = DATA_DIR / "app.db"
+
+APP_NAME = "Handoff Runner"
+VERSION = "1.4.0"
+
+# Known autonomous coding CLIs, in order of preference.
+CLI_PRESETS = [
+    ("opencode", "OpenCode", "opencode run --auto {content}"),
+    ("claude", "Claude Code", "claude -p {content}"),
+    ("codex", "Codex", "codex exec {content}"),
+    ("aider", "Aider", "aider --message {content}"),
+]
+
+PREVIEW_TEMPLATE = "cat {file}"
+
+DEFAULT_LOCAL_SYSTEM_PROMPT = (
+    "You are an autonomous coding agent executing a handoff document. "
+    "Read the handoff carefully, then carry out its instructions in the "
+    "current working directory. Be concise and report what you changed."
+)
+
+
+def detect_clis() -> list[dict]:
+    """Return installed CLI runners (no subprocess calls, just PATH lookup)."""
+    found: list[dict] = []
+    for command, label, preset in CLI_PRESETS:
+        path = shutil.which(command)
+        if path:
+            found.append(
+                {
+                    "command": command,
+                    "label": label,
+                    "path": path,
+                    "preset": preset,
+                }
+            )
+    return found
+
+
+def find_llama_binary(configured: str = "") -> str:
+    if configured and Path(configured).expanduser().is_file():
+        return str(Path(configured).expanduser())
+    for name in ("llama-server", "llama-server.exe", "server"):
+        found = shutil.which(name)
+        if found:
+            return found
+    # Common build locations from source checkouts.
+    for relative in (
+        BASE_DIR / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server",
+        Path.home() / "llama.cpp" / "build" / "bin" / "llama-server",
+        Path.home() / "llama.cpp" / "build" / "Release" / "llama-server",
+    ):
+        if relative.is_file():
+            return str(relative)
+    return ""
+
+
+def default_settings() -> dict[str, str]:
+    installed = {cli["command"]: cli for cli in detect_clis()}
+    if "opencode" in installed:
+        template = installed["opencode"]["preset"]
+        engine = "opencode"
+    elif "claude" in installed:
+        template = installed["claude"]["preset"]
+        engine = "cli"
+    elif "codex" in installed:
+        template = installed["codex"]["preset"]
+        engine = "cli"
+    elif "aider" in installed:
+        template = installed["aider"]["preset"]
+        engine = "cli"
+    else:
+        template = PREVIEW_TEMPLATE
+        engine = "cli"
+
+    return {
+        "handoff_dir": str(HANDOFFS_DIR),
+        "workdir": str(BASE_DIR),
+        "engine": engine,
+        # Custom CLI engine
+        "command_template": template,
+        # OpenCode engine
+        "opencode_binary": installed.get("opencode", {}).get("path", "opencode"),
+        "opencode_model": "",
+        "opencode_agent": "",
+        "opencode_plan_agent": "plan",
+        "opencode_auto": "1",
+        "opencode_attach_file": "0",
+        # llama.cpp engine
+        "llama_binary": find_llama_binary(),
+        "models_dir": str(MODELS_DIR),
+        "model_path": "",
+        "llama_port": "8090",
+        "llama_ctx": "8192",
+        "llama_gpu_layers": "auto",
+        "llama_threads": "",
+        "llama_extra_args": "",
+        "local_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
+        "local_temperature": "0.3",
+        "local_max_tokens": "4096",
+        # Shared run behaviour
+        "per_file_timeout": "1800",
+        "stop_on_failure": "1",
+        "backup_before_run": "1",
+        "sandbox_runs": "1",
+        "plan_then_code": "0",
+    }

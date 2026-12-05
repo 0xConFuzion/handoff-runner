@@ -1,0 +1,400 @@
+# Handoff Runner
+
+A small local web app for running ordered markdown **handoff** files through an
+AI coding agent. Put your handoffs in a folder, arrange the order, press run,
+and watch each one stream live. Every run is saved to history with its full
+output.
+
+No accounts, no cloud service, no frontend build step — just Flask, SQLite, and
+a browser.
+
+**Current version:** 1.4.0 · **[Documentation](docs/README.md)**
+
+---
+
+## Why this exists
+
+Coding agents work best when a larger job is broken into small, explicit
+handoffs: survey the repository, plan the change, implement it, verify it. But
+running that chain by hand means copying files around, losing track of what
+already ran, and having no record of what the model did.
+
+Handoff Runner keeps that workflow in one local window:
+
+- A **queue** of markdown files in a deliberate order.
+- Three engines: OpenCode Go, any custom CLI (Claude Code, Codex, Aider, …), or
+  a local llama.cpp server.
+- A **live runner** with steps, progress, a terminal, and stop/retry controls.
+- **History** with every run, per-file notes, full logs, export, and re-run.
+- Optional **backups** and **bubblewrap confinement** so agent changes are
+  recoverable and contained.
+
+---
+
+## Quick start
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+./run.sh
+```
+
+The app opens at **http://127.0.0.1:8765**. Handoffs live in `./handoffs/`;
+runtime data (the SQLite queue/history database) lives in `./data/`.
+
+Useful flags:
+
+```bash
+./run.sh --no-open          # don't launch a browser
+./run.sh --port 9000        # use a different port
+./run.sh --host 0.0.0.0     # reachable from other machines (see Safety)
+```
+
+Three sample handoffs are included. They are written so you can try the whole
+flow safely with the **Preview (cat)** runner, which only prints each file.
+
+---
+
+## The interface
+
+### Queue
+
+- Add `.md` files by dropping them anywhere on the page, choosing them from the
+  file picker, or composing a new handoff in the app.
+- Drag rows to reorder, or use the up/down buttons. `Alt+↑` / `Alt+↓` also work
+  from a focused row.
+- Each row shows the file title, size, edit age, and **last run** status. A
+  `Changed` badge appears after a handoff is edited following a run.
+- Pause a handoff with its switch. Run the enabled queue from the top bar or run
+  one row directly.
+- Filter the queue with the search box. The empty-state actions are fully
+  wired, including choosing files and composing a new handoff.
+
+### Runner
+
+- The runner is a viewport-bound workspace: the terminal scrolls internally and
+  the page does not grow with the log.
+- Use the terminal toolbar to toggle timestamps, toggle line wrapping, copy all
+  output, download the current log, or clear the visible view.
+- **Auto-scroll** can be paused by scrolling up; a “Jump to latest” pill appears
+  when new output arrives.
+- Failed and skipped steps show their note inline.
+- **Retry failed** reruns only the failed handoffs. **Run again** reruns the
+  whole run.
+- The browser tab title updates while a run is active, and a browser
+  notification is sent when a run finishes while the tab is hidden (after
+  permission is granted once).
+
+### History
+
+- Search by run id, status, engine, command, date, or handoff filename.
+- Filter by status with the All / Success / Failed / Cancelled chips.
+- Open a run for a summary, working directory, per-item durations, and lazy
+  loading of each item's log.
+- Export a run as a `.log` file, re-run its files, or delete a single run.
+- Clear all history from the page head; it is disabled while a run is active.
+
+### Settings
+
+- Engine, workspace, safety, local-model, and system sections.
+- A sticky save bar keeps **Save** and **Discard** available while scrolling.
+  Unsaved changes are guarded when switching tabs or closing the page, and Run
+  asks whether to save first.
+- `Ctrl`/`Cmd` + `S` saves settings.
+- Safety settings are explicit: `--auto` requires confirmation and is marked
+  unsafe; bubblewrap availability is shown before trusting the confinement
+  toggle.
+- The System card shows the app version, data/backups paths, backup size, and
+  sandbox availability.
+- Advanced local-model fields are folded under **Advanced model options**.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| -------- | ------ |
+| `Ctrl/Cmd` + `Enter` | Run the enabled handoffs |
+| `Ctrl/Cmd` + `.` | Stop the active run |
+| `Ctrl/Cmd` + `S` | Save settings |
+| `Alt` + `↑` / `↓` | Move the focused handoff |
+| `Enter` / `Space` | Preview a focused handoff |
+| `R` | Run the focused handoff |
+| `Delete` | Delete a focused handoff (with confirmation) |
+| `?` | Open the shortcuts dialog |
+| `Esc` | Close a dialog |
+
+Press `?` in the app for the same list.
+
+---
+
+## The three engines
+
+Pick an engine under **Settings → Execution engine**.
+
+### 1. OpenCode Go
+
+Runs each handoff through the [OpenCode](https://opencode.ai) CLI using a model
+from a paid **opencode-go** subscription.
+
+- Requires `opencode` on your `PATH` (or set its full path in Settings) and a
+  signed-in account. Check with `opencode auth list`.
+- The model list is read from `opencode models` and filtered to the
+  `opencode-go` provider. You can type any `provider/model` by hand if you want
+  a different provider.
+- When **Plan first, then code** is enabled, the **Plan agent** field (default
+  `plan`) is used for the read-only first pass; the regular **Agent** field is
+  used for the code pass.
+- Commands are built as:
+
+  ```text
+  opencode run --model <model> [--agent <agent>] [--auto] <handoff text>
+  ```
+
+  With **Attach file** enabled it passes `--file <path>` and a short instruction
+  instead of inlining the whole document — better for long handoffs.
+
+### 2. Custom CLI
+
+Any command that reads a handoff. Placeholders are substituted and **shell
+quoted** for you:
+
+| Placeholder   | Value                                            |
+| ------------- | ------------------------------------------------ |
+| `{file}`      | Absolute path to the handoff markdown file       |
+| `{filename}`  | File name only                                   |
+| `{content}`   | Full file contents                               |
+| `{dir}`       | Directory containing the handoff                 |
+| `{workdir}`   | The configured working directory                 |
+
+Examples:
+
+```bash
+cat {file}                                  # safe preview
+claude -p {content}                         # Claude Code
+codex exec {content}                        # Codex
+aider --message {content}                   # Aider
+```
+
+Use **Preview command** in Settings to see the exact shell-quoted command for
+the first queued handoff without executing anything.
+
+The process also receives these environment variables:
+
+```text
+HANDOFF_FILE, HANDOFF_FILENAME, HANDOFF_DIR, HANDOFF_RUN_ID, HANDOFF_ITEM_ID
+```
+
+Commands run through `/bin/bash` in the configured **working directory**. Their
+combined stdout/stderr streams into the Runner tab line by line.
+
+### 3. Local llama.cpp
+
+Runs a GGUF model on this machine through a managed `llama-server` process.
+
+1. Build llama.cpp and make sure `llama-server` exists:
+
+   ```bash
+   git clone https://github.com/ggml-org/llama.cpp
+   cmake -B llama.cpp/build -S llama.cpp
+   cmake --build llama.cpp/build --config Release -t llama-server
+   ```
+
+2. In **Settings → Local llama.cpp**, point the binary field at `llama-server`
+   and choose a `.gguf` model (models in `./models/` and `~/models/` are
+   discovered automatically — press **Scan models**).
+3. Adjust context size, GPU layers, threads, or extra arguments if you like.
+4. Press **Start** to load the model. It stays warm between runs until you stop
+   it or the app exits.
+
+Each handoff is sent as a user message to the server's OpenAI-compatible
+`/v1/chat/completions` endpoint and streamed back token by token. The system
+prompt, temperature, and max tokens are configurable.
+
+---
+
+## Plan-then-code mode
+
+Enable **Settings → Workspace → Plan first, then code** to give each handoff two
+passes:
+
+1. **Plan (read-only).** The engine runs a planning session first. With the
+   OpenCode engine it uses the configured **Plan agent** (default `plan`), which
+   is read-only. With bubblewrap enabled the working directory is mounted
+   read-only for this phase, so an unexpected tool call cannot modify files.
+   The planner is asked to return a complete markdown handoff.
+2. **Code.** The plan is saved as a new handoff in your handoff folder
+   (`plan-<timestamp>-<name>.md`) and immediately executed as the code session,
+   using the normal agent/command.
+
+Generated handoffs are added to the queue but left **disabled**, so a later
+**Run queue** does not repeat the work. Enable one manually if you want to run
+it again, and delete ones you do not need.
+
+With the Custom CLI or local llama.cpp engines, the same plan prompt drives
+phase one. If bubblewrap is unavailable, the prompt still asks the model not to
+edit files, but the read-only guarantee is not enforced.
+
+---
+
+## Queue behaviour
+
+- Handoffs are every `.md` file in the handoff folder.
+- **Drag** a row to reorder; the order is persisted. Up/down buttons and
+  `Alt+↑` / `Alt+↓` work too.
+- The toggle (or the checkbox) includes or pauses a file. **Run** runs the
+  enabled files top to bottom.
+- **Run** on a single row runs just that handoff.
+- Each row shows the most recent run state and whether the file changed since
+  that run. The metadata is derived from the run history, so no extra state file
+  is needed.
+- Adding files: drop them anywhere on the page, choose them, or compose one with
+  **New handoff**. The picker accepts `.md` files.
+- **Stop on failure** halts the queue after a failed handoff; otherwise the rest
+  still run. Remaining files are marked skipped.
+- The per-file timeout kills a stuck process (default 30 minutes; `0` disables).
+
+## Runner and history
+
+- **Runner** shows the current file, a progress bar, elapsed time, a per-file
+  checklist with inline failure notes, and a live terminal. **Stop** cancels the
+  active process (or a model load) and marks the run cancelled.
+- **History** keeps every run with status, duration, engine, per-file notes, and
+  the full log. Open a run to read output per file, export it as a `.log`, run
+  the same files again, or delete just that run.
+- History detail loads item logs lazily, so opening a large run does not transfer
+  every log line up front.
+- Interrupted runs (for example, the app was killed mid-run) are recovered on
+  startup and marked as failed rather than left hanging.
+
+## Settings
+
+| Setting             | Meaning                                              |
+| ------------------- | ---------------------------------------------------- |
+| Handoff folder      | Where `.md` handoffs are discovered                  |
+| Working directory   | Where commands and agents execute                    |
+| Per-file timeout    | Seconds before a running handoff is killed (`0` = off) |
+| Stop on failure     | Don't continue the queue after a failure             |
+| Back up before each handoff | Snapshot the working directory before every file |
+| Plan first, then code | Run a read-only planning pass and a generated handoff |
+| Confine agents      | Use bubblewrap to keep writes inside the working directory |
+
+Absolute paths are recommended. Relative paths resolve against the project
+folder.
+
+---
+
+## Filesystem safety and backups
+
+The web app only touches the folders it needs: the working directory, the
+handoff folder, `data/`, and `models/`. Every path that comes from a request or
+from a discovered file is resolved and checked, so `../` names and symlinks
+that point outside the handoff folder are rejected. Model discovery only scans
+the configured models folder (plus the bundled one), not your whole home.
+
+When **Confine agents to the working directory** is on and
+[bubblewrap](https://github.com/containers/bubblewrap) is installed, each
+command runs with the machine mounted read-only and only the working directory
+writable. Handoff files and backups stay read-only, and the tool's own config
+folders (for example `~/.config/opencode`) are the only extra writable places.
+If bubblewrap is not available the run continues without confinement and says
+so in the log. The UI shows bubblewrap availability in Settings and marks it
+clearly if confinement cannot be enforced.
+
+When **Back up before each handoff** is on, the working directory is snapshotted
+before every file in the queue starts. A run creates one folder per run and one
+snapshot per handoff inside it:
+
+```text
+data/backups/run-000012-20261205-143000/
+  01-01-survey-repository/
+  02-02-plan-small-change/
+  03-03-implement-and-verify/
+```
+
+That way you can restore the exact state from just before the handoff that
+misbehaved instead of losing the work of the earlier steps. Each snapshot
+preserves symlinks, skips reproducible folders such as `node_modules`, `.venv`,
+and `__pycache__`, and writes a `.handoff-backup.json` manifest with the file
+count, size, and any errors. To restore, copy the snapshot's contents back over
+the working directory. The Settings → System card shows the current backup
+count and size. Backups are never pruned automatically, so remove old folders
+under `data/backups/` when you no longer need them. They live under `data/`,
+which is already git-ignored.
+
+---
+
+## Project layout
+
+```text
+app.py          Flask app, JSON API, SSE stream, entry point
+config.py       Paths, defaults, CLI/llama-server detection
+sandbox.py      Path allowlist and bubblewrap confinement for runs
+backup.py       Pre-run working-directory snapshots
+store.py        SQLite: settings, queue, runs, items, logs
+runner.py       Queue execution, streaming, cancellation, engines
+opencode.py     OpenCode model discovery and command builder
+llamacpp.py     Managed llama-server lifecycle and chat streaming
+templates/      index.html
+static/         app.css, app.js
+handoffs/       Your markdown handoffs (three samples included)
+data/           app.db and backups/ — created at runtime
+models/         Optional GGUF models
+docs/           User, operator, and API documentation
+```
+
+## API sketch
+
+The UI is a thin client over a small JSON API. See
+[`docs/api.md`](docs/api.md) for request/response details.
+
+```text
+GET    /api/state                     files, runner, settings, detection, sandbox
+GET    /api/system                    version, paths, backup usage, sandbox
+POST   /api/files                     create a handoff
+PUT    /api/files/<name>              overwrite a handoff
+GET    /api/files/<name>/content      read a handoff
+DELETE /api/files/<name>              delete a handoff
+POST   /api/queue/order|toggle|rescan reorder / enable / rescan
+POST   /api/run/start|stop            control the queue
+GET    /api/run/stream                SSE: snapshot/log/item/run/llama
+GET    /api/history[/<id>]            run history and detail (?lazy=1)
+GET    /api/history/<id>/items/<item>/logs  lazy item output
+DELETE /api/history/<id>              delete one run
+DELETE /api/history                   clear history
+GET    /api/settings                  read settings
+POST   /api/settings                  save settings
+GET    /api/opencode/models           opencode-go models + auth
+GET    /api/llama/status              local model state
+POST   /api/llama/start|stop          load / unload the local model
+GET    /api/models                    discover GGUF files
+```
+
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Getting started](docs/getting-started.md)
+- [Engines](docs/engines.md)
+- [Queue, runner, and history](docs/queue-and-runs.md)
+- [Settings and safety](docs/settings.md)
+- [API reference](docs/api.md)
+- [Architecture](docs/architecture.md)
+- [Troubleshooting](docs/troubleshooting.md)
+
+## Safety notes
+
+This app **executes commands** on your machine and, with `--auto`, lets an agent
+act without confirmation. Treat handoffs as code.
+
+- Keep the server on `127.0.0.1` unless you understand the exposure. There is no
+  authentication.
+- Only run handoffs you trust, and point the working directory at a project you
+  are willing to let an agent modify.
+- The **Preview (cat)** command is a safe way to validate the queue without
+  invoking a model.
+
+## Requirements
+
+- Python 3.10+ and Flask 3.x
+- Optional: the OpenCode CLI and an opencode-go subscription
+- Optional: a llama.cpp `llama-server` build and a GGUF model
+- Optional: bubblewrap for agent confinement

@@ -1,0 +1,143 @@
+# Architecture
+
+Handoff Runner is intentionally small: Python 3.10+, Flask, SQLite, and a
+browser. There is no Node build step and no frontend framework.
+
+## Components
+
+```text
+app.py          Flask routes, JSON API, SSE entry point, settings validation
+config.py       Filesystem paths, defaults, CLI/llama detection
+store.py        SQLite access: settings, queue, runs, items, logs
+runner.py       Queue execution, subprocess lifecycle, cancellation, engines
+sandbox.py      Path allowlist and optional bubblewrap confinement
+backup.py       Pre-run working-directory snapshots
+opencode.py     OpenCode binary/model/auth discovery and command building
+llamacpp.py     Managed llama-server process and chat streaming
+templates/      Single-page shell
+static/         CSS design system and vanilla JS client
+```
+
+## Request flow
+
+```text
+Browser
+  │  GET /api/state, /api/history, /api/system
+  │  POST queue/run/settings/files
+  ▼
+Flask app
+  │  validate + resolve paths
+  ▼
+Store (SQLite)
+  │  queue, settings, run records, logs
+  ▲
+  │  RunManager (worker thread)
+  │  subprocess / opencode / llama-server
+  ▼
+SSE /api/run/stream
+  │  snapshot, status, item, log, run, llama
+  ▼
+Browser
+```
+
+The browser is a thin client. The server owns the queue order, run state,
+history, and log buffer.
+
+## Data model
+
+```sql
+settings(key, value)
+
+queue(filename, position, enabled)
+
+runs(id, status, started_at, finished_at,
+     total_items, completed_items, command_template, workdir)
+
+run_items(id, run_id, filename, position, status,
+          exit_code, note, started_at, finished_at)
+
+run_logs(id, run_id, item_id, ts, stream, text)
+```
+
+- `queue` is reconciled against the `.md` files on disk on every rescan.
+- `runs` and `run_items` are the durable record of execution.
+- `run_logs` stores the streamed output. History lazy-loads item logs.
+- `run_items` is also the source for the queue's “last run” and “changed since
+  run” badges.
+
+## Queue context query
+
+For each queue row the API returns:
+
+- the latest run item for that filename (`MAX(id)` per filename), and
+- whether the file's mtime is newer than that item's `finished_at`.
+
+This gives users useful context without adding a second state store.
+
+## Execution
+
+`RunManager.start()` freezes the options and filenames for the run, creates the
+`runs` and `run_items` rows, and starts a worker thread. The worker:
+
+1. Optionally creates a backup snapshot.
+2. Optionally runs a read-only planning pass and writes a `plan-*.md`.
+3. Executes the handoff through the selected engine.
+4. Streams stdout/stderr line by line into the in-memory log buffer and SQLite.
+5. Marks the item and, when done, the run.
+6. Broadcasts SSE events.
+
+Cancellation sets a stop event and terminates the active process. Stale running
+runs are marked failed on startup.
+
+## Engines
+
+- **OpenCode**: builds `opencode run ...`, optionally with `--file` or `--auto`.
+- **Custom CLI**: substitutes shell-quoted placeholders and runs `/bin/bash`.
+- **Local**: manages `llama-server`, sends OpenAI-compatible chat requests, and
+  streams the response.
+
+The engine-specific builders live in `opencode.py` and `llamacpp.py`; the
+orchestration is in `runner.py`.
+
+## Safety model
+
+- All request-derived paths pass through `sandbox.safe_join` and
+  `sandbox.ensure_inside`.
+- The filesystem root is rejected for handoff/workdir/model folders.
+- Bubblewrap, when available and enabled, mounts the machine read-only and makes
+  only the working directory (and CLI config dirs) writable.
+- Backups snapshot the working directory before each handoff.
+- `--auto` is explicit, confirmed in the UI, and marked unsafe.
+
+There is no authentication. The intended deployment is `127.0.0.1`.
+
+## SSE
+
+`GET /api/run/stream` sends an initial `snapshot`, then events from the run
+manager's subscriber queue. A 15-second timeout emits a comment ping. The client
+rebuilds its terminal from the snapshot on reconnect and clears it when a new run
+ID appears.
+
+## Frontend
+
+- One HTML shell, one CSS file, one vanilla JS module.
+- State lives in a small `S` object.
+- Modals are generated from a single `openModal()` implementation with focus
+  trapping, labels, inert background, and focus restore.
+- The terminal batches incoming log lines on `requestAnimationFrame` and caps the
+  DOM at 4,000 lines.
+- Preferences such as theme, auto-scroll, timestamps, and wrap are stored in
+  `localStorage`.
+
+## Testing
+
+There is no test runner in the repository. Changes should be verified with:
+
+- `python3 -m py_compile app.py store.py`
+- `node --check static/js/app.js`
+- A safe `cat {file}` run through the queue
+- Playwright or a browser at desktop (≥1440px) and mobile (390px) widths,
+  light and dark, keyboard-only where possible
+
+The 1.4 verification pass covered queue, runner, history, settings, dialogs,
+mobile layouts, long logs, filters, keyboard navigation, and error paths.

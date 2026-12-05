@@ -1,0 +1,2807 @@
+/* Handoff Runner — client */
+'use strict';
+
+const ICONS = {
+  play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>',
+  trash: '<path d="M4 7h16M9.5 7V5h5v2M18 7l-1 13H7L6 7"/><path d="M10 11v5M14 11v5"/>',
+  grip: '<circle cx="9" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.25" fill="currentColor" stroke="none"/>',
+  eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/>',
+  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  spark: '<path d="M12 3.5l1.6 4.9 4.9 1.6-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6z"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+  history: '<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 6.5"/>',
+  alert: '<path d="M12 3.5 2.8 20h18.4z"/><path d="M12 9v5M12 17.2v.1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.4v.1"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-.9.7-1.6 1.2-1.6 2.6M12 17.3v.1"/>',
+  monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
+  chevronRight: '<path d="m9 5 7 7-7 7"/>',
+  chevronUp: '<path d="m6 15 6-6 6 6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
+};
+
+const TERM_MAX = 4000;
+const HISTORY_MAX = 500;
+
+const S = {
+  files: [],
+  runner: { state: 'idle', run: null, current_item_id: null },
+  settings: {},
+  detected: [],
+  llama: {},
+  llamaLastLog: '',
+  sandbox: { available: true },
+  version: '',
+  paths: {},
+  system: null,
+  history: [],
+  historyLoaded: false,
+  historyFilter: '',
+  historyStatus: 'all',
+  historyLimit: 100,
+  queueFilter: '',
+  opencodeModels: [],
+  opencodeAuth: [],
+  opencodeTotal: 0,
+  ggufModels: [],
+  tab: 'queue',
+  dragFilename: null,
+  es: null,
+  termLines: 0,
+  termEntries: [],
+  pendingLogs: [],
+  logFrame: null,
+  autoScrollPinned: true,
+  unseenLines: 0,
+  settingsPopulated: false,
+  settingsDirty: false,
+  seenSnapshot: false,
+  lastActiveItemId: null,
+  modal: null,
+  suppressAutoConfirm: false,
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[character]));
+}
+
+function icon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+}
+
+function applyIcons(root = document) {
+  $$('[data-icon]', root).forEach((element) => {
+    if (element.querySelector('svg')) return;
+    element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
+  });
+}
+
+function prefGet(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value == null ? fallback : value;
+  } catch (error) {
+    return fallback;
+  }
+}
+
+function prefSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { /* ignore */ }
+}
+
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+async function api(path, options = {}) {
+  const config = { ...options };
+  if (config.body && typeof config.body !== 'string') config.body = JSON.stringify(config.body);
+  config.headers = { 'Content-Type': 'application/json', ...(config.headers || {}) };
+  const response = await fetch(path, config);
+  let data = {};
+  try {
+    data = await response.json();
+  } catch (error) {
+    data = {};
+  }
+  if (!response.ok) throw new Error(data.error || ('Request failed (' + response.status + ')'));
+  return data;
+}
+
+/* -- formatting ---------------------------------------------------------- */
+function relativeTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < 45) return 'just now';
+  if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + 'm ago';
+  if (seconds < 86400) return Math.round(seconds / 3600) + 'h ago';
+  if (seconds < 604800) return Math.round(seconds / 86400) + 'd ago';
+  const options = { month: 'short', day: 'numeric' };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+  return date.toLocaleDateString(undefined, options);
+}
+
+function formatBytes(bytes) {
+  const number = Number(bytes) || 0;
+  if (number < 1024) return number + ' B';
+  if (number < 1048576) return (number / 1024).toFixed(1) + ' KB';
+  if (number < 1073741824) return (number / 1048576).toFixed(1) + ' MB';
+  if (number < 1099511627776) return (number / 1073741824).toFixed(1) + ' GB';
+  return (number / 1099511627776).toFixed(1) + ' TB';
+}
+
+function formatDuration(ms) {
+  if (ms == null || Number.isNaN(ms)) return '—';
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return total + 's';
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return minutes + 'm ' + (total % 60) + 's';
+  return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
+}
+
+function clock(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+function runDate(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function durationOf(run) {
+  if (!run || !run.started_at) return null;
+  const start = new Date(run.started_at).getTime();
+  const end = run.finished_at ? new Date(run.finished_at).getTime() : Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, end - start);
+}
+
+function basename(path) {
+  if (!path) return '';
+  return String(path).split('/').pop();
+}
+
+function engineLabelFrom(value) {
+  if (!value) return '—';
+  if (value === 'opencode') return 'OpenCode';
+  if (value === 'cli') return 'Custom CLI';
+  if (value === 'local') return 'llama.cpp';
+  return value;
+}
+
+function runEngineLabel(run) {
+  if (!run) return '—';
+  if (run.engine) return engineLabelFrom(run.engine);
+  const template = run.command_template || '';
+  if (template.startsWith('OpenCode')) return 'OpenCode';
+  if (template.startsWith('llama.cpp')) return 'llama.cpp';
+  return 'Custom CLI';
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function statusLabel(status) {
+  if (status === 'success') return 'Succeeded';
+  if (status === 'failed') return 'Failed';
+  if (status === 'cancelled') return 'Cancelled';
+  if (status === 'skipped') return 'Skipped';
+  return status;
+}
+
+/* -- toasts -------------------------------------------------------------- */
+function toast(message, type = 'info', options = {}) {
+  const root = $('#toastRoot');
+  const element = document.createElement('div');
+  element.className = 'toast toast-' + type;
+  if (type === 'error') element.setAttribute('role', 'alert');
+  element.innerHTML = icon(type === 'success' ? 'check' : type === 'error' ? 'alert' : 'info') +
+    '<span class="toast-message"></span>' +
+    (options.action ? '<button class="toast-action" type="button"></button>' : '');
+  $('.toast-message', element).textContent = message;
+  if (options.action) {
+    const action = $('.toast-action', element);
+    action.textContent = options.action.label;
+    action.addEventListener('click', async () => {
+      try { await options.action.onClick(); } catch (error) { toast(error.message, 'error'); }
+      element.remove();
+    });
+  }
+  root.append(element);
+  while (root.children.length > 4) root.firstElementChild.remove();
+
+  const duration = options.duration != null ? options.duration : (type === 'error' ? 8000 : 3800);
+  let timer = null;
+  const startTimer = () => {
+    timer = setTimeout(() => {
+      element.classList.add('is-leaving');
+      setTimeout(() => element.remove(), 240);
+    }, duration);
+  };
+  const stopTimer = () => { if (timer) clearTimeout(timer); timer = null; };
+  element.addEventListener('mouseenter', stopTimer);
+  element.addEventListener('mouseleave', startTimer);
+  startTimer();
+}
+
+function setPending(button, pending, label) {
+  if (!button) return;
+  if (pending) {
+    if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+    button.disabled = true;
+    if (label) button.textContent = label;
+  } else {
+    button.disabled = false;
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    }
+  }
+}
+
+/* -- theme --------------------------------------------------------------- */
+function systemPrefersDark() {
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function applyTheme(mode, persist = true) {
+  const themeMode = ['system', 'light', 'dark'].includes(mode) ? mode : 'system';
+  const dark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark());
+  document.documentElement.dataset.themeMode = themeMode;
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = $('#themeColorMeta');
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#f5f5f7');
+  if (persist) prefSet('hr-theme', themeMode);
+  renderThemeButton();
+}
+
+function renderThemeButton() {
+  const mode = document.documentElement.dataset.themeMode || 'system';
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const button = $('#themeBtn');
+  if (!button) return;
+  button.innerHTML = icon(mode === 'system' ? 'monitor' : dark ? 'sun' : 'moon');
+  const label = 'Appearance: ' + (mode === 'system' ? 'System' : dark ? 'Dark' : 'Light') + '. Click to switch.';
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function cycleTheme() {
+  const current = document.documentElement.dataset.themeMode || 'system';
+  const next = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system';
+  applyTheme(next);
+  toast('Appearance: ' + (next === 'system' ? 'System' : next === 'light' ? 'Light' : 'Dark') + '.', 'info', { duration: 1800 });
+}
+
+/* -- tabs / navigation --------------------------------------------------- */
+function setTab(tab, push = true) {
+  const allowed = ['queue', 'runner', 'history', 'settings'];
+  if (!allowed.includes(tab)) tab = 'queue';
+  if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
+    openDirtySettingsDialog(tab);
+    return;
+  }
+  applyTab(tab, push);
+}
+
+function applyTab(tab, push = true) {
+  const previousTab = S.tab;
+  S.tab = tab;
+  document.body.dataset.tab = tab;
+  if (previousTab !== tab) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+  $$('.segmented-item').forEach((button) => {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
+  });
+  $$('.tab-panel').forEach((panel) => {
+    const active = panel.dataset.panel === tab;
+    panel.classList.toggle('is-active', active);
+    panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+  });
+  if (push && location.hash !== '#' + tab) {
+    window.history.pushState({ tab }, '', '#' + tab);
+  } else if (!push && location.hash !== '#' + tab) {
+    window.history.replaceState({ tab }, '', '#' + tab);
+  }
+  if (tab === 'history') {
+    if (!S.historyLoaded) loadHistory();
+    else renderHistory();
+  }
+  if (tab === 'settings') {
+    populateSettings();
+    loadOpenCodeModels(false);
+    loadGgufModels(false);
+    loadSystem();
+  }
+  if (tab === 'queue') refreshFilesQuiet();
+  if (tab === 'runner') {
+    requestAnimationFrame(() => {
+      const terminal = $('#terminal');
+      if (terminal && $('#autoScroll').checked && S.autoScrollPinned) {
+        terminal.scrollTop = terminal.scrollHeight;
+      }
+    });
+  }
+  updateDocumentTitle();
+}
+
+function bindTabKeyboard() {
+  const tablist = $('.segmented');
+  if (!tablist) return;
+  tablist.addEventListener('keydown', (event) => {
+    const tabs = $$('.segmented-item', tablist);
+    const index = tabs.indexOf(document.activeElement);
+    if (index < 0) return;
+    let next = null;
+    if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
+    else if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length];
+    else if (event.key === 'Home') next = tabs[0];
+    else if (event.key === 'End') next = tabs[tabs.length - 1];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+      setTab(next.dataset.tab);
+    }
+  });
+}
+
+/* -- hero / engine ------------------------------------------------------- */
+function currentItem(run) {
+  if (!run || !run.items) return null;
+  return run.items.find((item) => item.status === 'running') || null;
+}
+
+function renderHero() {
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  const enabled = S.files.filter((file) => file.enabled).length;
+  const count = S.files.length;
+  const run = S.runner.run;
+
+  if (running && run) {
+    const item = currentItem(run);
+    $('#heroEyebrow').textContent = 'Running · ' + (run.completed_items || 0) + ' of ' + run.total_items;
+    $('#heroSub').textContent = item
+      ? 'Streaming ' + item.filename + ' — every step is recorded in history.'
+      : 'Preparing the queue. Live output appears under Runner.';
+  } else if (run && S.runner.state === 'idle') {
+    $('#heroEyebrow').textContent = run.status === 'success' ? 'Last run finished cleanly' : 'Last run ' + run.status;
+    $('#heroSub').textContent = count
+      ? enabled + ' of ' + count + ' handoff' + (count === 1 ? '' : 's') + ' enabled. Ready when you are.'
+      : 'Add markdown handoffs to begin.';
+  } else {
+    $('#heroEyebrow').textContent = count
+      ? count + ' handoff' + (count === 1 ? '' : 's') + ' in the queue'
+      : 'Handoff Runner';
+    $('#heroSub').textContent = count
+      ? enabled + ' enabled · arrange the order, then hand them to your model.'
+      : 'Add markdown handoffs, arrange the queue, and watch every run stream live.';
+  }
+
+  const runBtn = $('#globalRunBtn');
+  const stopBtn = $('#globalStopBtn');
+  const queueHero = $('#queueHero');
+  if (queueHero) queueHero.classList.toggle('is-compact', Boolean(run));
+  if (runBtn) {
+    runBtn.hidden = running;
+    runBtn.innerHTML = icon('play') + '<span>' + (enabled ? 'Run ' + enabled : 'Run') + '</span>';
+    runBtn.disabled = running || enabled === 0;
+    runBtn.title = enabled === 0 ? 'Enable at least one handoff first' : 'Run the enabled handoffs';
+  }
+  if (stopBtn) {
+    stopBtn.hidden = !running;
+    stopBtn.disabled = S.runner.state === 'stopping';
+    stopBtn.innerHTML = icon('stop') + '<span>' + (S.runner.state === 'stopping' ? 'Stopping…' : 'Stop') + '</span>';
+  }
+  const dot = $('#navLiveDot');
+  if (dot) dot.classList.toggle('is-live', running);
+  updateDocumentTitle();
+}
+
+function renderEngineCard() {
+  const engine = S.settings.engine || 'opencode';
+  const dot = $('#engineDot');
+  let name = 'OpenCode Go';
+  let model = S.settings.opencode_model || 'Default OpenCode model';
+  let hint = 'Paid Go models through your signed-in OpenCode account.';
+  let dotClass = '';
+
+  if (engine === 'local') {
+    name = 'llama.cpp';
+    model = basename(S.settings.model_path) || 'No model selected';
+    hint = 'Loaded locally and kept warm between runs.';
+    const state = S.llama.state || 'stopped';
+    dotClass = state === 'running' ? 'is-running'
+      : state === 'loading' ? 'is-loading'
+      : state === 'error' ? 'is-error' : '';
+  } else if (engine === 'cli') {
+    name = 'Custom CLI';
+    model = S.settings.command_template || 'No command set';
+    hint = 'Any command template you like.';
+  }
+
+  if (S.settings.plan_then_code) hint += ' Plan → code mode is on.';
+  if (S.sandbox && S.sandbox.available === false && S.settings.sandbox_runs) {
+    hint += ' Bubblewrap is not installed, so confinement is not enforced.';
+  }
+  $('#engineName').textContent = name;
+  $('#engineModel').textContent = model;
+  $('#engineModel').title = model;
+  $('#engineHint').textContent = hint;
+  dot.className = 'status-dot ' + dotClass;
+}
+
+/* -- queue --------------------------------------------------------------- */
+function lastRunBadge(file) {
+  const last = file.last_run;
+  if (!last) return '';
+  const status = last.status || 'unknown';
+  const label = status === 'success' ? 'Ran' : status === 'failed' ? 'Failed' : status === 'cancelled' ? 'Stopped' : status;
+  const when = last.finished_at ? relativeTime(last.finished_at) : '';
+  return '<span class="queue-run-badge is-' + esc(status) + '" title="' + esc(statusLabel(status) + (when ? ' · ' + when : '')) + '">' +
+    '<span class="run-badge-dot"></span>' + esc(label) + (when ? ' ' + esc(when) : '') + '</span>';
+}
+
+function queueMeta(file) {
+  const bits = [
+    file.title && file.title !== file.filename ? file.title : 'Markdown handoff',
+    formatBytes(file.size),
+    'edited ' + relativeTime(file.modified),
+  ];
+  return bits.join(' · ');
+}
+
+function renderQueue(preserveFocus = true) {
+  const list = $('#queueList');
+  const empty = $('#queueEmpty');
+  const filterEmpty = $('#queueFilterEmpty');
+  const active = document.activeElement;
+  let focusKey = null;
+  if (preserveFocus && active && list.contains(active)) {
+    const row = active.closest('.queue-item');
+    focusKey = {
+      filename: row ? row.dataset.filename : null,
+      act: active.dataset ? active.dataset.act : null,
+      isRow: active === row,
+    };
+  }
+
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  const filter = S.queueFilter.trim().toLowerCase();
+  const visible = S.files.filter((file) => {
+    if (!filter) return true;
+    return (file.filename + ' ' + (file.title || '')).toLowerCase().includes(filter);
+  });
+
+  list.innerHTML = '';
+  empty.hidden = S.files.length > 0;
+  filterEmpty.hidden = !(S.files.length > 0 && visible.length === 0 && filter);
+  if (filter) $('#queueFilterText').textContent = 'No handoffs match “' + S.queueFilter.trim() + '”.';
+  list.hidden = visible.length === 0;
+
+  visible.forEach((file) => {
+    const index = S.files.indexOf(file);
+    const row = document.createElement('div');
+    row.className = 'queue-item' + (file.enabled ? '' : ' is-paused');
+    row.draggable = !running;
+    row.dataset.filename = file.filename;
+    row.tabIndex = 0;
+    row.setAttribute('aria-label', file.filename + (file.enabled ? '' : ' (paused)'));
+    const disableAttr = running ? ' disabled' : '';
+    const runTitle = running ? 'A run is already in progress' : 'Run this handoff';
+    row.innerHTML =
+      '<button class="grip" type="button" tabindex="-1" aria-label="Drag to reorder">' + icon('grip') + '</button>' +
+      '<span class="queue-index">' + String(index + 1).padStart(2, '0') + '</span>' +
+      '<div class="queue-main">' +
+        '<div class="queue-title-row">' +
+          '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
+          (file.enabled ? '' : '<span class="badge">Paused</span>') +
+          (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
+          lastRunBadge(file) +
+        '</div>' +
+        '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
+      '</div>' +
+      '<div class="queue-actions">' +
+        '<button class="icon-btn xs reorder-btn" type="button" data-act="up" title="Move up"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' up">' + icon('chevronUp') + '</button>' +
+        '<button class="icon-btn xs reorder-btn" type="button" data-act="down" title="Move down"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' down">' + icon('chevronDown') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="preview" title="Preview" aria-label="Preview ' + esc(file.filename) + '">' + icon('eye') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="run" title="' + runTitle + '"' + disableAttr + ' aria-label="Run ' + esc(file.filename) + '">' + icon('play') + '</button>' +
+        '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
+        '<button class="icon-btn xs is-danger" type="button" data-act="delete" title="Delete"' + disableAttr + ' aria-label="Delete ' + esc(file.filename) + '">' + icon('trash') + '</button>' +
+      '</div>';
+    list.append(row);
+  });
+
+  const enabled = S.files.filter((file) => file.enabled).length;
+  let summary = S.files.length
+    ? S.files.length + ' handoff' + (S.files.length === 1 ? '' : 's') + ' · ' + enabled + ' enabled · drag to reorder'
+    : 'Nothing queued yet';
+  if (filter) summary += ' · ' + visible.length + ' shown';
+  $('#queueSummary').textContent = summary;
+  $('#handoffPath').textContent = S.settings.handoff_dir || '';
+  $('#handoffPath').title = S.settings.handoff_dir || '';
+
+  if (focusKey) {
+    const targetRow = visible.find((file) => file.filename === focusKey.filename);
+    if (targetRow) {
+      const row = $('.queue-item[data-filename="' + CSS.escape(focusKey.filename) + '"]', list);
+      let target = null;
+      if (row) {
+        target = focusKey.act ? $('[data-act="' + focusKey.act + '"]', row) : row;
+      }
+      if (target) target.focus();
+    }
+  }
+
+  renderHero();
+  renderEngineCard();
+}
+
+async function toggleFile(filename, enabled) {
+  try {
+    const data = await api('/api/queue/toggle', { method: 'POST', body: { filename, enabled } });
+    S.files = data.files;
+    renderQueue();
+  } catch (error) {
+    toast(error.message, 'error');
+    refreshFilesQuiet();
+  }
+}
+
+async function persistOrder() {
+  try {
+    const data = await api('/api/queue/order', {
+      method: 'POST',
+      body: { order: S.files.map((file) => file.filename) },
+    });
+    S.files = data.files;
+    renderQueue();
+  } catch (error) {
+    toast(error.message, 'error');
+    refreshFilesQuiet();
+  }
+}
+
+function moveBy(filename, delta) {
+  const from = S.files.findIndex((file) => file.filename === filename);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= S.files.length) return;
+  const [item] = S.files.splice(from, 1);
+  S.files.splice(to, 0, item);
+  renderQueue();
+  persistOrder();
+}
+
+function moveOnto(filename, targetFilename, after) {
+  const from = S.files.findIndex((file) => file.filename === filename);
+  let to = S.files.findIndex((file) => file.filename === targetFilename);
+  if (from < 0 || to < 0 || from === to) return;
+  const [item] = S.files.splice(from, 1);
+  if (from < to) to -= 1;
+  if (after) to += 1;
+  S.files.splice(to, 0, item);
+  renderQueue();
+  persistOrder();
+}
+
+function fileSignature(files) {
+  return JSON.stringify(files.map((file) => [
+    file.filename,
+    file.enabled,
+    file.size,
+    file.modified,
+    file.title,
+    file.last_run ? [file.last_run.status, file.last_run.finished_at, file.last_run.run_id] : null,
+    file.changed_since_run,
+  ]));
+}
+
+async function refreshFilesQuiet() {
+  if (S.dragFilename) return;
+  try {
+    const data = await api('/api/queue/rescan', { method: 'POST' });
+    const before = fileSignature(S.files);
+    const after = fileSignature(data.files);
+    if (before !== after) {
+      S.files = data.files;
+      renderQueue();
+    }
+  } catch (error) {
+    /* quiet by design */
+  }
+}
+
+function isMarkdownFile(name) {
+  return /\.md$/i.test(name);
+}
+
+async function uploadFiles(fileList) {
+  const all = Array.from(fileList);
+  const files = all.filter((file) => isMarkdownFile(file.name));
+  if (!files.length) {
+    toast('Only .md files can be added.', 'error');
+    return;
+  }
+  if (files.length < all.length) {
+    toast((all.length - files.length) + ' non-markdown file(s) skipped.', 'info');
+  }
+  let saved = 0;
+  const renamed = [];
+  for (const file of files) {
+    try {
+      const content = await file.text();
+      const data = await api('/api/files', { method: 'POST', body: { filename: file.name, content } });
+      saved += 1;
+      if (data.filename && data.filename !== file.name) renamed.push(file.name + ' → ' + data.filename);
+    } catch (error) {
+      toast(file.name + ': ' + error.message, 'error');
+    }
+  }
+  if (saved) {
+    toast('Added ' + saved + ' handoff' + (saved === 1 ? '' : 's') + (renamed.length ? ' · saved as ' + renamed.join(', ') : '') + '.', 'success');
+    await refreshFilesQuiet();
+    const data = await api('/api/queue/rescan', { method: 'POST' });
+    S.files = data.files;
+    renderQueue();
+  }
+}
+
+/* -- run ----------------------------------------------------------------- */
+function maybeRequestNotifications() {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'default' && prefGet('hr-notify-asked', '0') !== '1') {
+    prefSet('hr-notify-asked', '1');
+    try { Notification.requestPermission(); } catch (error) { /* ignore */ }
+  }
+}
+
+function notifyRunFinished(run) {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification('Handoff Runner · Run #' + run.id, {
+      body: 'Run ' + run.status + ' · ' + (run.completed_items || 0) + ' of ' + (run.total_items || 0) + ' handoffs.',
+      tag: 'handoff-run-' + run.id,
+    });
+  } catch (error) { /* ignore */ }
+}
+
+function updateDocumentTitle() {
+  const run = S.runner.run;
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  if (running && run) {
+    const item = currentItem(run);
+    document.title = '▶ ' + (run.completed_items || 0) + '/' + (run.total_items || 0) +
+      (item ? ' · ' + item.filename : '') + ' — Handoff Runner';
+  } else {
+    document.title = 'Handoff Runner';
+  }
+}
+
+function announce(message) {
+  const region = $('#srStatus');
+  if (!region) return;
+  region.textContent = '';
+  setTimeout(() => { region.textContent = message; }, 30);
+}
+
+function openDirtyRunDialog(filenames) {
+  openModal({
+    title: 'Unsaved settings',
+    subtitle: 'The run uses saved configuration, not the values currently on screen.',
+    body: '<p class="modal-text">Save your changes first, or run with the configuration already saved.</p>',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close data-focus-cancel>Cancel</button>' +
+      '<button class="btn btn-secondary" id="runWithSavedBtn" type="button">Run with saved</button>' +
+      '<button class="btn btn-primary" id="saveAndRunBtn" type="button">Save &amp; run</button>',
+    focus: 'cancel',
+    onMount(root) {
+      $('#runWithSavedBtn', root).addEventListener('click', () => {
+        closeModal(true);
+        startRun(filenames, { skipDirty: true });
+      });
+      $('#saveAndRunBtn', root).addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        setPending(button, true, 'Saving…');
+        const ok = await saveSettings({ silent: true });
+        setPending(button, false);
+        if (ok) {
+          closeModal(true);
+          startRun(filenames, { skipDirty: true });
+        }
+      });
+    },
+  });
+}
+
+function openDirtySettingsDialog(nextTab) {
+  openModal({
+    title: 'Unsaved settings',
+    subtitle: 'You have changes that have not been saved.',
+    body: '<p class="modal-text">Save them before leaving Settings, discard them, or stay here and keep editing.</p>',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close data-focus-cancel>Cancel</button>' +
+      '<button class="btn btn-secondary" id="discardAndLeaveBtn" type="button">Discard changes</button>' +
+      '<button class="btn btn-primary" id="saveAndLeaveBtn" type="button">Save &amp; continue</button>',
+    focus: 'cancel',
+    onMount(root) {
+      $('#discardAndLeaveBtn', root).addEventListener('click', () => {
+        populateSettings(true);
+        setDirty(false);
+        closeModal(true);
+        applyTab(nextTab);
+      });
+      $('#saveAndLeaveBtn', root).addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        setPending(button, true, 'Saving…');
+        const ok = await saveSettings({ silent: true });
+        setPending(button, false);
+        if (ok) {
+          closeModal(true);
+          applyTab(nextTab);
+        }
+      });
+    },
+    onClose() {
+      if (S.tab === 'settings' && location.hash && location.hash !== '#settings') {
+        window.history.replaceState({ tab: 'settings' }, '', '#settings');
+      }
+    },
+  });
+}
+
+async function startRun(filenames, options = {}) {
+  if (S.settingsDirty && !options.skipDirty) {
+    openDirtyRunDialog(filenames);
+    return;
+  }
+  maybeRequestNotifications();
+  try {
+    const payload = filenames ? { filenames } : {};
+    const snapshot = await api('/api/run/start', { method: 'POST', body: payload });
+    applyRunnerSnapshot(snapshot, true);
+    setTab('runner');
+    announce('Run started.');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function stopRun() {
+  try {
+    await api('/api/run/stop', { method: 'POST' });
+    toast('Stopping the run…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function rerunLast() {
+  const run = S.runner.run;
+  if (!run || !run.items || !run.items.length) return;
+  rerunFrom(run);
+}
+
+function rerunFrom(run) {
+  const existing = new Set(S.files.map((file) => file.filename));
+  const names = run.items.map((item) => item.filename).filter((name) => existing.has(name));
+  if (!names.length) {
+    toast('Those handoff files are no longer in the folder.', 'error');
+    return;
+  }
+  if (names.length < run.items.length) {
+    toast((run.items.length - names.length) + ' missing file(s) will be skipped.', 'info');
+  }
+  closeModal(true);
+  startRun(names);
+}
+
+function retryFailed() {
+  const run = S.runner.run;
+  if (!run || !run.items) return;
+  const existing = new Set(S.files.map((file) => file.filename));
+  const names = run.items
+    .filter((item) => item.status === 'failed')
+    .map((item) => item.filename)
+    .filter((name) => existing.has(name));
+  if (!names.length) {
+    toast('There are no failed handoffs to retry.', 'info');
+    return;
+  }
+  startRun(names);
+}
+
+/* -- runner -------------------------------------------------------------- */
+function renderRunner() {
+  const run = S.runner.run;
+  const state = S.runner.state;
+  const running = state === 'running' || state === 'stopping';
+  const item = currentItem(run);
+  const pill = $('#runPill');
+  const status = running ? (state === 'stopping' ? 'stopping' : 'running') : (run ? run.status : 'idle');
+
+  pill.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+  pill.className = 'pill ' + (running ? 'is-running' : run ? 'is-' + run.status : '');
+
+  if (run) {
+    $('#runTitle').textContent = running
+      ? (item ? item.filename : (state === 'stopping' ? 'Stopping…' : 'Starting…'))
+      : 'Run #' + run.id;
+    $('#runSubtitle').textContent = running
+      ? 'Working through ' + (run.completed_items || 0) + ' of ' + run.total_items + ' handoffs.'
+      : (run.status === 'success' ? 'Everything finished cleanly.'
+        : run.status === 'cancelled' ? 'Stopped before the queue finished.'
+        : run.status === 'failed' ? 'One or more handoffs failed. Open history for the full output.'
+        : 'Run finished.');
+  } else {
+    $('#runTitle').textContent = 'No active run';
+    $('#runSubtitle').textContent = 'Start the queue and every handoff will stream here.';
+  }
+
+  const headSub = $('#runnerHeadSub');
+  if (headSub) {
+    if (running && run) {
+      headSub.textContent = 'Running ' + (run.completed_items || 0) + ' of ' + run.total_items +
+        (item ? ' · ' + item.filename : ' · preparing');
+    } else if (run) {
+      headSub.textContent = 'Last run #' + run.id + ' · ' + run.status + ' · ' + formatDuration(durationOf(run));
+    } else {
+      headSub.textContent = 'Start the queue and every handoff will stream here.';
+    }
+  }
+
+  const completed = run ? (run.completed_items || 0) : 0;
+  const total = run ? (run.total_items || 0) : 0;
+  const progress = total ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  $('#runProgress').style.width = progress + '%';
+  $('#runCount').textContent = completed + ' / ' + total;
+  const current = running ? (item ? item.filename : '…') : '—';
+  $('#runCurrent').textContent = current;
+  $('#runCurrent').title = item ? item.filename : '';
+  $('#runEngine').textContent = runEngineLabel(run);
+  $('#stopBtn').disabled = !running;
+  $('#rerunBtn').disabled = running || !run || !run.items || !run.items.length;
+  $('#termTitle').textContent = run ? 'Live output · Run #' + run.id : 'Live output';
+
+  const failedCount = run && run.items ? run.items.filter((entry) => entry.status === 'failed').length : 0;
+  const retryBtn = $('#runnerRetryBtn');
+  if (retryBtn) {
+    retryBtn.disabled = running || failedCount === 0;
+    retryBtn.title = failedCount ? 'Retry ' + failedCount + ' failed handoff(s)' : 'No failed handoffs';
+    retryBtn.innerHTML = icon('refresh') + '<span>Retry failed' + (failedCount ? ' (' + failedCount + ')' : '') + '</span>';
+  }
+
+  renderRunItems(run);
+  renderLlama();
+  renderHero();
+  updateElapsed();
+  updateDocumentTitle();
+}
+
+function renderRunItems(run) {
+  const container = $('#runItems');
+  if (!run || !run.items || !run.items.length) {
+    container.innerHTML = '<div class="run-item"><span class="run-item-name muted">No steps yet</span></div>';
+    S.lastActiveItemId = null;
+    return;
+  }
+  container.innerHTML = '';
+  let activeRow = null;
+  run.items.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'run-item is-' + item.status;
+    row.dataset.itemId = item.id;
+    let marker;
+    if (item.status === 'running') marker = '<span class="mini-spinner"></span>';
+    else if (item.status === 'success') marker = '<span class="status-dot is-running"></span>';
+    else if (item.status === 'failed') marker = '<span class="status-dot is-error"></span>';
+    else marker = '<span class="status-dot"></span>';
+    let timing = '';
+    if (item.started_at && item.finished_at) {
+      timing = ' · ' + formatDuration(new Date(item.finished_at) - new Date(item.started_at));
+    }
+    const note = item.note && item.status !== 'success'
+      ? '<span class="run-item-note" title="' + esc(item.note) + '">' + esc(item.note) + '</span>'
+      : '';
+    const hideState = note && (item.status === 'skipped' || item.status === 'cancelled');
+    row.innerHTML = marker +
+      '<span class="run-item-name">' + esc(item.filename) + '</span>' +
+      note +
+      '<span class="run-item-state">' + (hideState ? '' : esc(item.status + timing)) + '</span>';
+    if (item.note) row.title = item.note;
+    if (item.status === 'running') {
+      row.setAttribute('aria-current', 'step');
+      activeRow = row;
+    }
+    container.append(row);
+  });
+  if (activeRow && S.lastActiveItemId !== run.items.find((item) => item.status === 'running')?.id) {
+    const runningItem = run.items.find((item) => item.status === 'running');
+    S.lastActiveItemId = runningItem ? runningItem.id : null;
+    requestAnimationFrame(() => {
+      const bounds = container.getBoundingClientRect();
+      const rowBounds = activeRow.getBoundingClientRect();
+      if (rowBounds.top < bounds.top || rowBounds.bottom > bounds.bottom) {
+        container.scrollTop += rowBounds.top - bounds.top - (container.clientHeight - rowBounds.height) / 2;
+      }
+    });
+  }
+}
+
+function updateElapsed() {
+  const run = S.runner.run;
+  const elapsed = durationOf(run);
+  if (elapsed == null) {
+    $('#runElapsed').textContent = '00:00';
+    return;
+  }
+  const total = Math.floor(elapsed / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  $('#runElapsed').textContent = (hours ? String(hours).padStart(2, '0') + ':' : '') +
+    String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+}
+
+/* -- terminal ------------------------------------------------------------ */
+function makeLogLine(entry) {
+  const line = document.createElement('div');
+  line.className = 'log-line log-' + (entry.stream || 'stdout');
+  const timestamp = document.createElement('span');
+  timestamp.className = 'log-time';
+  timestamp.textContent = clock(entry.ts);
+  const text = document.createElement('span');
+  text.className = 'log-text';
+  text.textContent = entry.text;
+  line.append(timestamp, text);
+  return line;
+}
+
+function showTerminalEmpty() {
+  S.pendingLogs = [];
+  if (S.logFrame) {
+    cancelAnimationFrame(S.logFrame);
+    S.logFrame = null;
+  }
+  const run = S.runner.run;
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  const item = currentItem(run);
+  let title = 'Waiting for a run';
+  let sub = 'Output will stream here line by line.';
+  if (running) {
+    title = item ? 'Starting ' + item.filename + '…' : 'Preparing the run…';
+    sub = 'Output will appear as soon as the engine writes to the log.';
+  }
+  $('#terminal').innerHTML =
+    '<div class="terminal-empty">' + icon('terminal') +
+    '<strong>' + esc(title) + '</strong><span>' + esc(sub) + '</span></div>';
+  S.termLines = 0;
+  S.termEntries = [];
+  setJumpLatest(0);
+}
+
+function rebuildTerminal(logs) {
+  const terminal = $('#terminal');
+  S.pendingLogs = [];
+  if (S.logFrame) {
+    cancelAnimationFrame(S.logFrame);
+    S.logFrame = null;
+  }
+  terminal.innerHTML = '';
+  S.termLines = 0;
+  S.termEntries = [];
+  if (!logs || !logs.length) {
+    showTerminalEmpty();
+    return;
+  }
+  const trimmed = logs.length > TERM_MAX ? logs.slice(-TERM_MAX) : logs;
+  const fragment = document.createDocumentFragment();
+  if (logs.length > TERM_MAX) {
+    const notice = document.createElement('div');
+    notice.className = 'log-line log-meta log-more';
+    notice.innerHTML = '<span class="log-time"></span><span class="log-text">Earlier output omitted — open History for the full log.</span>';
+    fragment.append(notice);
+  }
+  trimmed.forEach((entry) => fragment.append(makeLogLine(entry)));
+  terminal.append(fragment);
+  S.termEntries = trimmed.map((entry) => ({ ...entry }));
+  S.termLines = trimmed.length;
+  S.autoScrollPinned = true;
+  terminal.scrollTop = terminal.scrollHeight;
+  setJumpLatest(0);
+}
+
+function appendLog(entry, bulk = false) {
+  if (bulk) {
+    const terminal = $('#terminal');
+    const empty = terminal.querySelector('.terminal-empty');
+    if (empty) empty.remove();
+    terminal.append(makeLogLine(entry));
+    S.termLines += 1;
+    S.termEntries.push(entry);
+    if (S.termEntries.length > TERM_MAX) S.termEntries = S.termEntries.slice(-TERM_MAX);
+    return;
+  }
+  S.pendingLogs.push(entry);
+  if (!S.logFrame) {
+    S.logFrame = requestAnimationFrame(flushPendingLogs);
+  }
+}
+
+function flushPendingLogs() {
+  S.logFrame = null;
+  if (!S.pendingLogs.length) return;
+  const terminal = $('#terminal');
+  const empty = terminal.querySelector('.terminal-empty');
+  if (empty) empty.remove();
+  const entries = S.pendingLogs.splice(0, S.pendingLogs.length);
+  const fragment = document.createDocumentFragment();
+  entries.forEach((entry) => {
+    fragment.append(makeLogLine(entry));
+    S.termEntries.push(entry);
+  });
+  terminal.append(fragment);
+  S.termLines += entries.length;
+  while (terminal.querySelectorAll('.log-line').length > TERM_MAX) {
+    const firstLine = terminal.querySelector('.log-line');
+    if (!firstLine) break;
+    firstLine.remove();
+    S.termLines -= 1;
+  }
+  if (S.termEntries.length > TERM_MAX) S.termEntries = S.termEntries.slice(-TERM_MAX);
+
+  if ($('#autoScroll').checked && S.autoScrollPinned) {
+    terminal.scrollTop = terminal.scrollHeight;
+  } else {
+    S.unseenLines += entries.length;
+    setJumpLatest(S.unseenLines);
+  }
+}
+
+function setJumpLatest(count) {
+  const button = $('#jumpLatestBtn');
+  if (!button) return;
+  if (count > 0) {
+    button.hidden = false;
+    $('#jumpLatestCount').textContent = String(count);
+  } else {
+    button.hidden = true;
+    $('#jumpLatestCount').textContent = '0';
+  }
+}
+
+function onTerminalScroll() {
+  const terminal = $('#terminal');
+  const nearBottom = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 40;
+  if (nearBottom) {
+    S.autoScrollPinned = true;
+    S.unseenLines = 0;
+    setJumpLatest(0);
+  } else if ($('#autoScroll').checked) {
+    S.autoScrollPinned = false;
+  }
+}
+
+function terminalText() {
+  return S.termEntries.map((entry) => (entry.ts ? '[' + clock(entry.ts) + '] ' : '') + entry.text).join('\n');
+}
+
+async function copyTerminal() {
+  const text = terminalText();
+  if (!text) {
+    toast('There is no output to copy yet.', 'info');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Output copied.', 'success');
+  } catch (error) {
+    toast('Could not copy the output.', 'error');
+  }
+}
+
+function downloadText(filename, text, type = 'text/plain;charset=utf-8') {
+  const blob = new Blob([text], { type });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function downloadTerminal() {
+  const text = terminalText();
+  if (!text) {
+    toast('There is no output to save yet.', 'info');
+    return;
+  }
+  const run = S.runner.run;
+  downloadText('handoff-run-' + (run ? run.id : 'output') + '.log', text);
+  toast('Output saved.', 'success');
+}
+
+function clearTerminalView() {
+  showTerminalEmpty();
+  S.pendingLogs = [];
+  toast('Visible output cleared. New output will keep streaming.', 'info');
+}
+
+/* -- live events --------------------------------------------------------- */
+function setConnected(live) {
+  const badge = $('#connBadge');
+  badge.classList.toggle('is-live', live);
+  badge.classList.toggle('is-offline', !live);
+  $('#connText').textContent = live ? 'Live' : 'Reconnecting';
+  $('#navLiveDot').classList.toggle('is-live', live && (S.runner.state === 'running' || S.runner.state === 'stopping'));
+}
+
+function connectEvents() {
+  if (S.es) S.es.close();
+  const source = new EventSource('/api/run/stream');
+  S.es = source;
+
+  source.onopen = () => setConnected(true);
+  source.onerror = () => setConnected(false);
+
+  source.addEventListener('snapshot', (event) => {
+    const data = JSON.parse(event.data);
+    applyRunnerSnapshot(data, true);
+  });
+
+  source.addEventListener('status', (event) => {
+    const data = JSON.parse(event.data);
+    const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
+    const previousRunId = S.runner.run ? S.runner.run.id : null;
+    S.runner = { state: data.state, run: data.run, current_item_id: data.current_item_id };
+    if (data.state === 'running' && data.run && data.run.id !== previousRunId) {
+      rebuildTerminal([]);
+      S.lastActiveItemId = null;
+    }
+    renderRunner();
+    renderHero();
+    renderQueue();
+    renderHistory();
+    setConnected(true);
+    if (wasRunning && data.state === 'idle') loadHistory();
+  });
+
+  source.addEventListener('item', (event) => {
+    const data = JSON.parse(event.data);
+    const run = S.runner.run;
+    if (!run) return;
+    const index = run.items.findIndex((item) => item.id === data.item.id);
+    if (index >= 0) {
+      const previous = run.items[index];
+      run.items[index] = { ...previous, ...data.item };
+      if (previous.status !== data.item.status) {
+        announce(data.item.filename + ' ' + data.item.status + '.');
+      }
+    }
+    run.completed_items = data.completed_items;
+    S.runner.current_item_id = data.current_item_id;
+    renderRunner();
+    renderHero();
+  });
+
+  source.addEventListener('log', (event) => appendLog(JSON.parse(event.data)));
+
+  source.addEventListener('run', (event) => {
+    const data = JSON.parse(event.data);
+    applyRunFinished(data.run);
+  });
+
+  source.addEventListener('llama', (event) => {
+    S.llama = JSON.parse(event.data);
+    renderLlama();
+    renderEngineCard();
+  });
+
+  source.addEventListener('llama_log', (event) => {
+    const data = JSON.parse(event.data);
+    S.llamaLastLog = data.text;
+    renderLlama();
+  });
+}
+
+function applyRunnerSnapshot(data, rebuild) {
+  const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
+  S.runner = { state: data.state, run: data.run, current_item_id: data.current_item_id };
+  if (rebuild) rebuildTerminal(data.logs || []);
+  renderRunner();
+  renderHero();
+  renderEngineCard();
+  renderQueue();
+  if (!S.seenSnapshot) {
+    S.seenSnapshot = true;
+    if (data.state === 'running' && S.tab === 'queue') setTab('runner');
+  }
+  if (wasRunning && data.state === 'idle') loadHistory();
+}
+
+function applyRunFinished(run) {
+  if (!run) return;
+  S.runner.run = run;
+  S.runner.state = 'idle';
+  S.runner.current_item_id = null;
+  renderRunner();
+  renderHero();
+  renderQueue();
+  loadHistory();
+  refreshFilesQuiet();
+  notifyRunFinished(run);
+  announce('Run ' + run.id + ' ' + run.status + '.');
+  if (run.status === 'success') toast('Run #' + run.id + ' finished successfully.', 'success', {
+    action: { label: 'History', onClick: () => setTab('history') },
+  });
+  else if (run.status === 'cancelled') toast('Run #' + run.id + ' was stopped.', 'info');
+  else toast('Run #' + run.id + ' failed. Open history for details.', 'error', {
+    action: { label: 'Open history', onClick: () => setTab('history') },
+  });
+}
+
+/* -- history ------------------------------------------------------------- */
+async function loadHistory(force = false) {
+  try {
+    const data = await api('/api/history?limit=' + S.historyLimit);
+    S.history = data.runs || [];
+    S.historyLoaded = true;
+    renderHistory();
+  } catch (error) {
+    if (force) toast(error.message, 'error');
+  }
+}
+
+function historyMatches(run, filter) {
+  if (!filter) return true;
+  const haystack = [
+    String(run.id),
+    run.status,
+    runEngineLabel(run),
+    run.command_template || '',
+    runDate(run.started_at),
+    ...(run.items || []).flatMap((item) => [item.filename, item.note || '']),
+  ].join(' ').toLowerCase();
+  return haystack.includes(filter);
+}
+
+function historyCounts() {
+  return {
+    all: S.history.length,
+    success: S.history.filter((run) => run.status === 'success').length,
+    failed: S.history.filter((run) => run.status === 'failed').length,
+    cancelled: S.history.filter((run) => run.status === 'cancelled').length,
+  };
+}
+
+function renderHistoryFilters() {
+  const container = $('#historyFilters');
+  if (!container) return;
+  const counts = historyCounts();
+  const options = [
+    ['all', 'All', counts.all],
+    ['success', 'Success', counts.success],
+    ['failed', 'Failed', counts.failed],
+    ['cancelled', 'Cancelled', counts.cancelled],
+  ];
+  container.innerHTML = options.map(([value, label, count]) =>
+    '<button class="filter-chip' + (S.historyStatus === value ? ' is-active' : '') + '" type="button" data-history-status="' + value + '" aria-pressed="' + (S.historyStatus === value) + '">' +
+      esc(label) + ' <span>' + count + '</span></button>'
+  ).join('');
+}
+
+function renderHistory() {
+  const list = $('#historyList');
+  const empty = $('#historyEmpty');
+  const filterEmpty = $('#historyFilterEmpty');
+  if (!list) return;
+  const filter = S.historyFilter.trim().toLowerCase();
+  const runs = S.history.filter((run) => {
+    if (S.historyStatus !== 'all' && run.status !== S.historyStatus) return false;
+    return historyMatches(run, filter);
+  });
+
+  renderHistoryFilters();
+  list.innerHTML = '';
+  const hasHistory = S.history.length > 0;
+  empty.hidden = hasHistory;
+  filterEmpty.hidden = !(hasHistory && runs.length === 0);
+  $('#historyFilterText').textContent = 'No runs match' + (filter ? ' “' + S.historyFilter.trim() + '”' : '') + '.';
+  list.hidden = runs.length === 0;
+
+  const totalHandoffs = S.history.reduce((sum, run) => sum + (run.total_items || 0), 0);
+  const successItems = S.history.reduce((sum, run) => sum + (run.success_count || 0), 0);
+  const finished = S.history.filter((run) => run.finished_at);
+  const durations = finished.map(durationOf).filter((value) => value != null);
+  const rate = totalHandoffs ? Math.round((successItems / totalHandoffs) * 100) : 0;
+  const medianDuration = median(durations);
+  let summary;
+  if (!S.history.length) summary = 'Every run, with full output.';
+  else if (S.historyStatus !== 'all' || filter) summary = runs.length + ' of ' + S.history.length + ' runs shown';
+  else summary = S.history.length + ' run' + (S.history.length === 1 ? '' : 's') + ' · ' +
+    totalHandoffs + ' handoffs · ' + rate + '% success' +
+    (medianDuration != null ? ' · median ' + formatDuration(medianDuration) : '');
+  $('#historySummary').textContent = summary;
+
+  const clear = $('#clearHistoryBtn');
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  if (clear) {
+    clear.disabled = running || !S.history.length;
+    clear.title = running ? 'Stop the current run before clearing history' : 'Delete every recorded run';
+  }
+  const more = $('#historyMoreBtn');
+  if (more) more.hidden = S.history.length < S.historyLimit || S.historyLimit >= HISTORY_MAX;
+
+  runs.forEach((run) => {
+    const row = document.createElement('div');
+    row.className = 'history-row';
+    row.dataset.runId = run.id;
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.setAttribute('aria-label', 'Run #' + run.id + ', ' + run.status + ', ' + run.total_items + ' files');
+    const success = run.success_count || 0;
+    const failed = run.failed_count || 0;
+    const cancelled = run.cancelled_count || 0;
+    const skipped = run.skipped_count || 0;
+    const chips = [
+      success ? '<span class="count-chip ok">' + success + ' ok</span>' : '',
+      failed ? '<span class="count-chip bad">' + failed + ' failed</span>' : '',
+      cancelled ? '<span class="count-chip warn">' + cancelled + ' stopped</span>' : '',
+      skipped ? '<span class="count-chip">' + skipped + ' skipped</span>' : '',
+    ].join('');
+    row.innerHTML =
+      '<div class="history-main">' +
+        '<span class="pill is-' + esc(run.status) + '">' + esc(run.status) + '</span>' +
+        '<div class="history-title-wrap">' +
+          '<div class="history-title">Run #' + run.id + ' <span>· ' + run.total_items + ' file' + (run.total_items === 1 ? '' : 's') + '</span></div>' +
+          '<div class="history-sub">' + esc(runEngineLabel(run)) + (run.command_template ? ' · ' + esc(run.command_template) : '') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="history-meta">' + esc(runDate(run.started_at)) + ' · ' + formatDuration(durationOf(run)) + '</div>' +
+      '<div class="history-counts">' + chips + '</div>' +
+      '<div class="history-actions">' +
+        '<button class="icon-btn xs" type="button" data-history-action="export" title="Export log" aria-label="Export log for run ' + run.id + '">' + icon('download') + '</button>' +
+        '<button class="icon-btn xs is-danger" type="button" data-history-action="delete" title="Delete run" aria-label="Delete run ' + run.id + '"' + (running && S.runner.run && S.runner.run.id === run.id ? ' disabled' : '') + '>' + icon('trash') + '</button>' +
+        '<span class="history-chevron" aria-hidden="true">' + icon('chevronRight') + '</span>' +
+      '</div>';
+    list.append(row);
+  });
+}
+
+function formatLogs(logs) {
+  return logs.length
+    ? logs.map((log) => '[' + clock(log.ts) + '] ' + log.text).join('\n')
+    : '(no output recorded)';
+}
+
+async function openRunDetail(runId) {
+  try {
+    const data = await api('/api/history/' + runId + '?lazy=1');
+    const run = data.run;
+    const body = document.createElement('div');
+    body.innerHTML =
+      '<div class="detail-summary">' +
+        '<div class="detail-stat"><span>Status</span><strong>' + esc(run.status) + '</strong></div>' +
+        '<div class="detail-stat"><span>Started</span><strong>' + esc(runDate(run.started_at)) + '</strong></div>' +
+        '<div class="detail-stat"><span>Duration</span><strong>' + formatDuration(durationOf(run)) + '</strong></div>' +
+        '<div class="detail-stat"><span>Engine</span><strong>' + esc(runEngineLabel(run)) + '</strong></div>' +
+      '</div>' +
+      '<div class="detail-path"><span>Working directory</span><code>' + esc(run.workdir || '—') + '</code></div>' +
+      '<div class="detail-toolbar">' +
+        '<button class="link-btn" type="button" id="expandFailedBtn">Expand failed</button>' +
+        '<button class="link-btn" type="button" id="collapseAllBtn">Collapse all</button>' +
+        '<button class="link-btn" type="button" id="jumpFailureBtn">Jump to first failure</button>' +
+      '</div>' +
+      '<div class="history-items"></div>';
+
+    const wrap = $('.history-items', body);
+    run.items.forEach((item) => {
+      const details = document.createElement('details');
+      details.className = 'history-item is-' + item.status;
+      details.dataset.itemId = item.id;
+      const summary = document.createElement('summary');
+      const duration = item.started_at && item.finished_at
+        ? formatDuration(new Date(item.finished_at) - new Date(item.started_at))
+        : '';
+      summary.innerHTML =
+        '<span class="pill is-' + esc(item.status) + '">' + esc(item.status) + '</span>' +
+        '<span class="hi-name"></span>' +
+        '<span class="item-note"></span>' +
+        '<span class="hi-duration">' + esc(duration) + '</span>';
+      $('.hi-name', summary).textContent = item.filename;
+      $('.item-note', summary).textContent = item.note || (item.exit_code != null ? 'exit ' + item.exit_code : '');
+      const pre = document.createElement('pre');
+      pre.textContent = '';
+      pre.dataset.loaded = '0';
+      const loadLogs = async () => {
+        if (pre.dataset.loaded === '1') return;
+        pre.dataset.loaded = '1';
+        pre.textContent = 'Loading output…';
+        try {
+          const logData = await api('/api/history/' + run.id + '/items/' + item.id + '/logs');
+          pre.textContent = formatLogs(logData.logs || []);
+        } catch (error) {
+          pre.dataset.loaded = '0';
+          pre.textContent = '(could not load output: ' + error.message + ')';
+        }
+      };
+      details.addEventListener('toggle', () => {
+        if (details.open) loadLogs();
+      });
+      details.append(summary, pre);
+      if (item.status !== 'success') {
+        details.open = true;
+        loadLogs();
+      }
+      wrap.append(details);
+    });
+
+    openModal({
+      title: 'Run #' + run.id,
+      subtitle: (run.command_template || '') + ' · ' + (run.workdir || ''),
+      body,
+      wide: true,
+      focus: 'close',
+      footer:
+        '<button class="btn btn-secondary" id="exportRunBtn" type="button">' + icon('download') + 'Export log</button>' +
+        '<button class="btn btn-secondary" id="rerunRunBtn" type="button">' + icon('refresh') + 'Re-run ' + run.items.length + ' file' + (run.items.length === 1 ? '' : 's') + '</button>' +
+        '<button class="btn btn-danger" id="deleteRunBtn" type="button">' + icon('trash') + 'Delete run</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn btn-secondary" data-close type="button">Close</button>',
+      onMount(root) {
+        $('#exportRunBtn', root).addEventListener('click', () => exportRun(run));
+        $('#rerunRunBtn', root).addEventListener('click', () => rerunFrom(run));
+        $('#deleteRunBtn', root).addEventListener('click', () => confirmDeleteRun(run));
+        const details = $$('.history-item', root);
+        $('#expandFailedBtn', root).addEventListener('click', () => {
+          details.filter((node) => node.className.includes('is-failed')).forEach((node) => { node.open = true; });
+        });
+        $('#collapseAllBtn', root).addEventListener('click', () => details.forEach((node) => { node.open = false; }));
+        $('#jumpFailureBtn', root).addEventListener('click', () => {
+          const failed = details.find((node) => node.querySelector('.pill.is-failed'));
+          if (failed) {
+            failed.open = true;
+            failed.scrollIntoView({ block: 'nearest' });
+          } else {
+            toast('This run has no failed steps.', 'info');
+          }
+        });
+      },
+    });
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function exportRun(run) {
+  let fullRun = run;
+  if (!fullRun.logs || !fullRun.logs.length) {
+    try {
+      const data = await api('/api/history/' + run.id);
+      fullRun = data.run;
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+  }
+  const lines = [
+    'Handoff Runner — Run #' + fullRun.id,
+    'Status: ' + fullRun.status,
+    'Started: ' + fullRun.started_at,
+    'Finished: ' + (fullRun.finished_at || '—'),
+    'Engine: ' + runEngineLabel(fullRun),
+    'Command: ' + (fullRun.command_template || ''),
+    'Workdir: ' + (fullRun.workdir || ''),
+    '',
+  ];
+  (fullRun.items || []).forEach((item) => {
+    lines.push('=== ' + item.filename + ' [' + item.status + '] ===');
+    if (item.note) lines.push('Note: ' + item.note);
+    if (item.exit_code != null) lines.push('Exit code: ' + item.exit_code);
+    const logs = (fullRun.logs || []).filter((log) => log.item_id === item.id);
+    logs.forEach((log) => lines.push('[' + clock(log.ts) + '] ' + log.text));
+    lines.push('');
+  });
+  downloadText('handoff-run-' + fullRun.id + '.log', lines.join('\n'));
+  toast('Log exported.', 'success');
+}
+
+async function exportRunById(runId) {
+  try {
+    const data = await api('/api/history/' + runId);
+    await exportRun(data.run);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function confirmDeleteRun(run) {
+  if (S.runner.state === 'running' || S.runner.state === 'stopping') {
+    if (S.runner.run && S.runner.run.id === run.id) {
+      toast('Stop the current run before deleting it.', 'info');
+      return;
+    }
+  }
+  confirmDialog({
+    title: 'Delete run #' + run.id + '?',
+    text: 'This deletes the recorded run and all of its output. Handoff files are untouched.',
+    confirm: 'Delete run',
+    danger: true,
+    async onConfirm() {
+      await api('/api/history/' + run.id, { method: 'DELETE' });
+      closeModal(true);
+      await loadHistory(true);
+      toast('Run #' + run.id + ' deleted.', 'success');
+    },
+  });
+}
+
+/* -- settings ------------------------------------------------------------ */
+function populateSettings(force = false) {
+  if (S.settingsPopulated && !force) {
+    updateEnginePanels();
+    renderSettingsSafety();
+    return;
+  }
+  const form = $('#settingsForm');
+  if (!form) return;
+  Object.entries(S.settings).forEach(([key, value]) => {
+    const element = form.elements[key];
+    if (!element) return;
+    if (element.type === 'checkbox') element.checked = Boolean(value);
+    else element.value = value == null ? '' : value;
+  });
+  setEngineUI(S.settings.engine || 'opencode');
+  renderCliPresets();
+  renderOpenCodeMeta();
+  renderLlama();
+  renderSettingsSafety();
+  updateEnginePanels();
+  S.settingsPopulated = true;
+  setDirty(false);
+}
+
+function setEngineUI(engine) {
+  const input = $('#engineInput');
+  if (input) input.value = engine;
+  $$('.engine-option').forEach((button) => {
+    const selected = button.dataset.engine === engine;
+    button.classList.toggle('is-selected', selected);
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+  $$('[data-engine-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.enginePanel !== engine;
+  });
+}
+
+function updateEnginePanels() {
+  const engine = $('#engineInput') ? $('#engineInput').value : 'opencode';
+  $$('[data-engine-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.enginePanel !== engine;
+  });
+}
+
+function renderSettingsSafety() {
+  const form = $('#settingsForm');
+  if (!form) return;
+  const auto = form.elements.opencode_auto;
+  const autoNote = $('#autoSafetyNote');
+  if (autoNote) autoNote.hidden = !(auto && auto.checked);
+
+  const plan = form.elements.plan_then_code;
+  const planField = $('#planAgentField');
+  if (planField) planField.hidden = !(plan && plan.checked);
+
+  const sandboxNote = $('#sandboxNote');
+  if (sandboxNote) {
+    const available = S.sandbox ? S.sandbox.available !== false : true;
+    const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
+    sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
+    if (available) {
+      sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
+    } else {
+      sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
+    }
+  }
+}
+
+function setDirty(dirty) {
+  S.settingsDirty = dirty;
+  ['saveState'].forEach((id) => {
+    const label = document.getElementById(id);
+    if (!label) return;
+    label.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
+    label.classList.toggle('is-dirty', dirty);
+  });
+  const savebar = $('#settingsSavebar');
+  if (savebar) savebar.classList.toggle('is-dirty', dirty);
+  const discard = $('#discardBtn');
+  if (discard) discard.disabled = !dirty;
+}
+
+function renderCliPresets() {
+  const container = $('#cliPresets');
+  if (!container) return;
+  const presets = [{ label: 'Preview (cat)', command: 'cat {file}' }];
+  S.detected.forEach((cli) => presets.push({ label: cli.label, command: cli.preset }));
+  container.innerHTML = presets.map((preset) =>
+    '<button class="chip" type="button" data-preset="' + esc(preset.command) + '">' +
+      '<span class="dot"></span>' + esc(preset.label) +
+    '</button>'
+  ).join('') || '<span class="chip is-muted">No CLIs detected</span>';
+}
+
+async function loadOpenCodeModels(force) {
+  const note = $('#opencodeAuth');
+  if (note && !S.opencodeModels.length) note.textContent = 'Checking your OpenCode Go models…';
+  try {
+    const data = await api('/api/opencode/models' + (force ? '?refresh=1' : ''));
+    S.opencodeModels = data.models || [];
+    S.opencodeAuth = data.auth || [];
+    S.opencodeTotal = data.total || 0;
+    renderOpenCodeMeta();
+    return true;
+  } catch (error) {
+    S.opencodeModels = [];
+    S.opencodeAuth = [];
+    renderOpenCodeMeta();
+    if (note) note.textContent = error.message;
+    return false;
+  }
+}
+
+function renderOpenCodeMeta() {
+  const datalist = $('#opencodeModels');
+  if (datalist) {
+    datalist.innerHTML = S.opencodeModels
+      .map((model) => '<option value="' + esc(model.id) + '"></option>')
+      .join('');
+  }
+  const meta = $('#opencodeModelMeta');
+  if (meta) meta.textContent = S.opencodeModels.length ? S.opencodeModels.length + ' Go models' : '';
+
+  const providers = $('#opencodeProviders');
+  if (providers) {
+    const bits = [];
+    if (S.opencodeModels.length) {
+      bits.push('<span class="chip"><span class="dot"></span>opencode-go · ' + S.opencodeModels.length + '</span>');
+    }
+    const others = Math.max(0, (S.opencodeTotal || 0) - S.opencodeModels.length);
+    if (others) bits.push('<span class="chip is-muted">' + others + ' other models</span>');
+    providers.innerHTML = bits.join('');
+  }
+
+  const auth = $('#opencodeAuth');
+  if (auth) {
+    if (S.opencodeAuth.length) {
+      auth.textContent = 'Signed in · ' + S.opencodeAuth.join(' · ') +
+        (S.opencodeModels.length ? '' : ' — no opencode-go models on this account.');
+    } else {
+      auth.textContent = 'No OpenCode credentials found. Run “opencode auth login” in a terminal.';
+    }
+  }
+}
+
+async function loadGgufModels(force) {
+  try {
+    const data = await api('/api/models');
+    S.ggufModels = data.models || [];
+    const datalist = $('#ggufModels');
+    if (datalist) {
+      datalist.innerHTML = S.ggufModels.map((model) =>
+        '<option value="' + esc(model.path) + '">' + esc(model.name + ' · ' + formatBytes(model.size)) + '</option>'
+      ).join('');
+    }
+    return true;
+  } catch (error) {
+    if (force) toast(error.message, 'error');
+    return false;
+  }
+}
+
+async function loadSystem() {
+  try {
+    const data = await api('/api/system');
+    S.system = data;
+    if (data.paths) S.paths = data.paths;
+    if (data.sandbox) S.sandbox = data.sandbox;
+    const version = $('#systemVersion');
+    if (version) version.textContent = data.version || S.version || '—';
+    const sandbox = $('#systemSandbox');
+    if (sandbox) {
+      sandbox.textContent = data.sandbox && data.sandbox.available ? 'bubblewrap available' : 'bubblewrap unavailable';
+      sandbox.className = data.sandbox && data.sandbox.available ? 'is-ok' : 'is-warning';
+    }
+    const backups = $('#systemBackups');
+    if (backups && data.backups) {
+      backups.textContent = data.backups.runs + ' snapshot' + (data.backups.runs === 1 ? '' : 's') + ' · ' + formatBytes(data.backups.bytes);
+    }
+    const dataPath = $('#systemDataPath');
+    if (dataPath) dataPath.value = (data.paths && data.paths.data) || '';
+    const backupPath = $('#systemBackupsPath');
+    if (backupPath) backupPath.value = (data.paths && data.paths.backups) || '';
+    renderSettingsSafety();
+    return true;
+  } catch (error) {
+    /* Settings still work without system details. */
+    return false;
+  }
+}
+
+async function saveSettings(options = {}) {
+  const form = $('#settingsForm');
+  if (!form) return false;
+  const payload = {};
+  $$('[name]', form).forEach((element) => {
+    if (!element.name) return;
+    let value = element.type === 'checkbox' ? element.checked : element.value;
+    if (element.type === 'number') value = value === '' ? 0 : Number(value);
+    payload[element.name] = value;
+  });
+  payload.engine = $('#engineInput').value;
+  const saveButton = $('#saveBtn');
+  if (!options.noPending) setPending(saveButton, true, 'Saving…');
+  try {
+    const data = await api('/api/settings', { method: 'POST', body: payload });
+    S.settings = data.settings;
+    S.files = data.files;
+    S.detected = data.detected;
+    S.llama = data.llama;
+    S.sandbox = data.sandbox || S.sandbox;
+    S.settingsPopulated = false;
+    populateSettings(true);
+    renderQueue();
+    renderHero();
+    renderEngineCard();
+    renderLlama();
+    renderHistory();
+    setDirty(false);
+    if (!options.silent) toast('Settings saved.', 'success');
+    loadOpenCodeModels(false);
+    loadSystem();
+    return true;
+  } catch (error) {
+    toast(error.message, 'error');
+    return false;
+  } finally {
+    if (!options.noPending) setPending(saveButton, false);
+  }
+}
+
+function discardSettings() {
+  populateSettings(true);
+  setDirty(false);
+  toast('Changes discarded.', 'info');
+}
+
+async function startLlama() {
+  if (S.settingsDirty) {
+    const saved = await saveSettings({ silent: true });
+    if (!saved) return;
+  }
+  const input = $('#settingsForm') ? $('#settingsForm').elements.model_path : null;
+  const modelPath = input ? input.value : S.settings.model_path;
+  try {
+    await api('/api/llama/start', { method: 'POST', body: { model_path: modelPath } });
+    toast('Loading the local model…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function stopLlama() {
+  try {
+    await api('/api/llama/stop', { method: 'POST' });
+    toast('Stopping the local model…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function renderLlama() {
+  const state = (S.llama && S.llama.state) || 'stopped';
+  const isLocal = S.settings.engine === 'local' || (S.runner.run && S.runner.run.engine === 'local');
+  const strip = $('#llamaStrip');
+  if (strip) strip.hidden = !isLocal;
+  if (!isLocal) return;
+
+  const dotClass = state === 'running' ? 'is-running'
+    : state === 'loading' ? 'is-loading'
+    : state === 'error' ? 'is-error' : '';
+  const title = state === 'running' ? 'Local model ready'
+    : state === 'loading' ? 'Loading model…'
+    : state === 'error' ? 'Model error'
+    : state === 'stopping' ? 'Stopping model…'
+    : 'Local model idle';
+  const line = S.llamaLastLog || (S.llama && S.llama.message) || basename(S.settings.model_path) || 'No model loaded';
+  const busy = state === 'running' || state === 'loading' || state === 'stopping';
+
+  const stripDot = $('#llamaDot');
+  if (stripDot) stripDot.className = 'status-dot ' + dotClass;
+  const stripTitle = $('#llamaTitle');
+  if (stripTitle) stripTitle.textContent = title;
+  const stripLine = $('#llamaLine');
+  if (stripLine) stripLine.textContent = line;
+  const toggle = $('#llamaToggle');
+  if (toggle) toggle.textContent = busy ? 'Stop model' : 'Start model';
+
+  const settingsDot = $('#llamaSettingsDot');
+  if (settingsDot) settingsDot.className = 'status-dot ' + dotClass;
+  const settingsTitle = $('#llamaSettingsTitle');
+  if (settingsTitle) settingsTitle.textContent = title;
+  const settingsLine = $('#llamaSettingsLine');
+  if (settingsLine) settingsLine.textContent = S.llama && S.llama.message ? S.llama.message : line;
+  const startButton = $('#llamaStartBtn');
+  if (startButton) startButton.disabled = busy;
+  const stopButton = $('#llamaStopBtn');
+  if (stopButton) stopButton.disabled = !busy;
+}
+
+function previewCliCommand() {
+  const form = $('#settingsForm');
+  const template = form.elements.command_template.value || '';
+  const file = S.files[0];
+  if (!file) {
+    toast('Add a handoff first so the command can be previewed.', 'info');
+    return;
+  }
+  if (!template.trim()) {
+    toast('Set a command template first.', 'info');
+    return;
+  }
+  const directory = (S.settings.handoff_dir || '').replace(/\/$/, '');
+  const path = directory + '/' + file.filename;
+  const mapping = {
+    file: path,
+    filename: file.filename,
+    content: '<handoff contents>',
+    dir: directory,
+    workdir: S.settings.workdir || '',
+  };
+  const command = template.replace(/\{(file|filename|content|dir|workdir)\}/g, (match, key) => {
+    return key === 'content' ? "'<handoff contents>'" : shellQuote(mapping[key]);
+  });
+  openModal({
+    title: 'Command preview',
+    subtitle: 'The first handoff, with placeholders shell-quoted exactly as the runner does.',
+    body: '<pre class="code-block" id="commandPreview"></pre><p class="hint">This preview does not execute anything. The real command substitutes the full handoff contents for <code>{content}</code>.</p>',
+    focus: 'close',
+    footer: '<button class="btn btn-secondary" data-close type="button">Close</button>',
+    onMount(root) {
+      $('#commandPreview', root).textContent = command;
+    },
+  });
+}
+
+/* -- modals -------------------------------------------------------------- */
+function openModal(options) {
+  closeModal(true);
+  const root = $('#modalRoot');
+  const returnFocus = document.activeElement;
+  root.innerHTML =
+    '<div class="modal-backdrop">' +
+      '<div class="modal ' + (options.wide ? 'modal-wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modalTitle"' + (options.subtitle ? ' aria-describedby="modalSub"' : '') + ' tabindex="-1">' +
+        '<div class="modal-head">' +
+          '<div><h2 id="modalTitle"></h2>' + (options.subtitle ? '<p class="modal-sub" id="modalSub"></p>' : '') + '</div>' +
+          '<button class="modal-close" type="button" data-close aria-label="Close dialog">' + icon('x') + '</button>' +
+        '</div>' +
+        '<div class="modal-body" id="modalBody"></div>' +
+        '<div class="modal-foot"></div>' +
+      '</div>' +
+    '</div>';
+
+  const modal = $('.modal', root);
+  $('.modal-head h2', root).textContent = options.title || '';
+  if (options.subtitle) $('.modal-sub', root).textContent = options.subtitle;
+  const body = $('.modal-body', root);
+  if (typeof options.body === 'string') body.innerHTML = options.body;
+  else if (options.body) body.append(options.body);
+  const foot = $('.modal-foot', root);
+  if (typeof options.footer === 'string') foot.innerHTML = options.footer;
+  else if (options.footer) foot.append(options.footer);
+
+  S.modal = {
+    options,
+    returnFocus,
+    modal,
+    keyHandler: null,
+  };
+
+  $$('[data-close]', root).forEach((button) => button.addEventListener('click', () => requestCloseModal()));
+  $('.modal-backdrop', root).addEventListener('mousedown', (event) => {
+    if (event.target === event.currentTarget) requestCloseModal();
+  });
+
+  const trap = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      requestCloseModal();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusables = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', modal)
+      .filter((element) => element.offsetParent !== null);
+    if (!focusables.length) {
+      event.preventDefault();
+      modal.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', trap);
+  S.modal.keyHandler = trap;
+
+  const main = $('#main');
+  const topbar = $('.topbar');
+  if (main) main.inert = true;
+  if (topbar) topbar.inert = true;
+  document.body.style.overflow = 'hidden';
+  setTimeout(() => {
+    let focusTarget = null;
+    if (options.focus === 'first') focusTarget = $('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])', modal);
+    else if (options.focus === 'close') focusTarget = $('.modal-close', modal);
+    else if (options.focus === 'cancel') focusTarget = $('[data-focus-cancel]', modal);
+    else if (typeof options.focus === 'string') focusTarget = $(options.focus, modal);
+    if (!focusTarget) focusTarget = $('.modal-close', modal) || modal;
+    focusTarget.focus();
+  }, 40);
+  if (options.onMount) options.onMount(root);
+}
+
+function requestCloseModal() {
+  if (S.modal && S.modal.options.beforeClose && !S.modal.options.beforeClose()) return;
+  closeModal(true);
+}
+
+function closeModal(force = false) {
+  const root = $('#modalRoot');
+  if (!root) return;
+  if (!force && S.modal && S.modal.options.beforeClose && !S.modal.options.beforeClose()) return;
+  const state = S.modal;
+  if (state && state.keyHandler) document.removeEventListener('keydown', state.keyHandler);
+  root.innerHTML = '';
+  document.body.style.overflow = '';
+  const main = $('#main');
+  const topbar = $('.topbar');
+  if (main) main.inert = false;
+  if (topbar) topbar.inert = false;
+  S.modal = null;
+  if (state && state.returnFocus && state.returnFocus.isConnected) {
+    try { state.returnFocus.focus(); } catch (error) { /* ignore */ }
+  }
+  if (state && state.options.onClose) state.options.onClose();
+}
+
+function confirmDialog(options) {
+  openModal({
+    title: options.title,
+    body: '<p class="modal-text">' + esc(options.text || '') + '</p>',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close data-focus-cancel>Cancel</button>' +
+      '<button class="btn ' + (options.danger ? 'btn-danger' : 'btn-primary') + '" id="confirmAction" type="button">' +
+        esc(options.confirm || 'Confirm') + '</button>',
+    focus: 'cancel',
+    onMount(root) {
+      const button = $('#confirmAction', root);
+      button.addEventListener('click', async () => {
+        setPending(button, true, 'Working…');
+        try {
+          await options.onConfirm();
+          closeModal(true);
+        } catch (error) {
+          setPending(button, false);
+          toast(error.message, 'error');
+        }
+      });
+    },
+  });
+}
+
+function openNewHandoff() {
+  let dirty = false;
+  openModal({
+    title: 'New handoff',
+    subtitle: 'Saved into your handoff folder and appended to the queue.',
+    body:
+      '<label class="field"><span>Filename</span><input id="newFilename" value="handoff.md" spellcheck="false"></label>' +
+      '<label class="field"><span>Content</span><textarea id="newContent" rows="13"># New handoff\n\n## Context\n\nWhat has already happened?\n\n## Goal\n\nWhat should the next agent accomplish?\n\n## Constraints\n\n- Keep changes focused.\n- Leave a short summary when done.\n</textarea></label>',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-primary" id="createHandoffBtn" type="button">Create handoff</button>',
+    focus: 'first',
+    beforeClose() {
+      return !dirty || window.confirm('Discard this handoff draft?');
+    },
+    onMount(root) {
+      const filename = $('#newFilename', root);
+      const content = $('#newContent', root);
+      const create = async () => {
+        const button = $('#createHandoffBtn', root);
+        const name = filename.value.trim() || 'handoff.md';
+        setPending(button, true, 'Creating…');
+        try {
+          const data = await api('/api/files', { method: 'POST', body: { filename: name, content: content.value } });
+          closeModal(true);
+          toast('Handoff created as ' + data.filename + '.', 'success');
+          const rescan = await api('/api/queue/rescan', { method: 'POST' });
+          S.files = rescan.files;
+          renderQueue();
+        } catch (error) {
+          setPending(button, false);
+          toast(error.message, 'error');
+        }
+      };
+      [filename, content].forEach((input) => input.addEventListener('input', () => { dirty = true; }));
+      $('#createHandoffBtn', root).addEventListener('click', create);
+      content.addEventListener('keydown', (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') create();
+      });
+    },
+  });
+}
+
+async function openPreview(filename) {
+  try {
+    const data = await api('/api/files/' + encodeURIComponent(filename) + '/content');
+    openModal({
+      title: filename,
+      subtitle: 'Raw markdown',
+      wide: true,
+      body: '<pre class="code-block" id="previewCode"></pre>',
+      focus: 'close',
+      footer:
+        '<button class="btn btn-secondary" id="previewDuplicate" type="button">' + icon('copy') + 'Duplicate</button>' +
+        '<button class="btn btn-secondary" id="previewDownload" type="button">' + icon('download') + 'Download</button>' +
+        '<button class="btn btn-secondary" id="previewEdit" type="button">' + icon('edit') + 'Edit</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn btn-secondary" type="button" data-close>Close</button>' +
+        '<button class="btn btn-primary" id="previewRun" type="button">' + icon('play') + 'Run this handoff</button>',
+      onMount(root) {
+        $('#previewCode', root).textContent = data.content;
+        const runButton = $('#previewRun', root);
+        const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+        runButton.disabled = running;
+        if (running) runButton.title = 'A run is already in progress';
+        runButton.addEventListener('click', () => {
+          closeModal(true);
+          startRun([filename]);
+        });
+        $('#previewDownload', root).addEventListener('click', () => {
+          downloadText(filename, data.content, 'text/markdown;charset=utf-8');
+          toast('Handoff downloaded.', 'success');
+        });
+        $('#previewDuplicate', root).addEventListener('click', async () => {
+          try {
+            const stem = filename.replace(/\.md$/i, '');
+            const copy = stem + '-copy.md';
+            const result = await api('/api/files', { method: 'POST', body: { filename: copy, content: data.content } });
+            closeModal(true);
+            toast('Duplicated as ' + result.filename + '.', 'success');
+            const rescan = await api('/api/queue/rescan', { method: 'POST' });
+            S.files = rescan.files;
+            renderQueue();
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+        });
+        $('#previewEdit', root).addEventListener('click', () => {
+          closeModal(true);
+          openEditHandoff(filename, data.content);
+        });
+      },
+    });
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function openEditHandoff(filename, content) {
+  let dirty = false;
+  openModal({
+    title: 'Edit ' + filename,
+    subtitle: 'Saving overwrites the markdown file in your handoff folder.',
+    wide: true,
+    body: '<label class="field"><span>Content</span><textarea id="editContent" rows="18" spellcheck="false"></textarea></label>',
+    focus: 'first',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-primary" id="saveHandoffBtn" type="button">Save changes</button>',
+    beforeClose() {
+      return !dirty || window.confirm('Discard unsaved edits?');
+    },
+    onMount(root) {
+      const textarea = $('#editContent', root);
+      textarea.value = content;
+      textarea.addEventListener('input', () => { dirty = true; });
+      const save = async () => {
+        const button = $('#saveHandoffBtn', root);
+        setPending(button, true, 'Saving…');
+        try {
+          const data = await api('/api/files/' + encodeURIComponent(filename), { method: 'PUT', body: { content: textarea.value } });
+          S.files = data.files;
+          closeModal(true);
+          renderQueue();
+          toast('Handoff saved.', 'success');
+        } catch (error) {
+          setPending(button, false);
+          toast(error.message, 'error');
+        }
+      };
+      $('#saveHandoffBtn', root).addEventListener('click', save);
+      textarea.addEventListener('keydown', (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') save();
+      });
+    },
+  });
+}
+
+function openHelp() {
+  openModal({
+    title: 'Keyboard shortcuts & help',
+    body:
+      '<div class="help-grid">' +
+        '<div><kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd><span>Run the enabled handoffs</span></div>' +
+        '<div><kbd>Ctrl/Cmd</kbd> + <kbd>.</kbd><span>Stop the active run</span></div>' +
+        '<div><kbd>Ctrl/Cmd</kbd> + <kbd>S</kbd><span>Save settings</span></div>' +
+        '<div><kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd><span>Reorder the focused handoff</span></div>' +
+        '<div><kbd>Enter</kbd> / <kbd>Space</kbd><span>Preview a focused handoff</span></div>' +
+        '<div><kbd>R</kbd><span>Run the focused handoff</span></div>' +
+        '<div><kbd>?</kbd><span>Open this dialog</span></div>' +
+        '<div><kbd>Esc</kbd><span>Close a dialog</span></div>' +
+      '</div>' +
+      '<p class="hint help-note">Handoff Runner executes commands locally. Only run handoffs you trust, and keep the server bound to 127.0.0.1 unless you understand the exposure.</p>',
+    focus: 'close',
+    footer: '<button class="btn btn-secondary" type="button" data-close>Close</button>',
+  });
+}
+
+function confirmDelete(file) {
+  confirmDialog({
+    title: 'Delete “' + file.filename + '”?',
+    text: 'This removes the markdown file from disk as well as from the queue. Run history is kept.',
+    confirm: 'Delete file',
+    danger: true,
+    async onConfirm() {
+      let content = null;
+      try {
+        const data = await api('/api/files/' + encodeURIComponent(file.filename) + '/content');
+        content = data.content;
+      } catch (error) {
+        /* If the file cannot be read, still allow deletion. */
+      }
+      const data = await api('/api/files/' + encodeURIComponent(file.filename), { method: 'DELETE' });
+      S.files = data.files;
+      renderQueue();
+      toast('Deleted ' + file.filename + '.', 'success', {
+        duration: 8000,
+        action: content == null ? null : {
+          label: 'Undo',
+          onClick: async () => {
+            await api('/api/files', { method: 'POST', body: { filename: file.filename, content } });
+            const rescan = await api('/api/queue/rescan', { method: 'POST' });
+            S.files = rescan.files;
+            renderQueue();
+            toast('Handoff restored.', 'success');
+          },
+        },
+      });
+    },
+  });
+}
+
+/* -- static events ------------------------------------------------------- */
+function bindStaticEvents() {
+  $$('.segmented-item').forEach((button) => {
+    button.addEventListener('click', () => setTab(button.dataset.tab));
+  });
+  bindTabKeyboard();
+
+  $$('[data-goto]').forEach((button) => {
+    button.addEventListener('click', () => setTab(button.dataset.goto));
+  });
+
+  window.addEventListener('hashchange', () => {
+    setTab(location.hash.replace('#', '') || 'queue', false);
+  });
+
+  $('#themeBtn').addEventListener('click', cycleTheme);
+  $('#helpBtn').addEventListener('click', openHelp);
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if ((document.documentElement.dataset.themeMode || 'system') === 'system') applyTheme('system', false);
+    });
+  }
+
+  $('#globalRunBtn').addEventListener('click', () => startRun(null));
+  $('#globalStopBtn').addEventListener('click', stopRun);
+  $('#newBtn').addEventListener('click', openNewHandoff);
+  $('#stopBtn').addEventListener('click', stopRun);
+  $('#rerunBtn').addEventListener('click', rerunLast);
+  $('#runnerRetryBtn').addEventListener('click', retryFailed);
+  $('#runnerHistoryBtn').addEventListener('click', () => setTab('history'));
+  $('#llamaToggle').addEventListener('click', () => {
+    const state = (S.llama && S.llama.state) || 'stopped';
+    if (state === 'running' || state === 'loading' || state === 'stopping') stopLlama();
+    else startLlama();
+  });
+
+  $('#rescanBtn').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true);
+    try {
+      const data = await api('/api/queue/rescan', { method: 'POST' });
+      S.files = data.files;
+      renderQueue();
+      toast('Folder rescanned.', 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      setPending(button, false);
+    }
+  });
+
+  $('#queueUploadBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#chooseBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#emptyChooseBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#emptyNewBtn').addEventListener('click', openNewHandoff);
+  $('#dropzone').addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    $('#fileInput').click();
+  });
+  $('#dropzone').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      $('#fileInput').click();
+    }
+  });
+
+  $('#fileInput').addEventListener('change', async (event) => {
+    const files = event.target.files;
+    event.target.value = '';
+    await uploadFiles(files);
+  });
+
+  bindFileDrop();
+  bindQueueDrag();
+
+  $('#queueFilter').addEventListener('input', (event) => {
+    S.queueFilter = event.target.value;
+    renderQueue(false);
+  });
+  $('#queueFilterClearBtn').addEventListener('click', () => {
+    S.queueFilter = '';
+    $('#queueFilter').value = '';
+    renderQueue(false);
+  });
+
+  $('#copyPathBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(S.settings.handoff_dir || '');
+      toast('Handoff folder copied.', 'success');
+    } catch (error) {
+      toast('Could not copy the path.', 'error');
+    }
+  });
+
+  $('#queueList').addEventListener('click', onQueueClick);
+  $('#queueList').addEventListener('change', onQueueChange);
+  $('#queueList').addEventListener('keydown', onQueueKeydown);
+
+  $('#historySearch').addEventListener('input', (event) => {
+    const value = event.target.value;
+    clearTimeout(S.historySearchTimer);
+    S.historySearchTimer = setTimeout(() => {
+      S.historyFilter = value;
+      renderHistory();
+    }, 120);
+  });
+  $('#historyFilters').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-history-status]');
+    if (!chip) return;
+    S.historyStatus = chip.dataset.historyStatus;
+    renderHistory();
+  });
+  $('#historyList').addEventListener('click', onHistoryClick);
+  $('#historyList').addEventListener('keydown', onHistoryKeydown);
+  $('#clearHistoryFilterBtn').addEventListener('click', () => {
+    S.historyFilter = '';
+    S.historyStatus = 'all';
+    $('#historySearch').value = '';
+    renderHistory();
+  });
+  $('#historyMoreBtn').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true, 'Loading…');
+    S.historyLimit = Math.min(HISTORY_MAX, S.historyLimit + 100);
+    await loadHistory(true);
+    setPending(button, false);
+  });
+  $('#clearHistoryBtn').addEventListener('click', () => {
+    if (S.runner.state === 'running' || S.runner.state === 'stopping') {
+      toast('Stop the current run before clearing history.', 'info');
+      return;
+    }
+    confirmDialog({
+      title: 'Clear all run history?',
+      text: 'This deletes every recorded run and its output. Your handoff files are untouched.',
+      confirm: 'Clear history',
+      danger: true,
+      async onConfirm() {
+        await api('/api/history', { method: 'DELETE' });
+        S.historyLimit = 100;
+        await loadHistory(true);
+        toast('History cleared.', 'success');
+      },
+    });
+  });
+
+  // Settings
+  $('#settingsForm').addEventListener('input', (event) => {
+    if (event.target.name) {
+      setDirty(true);
+      renderSettingsSafety();
+    }
+  });
+  $('#settingsForm').addEventListener('change', (event) => {
+    if (event.target.name) {
+      setDirty(true);
+      renderSettingsSafety();
+    }
+  });
+  $('#settingsForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await saveSettings();
+  });
+  $('#discardBtn').addEventListener('click', discardSettings);
+  $$('.engine-option').forEach((button) => {
+    button.addEventListener('click', () => {
+      setEngineUI(button.dataset.engine);
+      setDirty(true);
+      if (button.dataset.engine === 'opencode') loadOpenCodeModels(false);
+      if (button.dataset.engine === 'local') loadGgufModels(false);
+    });
+  });
+  $('#cliPresets').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-preset]');
+    if (!chip) return;
+    const form = $('#settingsForm');
+    form.elements.command_template.value = chip.dataset.preset;
+    setDirty(true);
+  });
+  $('#cliPreviewBtn').addEventListener('click', previewCliCommand);
+  $('#opencodeRefresh').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true, 'Refreshing…');
+    const ok = await loadOpenCodeModels(true);
+    setPending(button, false);
+    if (ok) toast('Models refreshed.', 'success');
+    else toast('Could not refresh OpenCode models.', 'error');
+  });
+  $('#llamaRefresh').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true, 'Scanning…');
+    const ok = await loadGgufModels(true);
+    setPending(button, false);
+    if (ok) toast(S.ggufModels.length + ' model file' + (S.ggufModels.length === 1 ? '' : 's') + ' found.', 'success');
+    else toast('Could not scan for models.', 'error');
+  });
+  $('#llamaStartBtn').addEventListener('click', startLlama);
+  $('#llamaStopBtn').addEventListener('click', stopLlama);
+  $('#systemRefreshBtn').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true);
+    const ok = await loadSystem();
+    setPending(button, false);
+    if (ok) toast('System information refreshed.', 'success');
+    else toast('Could not load system information.', 'error');
+  });
+  $$('[data-copy-field]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const field = document.getElementById(button.dataset.copyField);
+      if (!field) return;
+      try {
+        await navigator.clipboard.writeText(field.value);
+        toast('Path copied.', 'success');
+      } catch (error) {
+        toast('Could not copy the path.', 'error');
+      }
+    });
+  });
+  const autoInput = $('#settingsForm').elements.opencode_auto;
+  if (autoInput) {
+    autoInput.addEventListener('change', () => {
+      if (S.suppressAutoConfirm) return;
+      if (!autoInput.checked) {
+        renderSettingsSafety();
+        return;
+      }
+      S.suppressAutoConfirm = true;
+      autoInput.checked = false;
+      S.suppressAutoConfirm = false;
+      confirmDialog({
+        title: 'Enable auto-approve?',
+        text: 'With --auto, the agent can modify files and run tools without asking for confirmation. Only enable this for handoffs you trust.',
+        confirm: 'Enable auto-approve',
+        danger: true,
+        async onConfirm() {
+          S.suppressAutoConfirm = true;
+          autoInput.checked = true;
+          S.suppressAutoConfirm = false;
+          setDirty(true);
+          renderSettingsSafety();
+        },
+      });
+    });
+  }
+
+  // Terminal tools
+  $('#autoScroll').addEventListener('change', (event) => {
+    prefSet('hr-auto-scroll', event.target.checked ? '1' : '0');
+    if (event.target.checked) {
+      S.autoScrollPinned = true;
+      S.unseenLines = 0;
+      setJumpLatest(0);
+      const terminal = $('#terminal');
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+  });
+  $('#jumpLatestBtn').addEventListener('click', () => {
+    const checkbox = $('#autoScroll');
+    checkbox.checked = true;
+    prefSet('hr-auto-scroll', '1');
+    S.autoScrollPinned = true;
+    S.unseenLines = 0;
+    setJumpLatest(0);
+    const terminal = $('#terminal');
+    terminal.scrollTop = terminal.scrollHeight;
+  });
+  $('#terminal').addEventListener('scroll', onTerminalScroll);
+  $('#termTimeBtn').addEventListener('click', () => {
+    const terminal = $('#terminal');
+    const show = terminal.classList.toggle('hide-time') === false;
+    $('#termTimeBtn').setAttribute('aria-pressed', show ? 'true' : 'false');
+    prefSet('hr-term-time', show ? '1' : '0');
+  });
+  $('#termWrapBtn').addEventListener('click', () => {
+    const terminal = $('#terminal');
+    const wrap = terminal.classList.toggle('nowrap') === false;
+    $('#termWrapBtn').setAttribute('aria-pressed', wrap ? 'true' : 'false');
+    prefSet('hr-term-wrap', wrap ? '1' : '0');
+  });
+  $('#termCopyBtn').addEventListener('click', copyTerminal);
+  $('#termDownloadBtn').addEventListener('click', downloadTerminal);
+  $('#termClearBtn').addEventListener('click', clearTerminalView);
+
+  document.addEventListener('keydown', (event) => {
+    if (S.modal) return;
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+    if (event.key === '?' && !typing && !S.modal) {
+      event.preventDefault();
+      openHelp();
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      if (typing) return;
+      event.preventDefault();
+      if (S.runner.state !== 'running' && S.runner.state !== 'stopping') startRun(null);
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === '.') {
+      if (S.runner.state === 'running' || S.runner.state === 'stopping') {
+        event.preventDefault();
+        stopRun();
+      }
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if (S.tab === 'settings') {
+        event.preventDefault();
+        saveSettings();
+      }
+    }
+  });
+
+  // Pause full-page refresh polling while a modal is open.
+  window.addEventListener('beforeunload', (event) => {
+    if (S.settingsDirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+  $('#appErrorRetry').addEventListener('click', () => {
+    hideAppError();
+    refreshState();
+  });
+
+  window.addEventListener('focus', () => {
+    if (S.tab === 'queue' && S.runner.state === 'idle') refreshFilesQuiet();
+  });
+}
+
+function bindFileDrop() {
+  const overlay = $('#dropOverlay');
+  let depth = 0;
+  const hasFiles = (event) => event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files');
+  document.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    depth += 1;
+    overlay.hidden = false;
+    document.body.classList.add('is-dragging-files');
+  });
+  document.addEventListener('dragover', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+  });
+  document.addEventListener('dragleave', (event) => {
+    if (!hasFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0 || event.relatedTarget === null) {
+      depth = 0;
+      overlay.hidden = true;
+      document.body.classList.remove('is-dragging-files');
+    }
+  });
+  document.addEventListener('drop', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    depth = 0;
+    overlay.hidden = true;
+    document.body.classList.remove('is-dragging-files');
+    if (event.dataTransfer && event.dataTransfer.files) uploadFiles(event.dataTransfer.files);
+  });
+  const dropzone = $('#dropzone');
+  ['dragenter', 'dragover'].forEach((name) => {
+    dropzone.addEventListener(name, (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dropzone.classList.add('is-over');
+    });
+  });
+  ['dragleave', 'dragend'].forEach((name) => {
+    dropzone.addEventListener(name, () => dropzone.classList.remove('is-over'));
+  });
+}
+
+function onQueueClick(event) {
+  const row = event.target.closest('.queue-item');
+  if (!row) return;
+  const file = S.files.find((entry) => entry.filename === row.dataset.filename);
+  if (!file) return;
+  const button = event.target.closest('[data-act]');
+  const action = button ? button.dataset.act : null;
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  if (action === 'preview') openPreview(file.filename);
+  else if (action === 'run' && !running) startRun([file.filename]);
+  else if (action === 'delete' && !running) confirmDelete(file);
+  else if (action === 'up' && !running) moveBy(file.filename, -1);
+  else if (action === 'down' && !running) moveBy(file.filename, 1);
+  else if (!button && event.target.closest('.queue-main')) openPreview(file.filename);
+}
+
+function onQueueChange(event) {
+  if (event.target.dataset.act !== 'toggle') return;
+  const row = event.target.closest('.queue-item');
+  if (!row) return;
+  toggleFile(row.dataset.filename, event.target.checked);
+}
+
+function onQueueKeydown(event) {
+  const row = event.target.closest('.queue-item');
+  if (!row) return;
+  const file = S.files.find((entry) => entry.filename === row.dataset.filename);
+  if (!file) return;
+  const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  const tag = event.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (event.altKey && event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!running) moveBy(file.filename, -1);
+  } else if (event.altKey && event.key === 'ArrowDown') {
+    event.preventDefault();
+    if (!running) moveBy(file.filename, 1);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    if (event.target === row) {
+      event.preventDefault();
+      openPreview(file.filename);
+    }
+  } else if (event.key.toLowerCase() === 'r' && !running) {
+    event.preventDefault();
+    startRun([file.filename]);
+  } else if (event.key === 'Delete' && !running) {
+    event.preventDefault();
+    confirmDelete(file);
+  }
+}
+
+function onHistoryClick(event) {
+  const actionButton = event.target.closest('[data-history-action]');
+  const row = event.target.closest('[data-run-id]');
+  if (!row) return;
+  const runId = Number(row.dataset.runId);
+  if (actionButton) {
+    event.stopPropagation();
+    if (actionButton.dataset.historyAction === 'export') exportRunById(runId);
+    else if (actionButton.dataset.historyAction === 'delete') {
+      const run = S.history.find((entry) => entry.id === runId);
+      if (run) confirmDeleteRun(run);
+    }
+    return;
+  }
+  openRunDetail(runId);
+}
+
+function onHistoryKeydown(event) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target.closest('[data-history-action]')) return;
+  const row = event.target.closest('[data-run-id]');
+  if (!row) return;
+  event.preventDefault();
+  openRunDetail(Number(row.dataset.runId));
+}
+
+function bindQueueDrag() {
+  const list = $('#queueList');
+  if (!list) return;
+
+  list.addEventListener('dragstart', (event) => {
+    const row = event.target.closest('.queue-item');
+    if (!row) return;
+    if (S.runner.state === 'running' || S.runner.state === 'stopping') {
+      event.preventDefault();
+      return;
+    }
+    S.dragFilename = row.dataset.filename;
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', S.dragFilename); } catch (error) { /* ignore */ }
+    requestAnimationFrame(() => row.classList.add('is-dragging'));
+  });
+
+  list.addEventListener('dragend', () => {
+    S.dragFilename = null;
+    $$('.queue-item', list).forEach((row) => row.classList.remove('is-dragging', 'is-drop-target', 'drop-after'));
+  });
+
+  list.addEventListener('dragover', (event) => {
+    if (!S.dragFilename) return;
+    event.preventDefault();
+    const row = event.target.closest('.queue-item');
+    $$('.queue-item', list).forEach((item) => item.classList.remove('is-drop-target', 'drop-after'));
+    if (!row || row.dataset.filename === S.dragFilename) return;
+    row.classList.add('is-drop-target');
+    const bounds = row.getBoundingClientRect();
+    if (event.clientY > bounds.top + bounds.height / 2) row.classList.add('drop-after');
+  });
+
+  list.addEventListener('drop', (event) => {
+    if (!S.dragFilename) return;
+    event.preventDefault();
+    const row = event.target.closest('.queue-item');
+    if (!row || row.dataset.filename === S.dragFilename) return;
+    const bounds = row.getBoundingClientRect();
+    const after = event.clientY > bounds.top + bounds.height / 2;
+    const filename = S.dragFilename;
+    const target = row.dataset.filename;
+    S.dragFilename = null;
+    $$('.queue-item', list).forEach((item) => item.classList.remove('is-dragging', 'is-drop-target', 'drop-after'));
+    moveOnto(filename, target, after);
+  });
+}
+
+/* -- boot ---------------------------------------------------------------- */
+function showAppError(message) {
+  const banner = $('#appError');
+  if (!banner) return;
+  $('#appErrorText').textContent = message;
+  banner.hidden = false;
+}
+
+function hideAppError() {
+  const banner = $('#appError');
+  if (banner) banner.hidden = true;
+}
+
+async function refreshState() {
+  try {
+    const data = await api('/api/state');
+    S.files = data.files || [];
+    S.runner = data.runner || { state: 'idle', run: null, current_item_id: null };
+    S.settings = data.settings || {};
+    S.detected = data.detected || [];
+    S.llama = data.llama || {};
+    S.sandbox = data.sandbox || { available: true };
+    S.version = data.version || '';
+    S.paths = data.paths || {};
+    populateSettings(true);
+    renderQueue();
+    renderRunner();
+    renderHero();
+    renderEngineCard();
+    renderLlama();
+    renderHistory();
+    if (data.runner && data.runner.logs) rebuildTerminal(data.runner.logs);
+    else showTerminalEmpty();
+    hideAppError();
+  } catch (error) {
+    showAppError(error.message || 'Could not load the app.');
+    toast(error.message, 'error');
+  }
+}
+
+async function init() {
+  bindStaticEvents();
+  applyIcons();
+  applyTheme(document.documentElement.dataset.themeMode || 'system', false);
+  const autoScroll = prefGet('hr-auto-scroll', '1') === '1';
+  $('#autoScroll').checked = autoScroll;
+  const showTime = prefGet('hr-term-time', window.innerWidth < 600 ? '0' : '1') === '1';
+  $('#terminal').classList.toggle('hide-time', !showTime);
+  $('#termTimeBtn').setAttribute('aria-pressed', showTime ? 'true' : 'false');
+  const wrap = prefGet('hr-term-wrap', '1') === '1';
+  $('#terminal').classList.toggle('nowrap', !wrap);
+  $('#termWrapBtn').setAttribute('aria-pressed', wrap ? 'true' : 'false');
+
+  showTerminalEmpty();
+  const hash = location.hash.replace('#', '');
+  const [requestedTab, requestedDetail] = hash.split('/');
+  const initialTab = ['queue', 'runner', 'history', 'settings'].includes(requestedTab) ? requestedTab : 'queue';
+  applyTab(initialTab, false);
+  await refreshState();
+  connectEvents();
+  if (!S.historyLoaded) loadHistory();
+  if (initialTab === 'history' && requestedDetail) {
+    const runId = Number(requestedDetail);
+    if (Number.isFinite(runId)) setTimeout(() => openRunDetail(runId), 350);
+  }
+  setInterval(updateElapsed, 1000);
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && S.tab === 'queue' && S.runner.state === 'idle' &&
+        !S.modal && !S.dragFilename) {
+      refreshFilesQuiet();
+    }
+  }, 20000);
+}
+
+document.addEventListener('DOMContentLoaded', init);

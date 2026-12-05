@@ -1,0 +1,153 @@
+# Troubleshooting
+
+## The app opens but the page says “Could not reach the app”
+
+- Confirm the server is running and on the expected port.
+- Look at the terminal where `./run.sh` is running.
+- Press **Retry** in the error banner.
+- Check that another process is not using port 8765:
+
+  ```bash
+  ss -ltnp | grep 8765
+  ```
+
+  Use `./run.sh --port 9000` if needed.
+
+## The queue stays empty
+
+- The handoff folder must contain `.md` files. The server does not scan
+  `.markdown` files.
+- Confirm **Settings → Handoff folder** points at the folder you expect.
+- Press **Rescan folder**.
+- If you added a `.markdown` file, rename it to `.md`.
+
+## A file dropped into the app is renamed
+
+The server sanitises filenames and avoids overwriting. A name that already
+exists becomes `name (2).md`; a `.markdown` file is not accepted by the picker.
+The toast reports the final name.
+
+## “Run” is disabled
+
+All handoffs are paused or the queue is empty. Enable at least one switch or add
+a handoff. The button tooltip also explains this.
+
+## “A run is already in progress”
+
+Only one run can be active at a time. Wait for it to finish or press **Stop** in
+the top bar. Queue row actions are disabled while a run is active.
+
+## Settings are not saved
+
+- Press **Save settings** in the sticky bar.
+- `Ctrl`/`Cmd` + `S` also saves.
+- If you switch tabs while dirty, the app asks whether to save.
+- Validation errors are shown as toasts. Common causes: the workdir does not
+  exist, the model binary is missing, or the model path is not a file.
+
+## OpenCode shows “No credentials” or no models
+
+```bash
+opencode auth login
+opencode auth list
+opencode models
+```
+
+- Make sure the binary path in Settings is correct.
+- Press **Refresh models**.
+- The model must be in `provider/model` form.
+- If the account has no `opencode-go` models, the UI says so; you can still type
+  another provider/model manually.
+
+## llama-server will not start
+
+- Confirm the binary path is an executable file.
+- Confirm the model path is a `.gguf` file.
+- Check the port is free.
+- Watch the local model card and the Runner terminal for the last log line.
+- On CPU-only machines, set GPU layers to `0`.
+- If the model is too large for RAM, reduce context or choose a smaller file.
+
+## Bubblewrap is unavailable
+
+The Settings page shows an amber note: “bubblewrap was not found. Runs continue
+without confinement, even when this is on.” The app does not fail the run.
+
+- Install bubblewrap through your package manager to enable confinement.
+- Or turn the toggle off and accept the normal working-directory scope.
+- This is separate from backups; backups still work.
+
+## A handoff failed
+
+- Open **History** and choose the failed run.
+- Failed items open automatically and load their logs lazily.
+- Check the item note (exit code or failure reason).
+- Use **Retry failed** on the Runner, or **Re-run N files** in history.
+- If the agent changed files unexpectedly, restore the appropriate backup.
+
+## Backups are large
+
+Backups capture the working directory before every handoff and are never pruned
+automatically. Settings → System shows the snapshot count and size.
+
+- Delete old folders under `data/backups/` manually.
+- Turn off **Back up before each handoff** for low-risk queues.
+- Add reproducible folders such as `node_modules` to the backup ignore logic if
+  your project needs it.
+
+## History is slow to open for a large run
+
+History detail uses lazy item logs: opening the run loads items only, and each
+item's output loads on expansion. Exporting the full log fetches the complete
+run once.
+
+The live terminal keeps at most 4,000 lines. The complete output remains in
+history.
+
+## The terminal does not follow output
+
+- Check **Auto-scroll** in the terminal header.
+- If you scrolled up, auto-scroll pauses. Press **Jump to latest**.
+- If the tab was in the background, return to a run and the terminal will jump
+  to the latest output when auto-scroll is enabled.
+
+## No completion notification
+
+- The browser must grant notification permission once.
+- Notifications are only shown when the tab is hidden.
+- If permission was dismissed, the app does not ask again. Re-enable it in the
+  browser's site settings.
+
+## Theme does not follow the system
+
+The appearance button cycles **System → Light → Dark**. Select the monitor icon
+for System. A manual selection is remembered in `localStorage`.
+
+## Text is too small or the layout is cramped
+
+- Use browser zoom (`Ctrl`/`Cmd` + `+`).
+- On mobile, the queue and settings stack vertically; the runner places the
+  terminal first so live output is visible immediately.
+- At widths under 600px, terminal timestamps are hidden by default to preserve
+  horizontal space; use the `12:00` toolbar toggle to show them.
+
+## Reset the app
+
+Runtime state lives in `data/`:
+
+```text
+data/app.db       settings, queue order, history
+data/backups/     working-directory snapshots
+```
+
+Stop the app, back up `data/`, then remove `data/app.db` to reset settings and
+history. Handoff files are untouched.
+
+## Still stuck
+
+Collect:
+
+- the app terminal output
+- the browser console error (if any)
+- the failing run in History, exported as a `.log`
+- the engine and settings involved

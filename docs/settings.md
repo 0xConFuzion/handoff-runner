@@ -1,0 +1,150 @@
+# Settings and safety
+
+Settings are saved explicitly. The sticky bar at the top of the Settings screen
+shows **All changes saved** or **Unsaved changes**, with **Discard** and **Save
+settings** actions.
+
+Changes are guarded:
+
+- Switching tabs with unsaved settings opens a Save / Discard / Cancel dialog.
+- Closing or reloading the page triggers the browser's unsaved-changes prompt.
+- Starting a run asks whether to save first.
+- `Ctrl`/`Cmd` + `S` saves.
+
+`Discard` restores the last saved values.
+
+## Execution engine
+
+### OpenCode Go
+
+| Setting | Meaning |
+| --- | --- |
+| `opencode` binary | Command or absolute path |
+| Go model | `provider/model` from `opencode models` |
+| Agent | Agent used for the code pass |
+| Plan agent | Agent used for the read-only planning pass |
+| Auto-approve tool actions | Adds `--auto` |
+| Attach file instead of inlining | Uses `--file` |
+
+**Refresh models** reports success or failure honestly. If the account is not
+signed in, the note explains what to run.
+
+**Auto-approve** is the highest-risk setting. Turning it on requires
+
+1. an explicit confirmation dialog, and
+2. a persistent amber warning in the panel.
+
+The switch itself uses an amber track when enabled.
+
+**Plan agent** is only shown when **Plan first, then code** is on.
+
+### Custom CLI
+
+Enter a command template. Placeholders are shell-quoted. Presets are offered for
+each detected CLI plus a safe `cat {file}` preview.
+
+**Preview command** shows the exact command for the first queued handoff
+without executing it.
+
+### Local llama.cpp
+
+Set the binary and model, then start the server from the status card.
+
+Basic fields:
+
+- llama-server binary
+- Model file
+- Models folder
+- Port
+- Context
+- GPU layers
+
+**Advanced model options** contains threads, extra args, the system prompt,
+temperature, and max tokens.
+
+Changing the binary, model, port, or context stops a running server so the next
+run starts with the new configuration.
+
+## Workspace
+
+| Setting | Meaning |
+| --- | --- |
+| Handoff folder | Where `.md` files are discovered |
+| Working directory | Where commands and agents execute |
+| Per-file timeout | Seconds before a stuck process is killed; `0` disables |
+| Stop on failure | Stop the queue after a failed item |
+| Plan first, then code | Run a read-only planning pass first |
+| Back up before each handoff | Snapshot the workdir before every item |
+| Confine agents to the working directory | Use bubblewrap |
+
+Absolute paths are recommended. Relative paths resolve against the project
+folder.
+
+### Sandbox status
+
+The bubblewrap status is shown immediately below the confinement switch:
+
+- Green: **bubblewrap detected**. If the switch is on, commands run confined.
+- Amber: **bubblewrap was not found**. Runs continue unconfined even if the
+  switch is on.
+
+The System card also shows sandbox availability.
+
+### Plan-then-code
+
+When enabled, each handoff gets a read-only planning pass. The generated
+`plan-*.md` is added to the queue disabled and immediately executed. Disable or
+delete generated handoffs you no longer need.
+
+## System
+
+The System card shows:
+
+- App version
+- Sandbox availability
+- Backup snapshot count and total size
+- Data folder path with a copy button
+- Backups folder path with a copy button
+- **Refresh** to reload the numbers
+
+This is also where to find the paths for manual backup cleanup.
+
+## Appearance
+
+The top-bar appearance button cycles:
+
+1. **System** — follow the operating system.
+2. **Light**
+3. **Dark**
+
+The browser `theme-color` is updated for mobile chrome. The selected mode is
+stored in `localStorage`.
+
+## Notifications
+
+On the first run, the app may request browser notification permission. If
+granted, a notification is shown when a run finishes while the tab is in the
+background. The permission is requested once; no popup is shown again if it was
+dismissed.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl/Cmd` + `Enter` | Run enabled handoffs |
+| `Ctrl/Cmd` + `.` | Stop active run |
+| `Ctrl/Cmd` + `S` | Save settings |
+| `Alt` + `↑` / `↓` | Reorder focused handoff |
+| `Enter` / `Space` | Preview focused handoff |
+| `R` | Run focused handoff |
+| `Delete` | Delete focused handoff (confirmation) |
+| `?` | Shortcuts dialog |
+| `Esc` | Close dialog |
+
+## Safety defaults
+
+The default settings choose a detected CLI when possible. The **Preview (cat)**
+preset is the safest way to test the queue.
+
+Treat `--auto`, custom command templates, and handoffs themselves as executable
+code. The app is designed for `127.0.0.1`; there is no authentication.

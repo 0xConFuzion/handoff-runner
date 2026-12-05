@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" id="themeColorMeta" content="#f5f5f7">
+  <title>Handoff Runner</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('hr-theme');
+        var mode = saved || 'system';
+        var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.documentElement.dataset.themeMode = mode;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+        document.documentElement.dataset.themeMode = 'system';
+      }
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#queue" aria-label="Handoff Runner home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 4.5h7.5L19 9v10.5H7z"></path>
+            <path d="M14.5 4.5V9H19"></path>
+            <path d="M10.2 13.5h5.2"></path>
+            <path d="m13.3 11.4 2.1 2.1-2.1 2.1"></path>
+          </svg>
+        </span>
+        <span class="brand-name">Handoff</span>
+      </a>
+
+      <nav class="segmented" role="tablist" aria-label="Views">
+        <button class="segmented-item is-active" id="tabQueue" data-tab="queue" role="tab" aria-selected="true" aria-controls="panel-queue" tabindex="0">Queue</button>
+        <button class="segmented-item" id="tabRunner" data-tab="runner" role="tab" aria-selected="false" aria-controls="panel-runner" tabindex="-1">
+          <span class="live-dot" id="navLiveDot" aria-hidden="true"></span>Runner
+        </button>
+        <button class="segmented-item" id="tabHistory" data-tab="history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1">History</button>
+        <button class="segmented-item" id="tabSettings" data-tab="settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span class="conn" id="connBadge" title="Live connection">
+          <span class="conn-dot"></span><span id="connText">Connecting</span>
+        </span>
+        <button class="btn btn-small btn-primary topbar-run" id="globalRunBtn" data-icon="play" title="Run the enabled handoffs">Run</button>
+        <button class="btn btn-small btn-danger topbar-run" id="globalStopBtn" data-icon="stop" title="Stop the active run" hidden>Stop</button>
+        <button class="icon-btn" id="helpBtn" data-icon="help" aria-label="Keyboard shortcuts and help"></button>
+        <button class="icon-btn" id="themeBtn" data-icon="moon" aria-label="Change appearance"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page" id="main" tabindex="-1">
+    <div class="app-error" id="appError" hidden>
+      <span data-icon="alert" aria-hidden="true"></span>
+      <span id="appErrorText">Could not reach the app.</span>
+      <button class="btn btn-small btn-secondary" id="appErrorRetry" type="button">Retry</button>
+    </div>
+
+    <!-- Queue -->
+    <section class="tab-panel is-active" id="panel-queue" data-panel="queue" role="tabpanel" aria-labelledby="tabQueue">
+      <section class="hero" id="queueHero">
+        <div class="hero-copy">
+          <p class="eyebrow" id="heroEyebrow">Handoff Runner</p>
+          <h1><span class="hero-title-long">Run your handoffs,<br>in exactly the right order.</span><span class="hero-title-short">Queue</span></h1>
+          <p class="hero-sub" id="heroSub">Add markdown handoffs, arrange the queue, and watch every run stream live.</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn btn-secondary" id="newBtn" data-icon="plus">New handoff</button>
+        </div>
+      </section>
+
+      <div class="grid queue-grid">
+        <section class="card queue-card">
+          <div class="card-head">
+            <div>
+              <h2>Run order</h2>
+              <p class="muted" id="queueSummary">Loading handoffs…</p>
+            </div>
+            <div class="head-actions">
+              <label class="search queue-search">
+                <span data-icon="search" aria-hidden="true"></span>
+                <input id="queueFilter" type="search" placeholder="Filter handoffs" aria-label="Filter handoffs" autocomplete="off">
+              </label>
+              <button class="icon-btn" id="rescanBtn" data-icon="refresh" title="Rescan folder" aria-label="Rescan folder"></button>
+              <button class="icon-btn" id="queueUploadBtn" data-icon="plus" title="Add handoffs" aria-label="Add handoffs"></button>
+            </div>
+          </div>
+
+          <div class="queue-list" id="queueList"></div>
+
+          <div class="empty" id="queueEmpty" hidden>
+            <span class="empty-icon" data-icon="file" aria-hidden="true"></span>
+            <h3>No handoffs yet</h3>
+            <p>Drop markdown files here, or compose one right in the app.</p>
+            <div class="empty-actions">
+              <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button">Choose files</button>
+              <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button">New handoff</button>
+            </div>
+          </div>
+
+          <div class="empty empty-filter" id="queueFilterEmpty" hidden>
+            <span class="empty-icon" data-icon="search" aria-hidden="true"></span>
+            <h3>No handoffs match</h3>
+            <p id="queueFilterText">Try a different name.</p>
+            <button class="btn btn-secondary" id="queueFilterClearBtn" type="button">Clear filter</button>
+          </div>
+
+          <div class="card-foot">
+            <span class="path-chip" id="handoffPath" title="Handoff folder"></span>
+            <button class="link-btn" id="copyPathBtn" type="button">Copy path</button>
+          </div>
+        </section>
+
+        <div class="side-stack">
+          <section class="card dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add handoff markdown files">
+            <span class="dropzone-icon" data-icon="plus" aria-hidden="true"></span>
+            <h3>Add handoffs</h3>
+            <p>Drop <code>.md</code> files here, or choose them from your computer.</p>
+            <button class="btn btn-secondary" id="chooseBtn" type="button">Choose files</button>
+            <p class="micro">Files are copied into your handoff folder and appended to the queue.</p>
+          </section>
+
+          <section class="card engine-card">
+            <div class="engine-card-head">
+              <span class="status-dot" id="engineDot"></span>
+              <h3 id="engineName">OpenCode Go</h3>
+            </div>
+            <p class="engine-model" id="engineModel">Checking engine…</p>
+            <p class="hint" id="engineHint"></p>
+            <button class="link-btn" type="button" data-goto="settings">Change runner</button>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- Runner -->
+    <section class="tab-panel" id="panel-runner" data-panel="runner" role="tabpanel" aria-labelledby="tabRunner">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Runner</p>
+          <h1>Live output</h1>
+          <p class="page-sub" id="runnerHeadSub">Start the queue and every handoff will stream here.</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-small btn-secondary" id="runnerRetryBtn" data-icon="refresh" type="button" disabled>Retry failed</button>
+          <button class="btn btn-small btn-secondary" id="runnerHistoryBtn" data-icon="history" type="button">Open history</button>
+        </div>
+      </div>
+
+      <div class="grid runner-grid">
+        <section class="card run-card">
+          <div class="run-head">
+            <span class="pill" id="runPill">Idle</span>
+            <span class="mono muted" id="runElapsed">00:00</span>
+          </div>
+          <h2 id="runTitle">No active run</h2>
+          <p class="muted" id="runSubtitle">Start the queue and every handoff will stream here.</p>
+
+          <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="runProgress"></div></div>
+
+          <div class="run-stats">
+            <div><span>Current</span><strong id="runCurrent">—</strong></div>
+            <div><span>Completed</span><strong id="runCount">0 / 0</strong></div>
+            <div><span>Engine</span><strong id="runEngine">—</strong></div>
+          </div>
+
+          <div class="run-controls">
+            <button class="btn btn-danger" id="stopBtn" data-icon="stop" disabled>Stop</button>
+            <button class="btn btn-secondary" id="rerunBtn" data-icon="refresh" disabled>Run again</button>
+          </div>
+
+          <div class="llama-strip" id="llamaStrip" hidden>
+            <div class="llama-strip-main">
+              <span class="status-dot" id="llamaDot"></span>
+              <div>
+                <strong id="llamaTitle">Local model</strong>
+                <p id="llamaLine">Not loaded</p>
+              </div>
+            </div>
+            <button class="btn btn-small btn-secondary" id="llamaToggle" type="button">Start model</button>
+          </div>
+
+          <div class="run-items-wrap">
+            <h3>Steps</h3>
+            <div class="run-items" id="runItems"></div>
+          </div>
+        </section>
+
+        <section class="card terminal-card">
+          <div class="terminal-head">
+            <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="terminal-title" id="termTitle">Live output</span>
+            <div class="terminal-tools">
+              <button class="term-tool" id="termTimeBtn" type="button" title="Show timestamps" aria-pressed="true">12:00</button>
+              <button class="term-tool" id="termWrapBtn" type="button" title="Toggle line wrapping" aria-pressed="false">Wrap</button>
+              <button class="term-tool" id="termCopyBtn" type="button" title="Copy all output">Copy</button>
+              <button class="term-tool" id="termDownloadBtn" type="button" title="Download output">Save</button>
+              <button class="term-tool" id="termClearBtn" type="button" title="Clear the visible output">Clear</button>
+              <label class="mini-check"><input type="checkbox" id="autoScroll" checked><span>Auto-scroll</span></label>
+            </div>
+          </div>
+          <div class="terminal" id="terminal" role="log" aria-live="off" aria-relevant="additions"></div>
+          <button class="jump-latest" id="jumpLatestBtn" type="button" hidden>Jump to latest <span id="jumpLatestCount">0</span></button>
+        </section>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="tab-panel" id="panel-history" data-panel="history" role="tabpanel" aria-labelledby="tabHistory">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">History</p>
+          <h1>Runs</h1>
+          <p class="page-sub" id="historySummary">Every run, with full output.</p>
+        </div>
+        <div class="page-head-actions history-tools">
+          <label class="search">
+            <span data-icon="search" aria-hidden="true"></span>
+            <input id="historySearch" type="search" placeholder="Search runs" aria-label="Search runs" autocomplete="off">
+          </label>
+          <button class="btn btn-small btn-secondary" id="clearHistoryBtn" type="button">Clear history</button>
+        </div>
+      </div>
+
+      <section class="card history-card">
+        <div class="history-filters" id="historyFilters" role="group" aria-label="Filter runs by status"></div>
+        <div class="history-list" id="historyList"></div>
+        <div class="empty" id="historyEmpty" hidden>
+          <span class="empty-icon" data-icon="history" aria-hidden="true"></span>
+          <h3>No runs yet</h3>
+          <p>Queue a handoff and press <strong>Run</strong>. Results land here.</p>
+          <button class="btn btn-secondary" data-goto="queue" type="button">Go to queue</button>
+        </div>
+        <div class="empty empty-filter" id="historyFilterEmpty" hidden>
+          <span class="empty-icon" data-icon="search" aria-hidden="true"></span>
+          <h3>No runs match</h3>
+          <p id="historyFilterText">Try a different search or status.</p>
+          <button class="btn btn-secondary" id="clearHistoryFilterBtn" type="button">Clear filters</button>
+        </div>
+        <div class="load-more-wrap">
+          <button class="btn btn-secondary" id="historyMoreBtn" type="button" hidden>Load more runs</button>
+        </div>
+      </section>
+    </section>
+
+    <!-- Settings -->
+    <section class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tabSettings">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Settings</p>
+          <h1>Configuration</h1>
+          <p class="page-sub" id="settingsHeadSub">Choose how handoffs run, where files live, and what is backed up.</p>
+        </div>
+      </div>
+
+      <form id="settingsForm" class="settings-grid" autocomplete="off" novalidate>
+        <div class="settings-savebar" id="settingsSavebar">
+          <span class="save-state" id="saveState">All changes saved</span>
+          <div class="settings-savebar-actions">
+            <button class="btn btn-secondary" id="discardBtn" type="button">Discard</button>
+            <button class="btn btn-primary" id="saveBtn" type="submit">Save settings</button>
+          </div>
+        </div>
+        <section class="card settings-card" id="settings-engine">
+          <div class="card-head">
+            <div>
+              <h2>Execution engine</h2>
+              <p class="muted">Choose how each handoff reaches a model.</p>
+            </div>
+          </div>
+
+          <div class="engine-picker" id="enginePicker">
+            <button class="engine-option" type="button" data-engine="opencode" aria-pressed="false">
+              <span class="engine-option-icon" data-icon="spark" aria-hidden="true"></span>
+              <strong>OpenCode Go</strong>
+              <small>Paid Go subscription models through the OpenCode CLI.</small>
+            </button>
+            <button class="engine-option" type="button" data-engine="cli" aria-pressed="false">
+              <span class="engine-option-icon" data-icon="terminal" aria-hidden="true"></span>
+              <strong>Custom CLI</strong>
+              <small>Any command template: Claude Code, Codex, Aider, or your own.</small>
+            </button>
+            <button class="engine-option" type="button" data-engine="local" aria-pressed="false">
+              <span class="engine-option-icon" data-icon="chip" aria-hidden="true"></span>
+              <strong>Local llama.cpp</strong>
+              <small>Load a GGUF model on this machine and keep it warm.</small>
+            </button>
+          </div>
+          <input type="hidden" id="engineInput" name="engine" value="opencode">
+
+          <div class="engine-panels">
+            <div class="engine-panel" data-engine-panel="opencode">
+              <div class="field-row">
+                <label class="field">
+                  <span>opencode binary</span>
+                  <input name="opencode_binary" spellcheck="false" placeholder="opencode">
+                </label>
+                <button class="btn btn-secondary btn-small field-button" id="opencodeRefresh" type="button">Refresh models</button>
+              </div>
+
+              <label class="field">
+                <span>Go model <em id="opencodeModelMeta"></em></span>
+                <input name="opencode_model" list="opencodeModels" spellcheck="false" placeholder="opencode-go/deepseek-v4-pro">
+                <datalist id="opencodeModels"></datalist>
+              </label>
+              <div class="chips" id="opencodeProviders"></div>
+
+              <label class="field">
+                <span>Agent <em>optional</em></span>
+                <input name="opencode_agent" spellcheck="false" placeholder="build">
+              </label>
+
+              <label class="field" id="planAgentField">
+                <span>Plan agent <em>used for plan-then-code</em></span>
+                <input name="opencode_plan_agent" spellcheck="false" placeholder="plan">
+              </label>
+
+              <div class="switch-row">
+                <div>
+                  <strong>Auto-approve tool actions</strong>
+                  <p class="muted">Passes <code>--auto</code>. Only use on handoffs you trust.</p>
+                </div>
+                <label class="switch"><input type="checkbox" name="opencode_auto" aria-label="Auto-approve tool actions"><span></span></label>
+              </div>
+              <div class="safety-note is-warning" id="autoSafetyNote" hidden>
+                <span data-icon="alert" aria-hidden="true"></span>
+                <span>Auto-approve is on. The agent can change files without asking.</span>
+              </div>
+
+              <div class="switch-row">
+                <div>
+                  <strong>Attach file instead of inlining</strong>
+                  <p class="muted">Better for long handoffs; the model is told to read the attachment.</p>
+                </div>
+                <label class="switch"><input type="checkbox" name="opencode_attach_file" aria-label="Attach the handoff file instead of inlining it"><span></span></label>
+              </div>
+
+              <div class="note" id="opencodeAuth">Checking your OpenCode account…</div>
+            </div>
+
+            <div class="engine-panel" data-engine-panel="cli" hidden>
+              <label class="field">
+                <span>Command template</span>
+                <textarea name="command_template" rows="3" spellcheck="false"></textarea>
+              </label>
+              <div class="chips" id="cliPresets"></div>
+              <p class="hint">Placeholders: <code>{file}</code> <code>{filename}</code> <code>{content}</code> <code>{dir}</code> <code>{workdir}</code>. Values are shell-quoted for you.</p>
+              <div class="inline-actions">
+                <button class="btn btn-secondary btn-small" id="cliPreviewBtn" type="button">Preview command</button>
+              </div>
+            </div>
+
+            <div class="engine-panel" data-engine-panel="local" hidden>
+              <div class="field-row">
+                <label class="field">
+                  <span>llama-server binary</span>
+                  <input name="llama_binary" spellcheck="false" placeholder="/path/to/llama-server">
+                </label>
+                <button class="btn btn-secondary btn-small field-button" id="llamaRefresh" type="button">Scan models</button>
+              </div>
+
+              <label class="field">
+                <span>Model file</span>
+                <input name="model_path" list="ggufModels" spellcheck="false" placeholder="/path/to/model.gguf">
+                <datalist id="ggufModels"></datalist>
+              </label>
+
+              <label class="field">
+                <span>Models folder</span>
+                <input name="models_dir" spellcheck="false" placeholder="/path/to/models">
+              </label>
+
+              <div class="field-grid three">
+                <label class="field"><span>Port</span><input name="llama_port" type="number" min="1" max="65535"></label>
+                <label class="field"><span>Context</span><input name="llama_ctx" type="number" min="0" step="512"></label>
+                <label class="field"><span>GPU layers</span><input name="llama_gpu_layers" placeholder="auto"></label>
+              </div>
+
+              <details class="advanced">
+                <summary>Advanced model options</summary>
+                <div class="field-grid two">
+                  <label class="field"><span>Threads <em>optional</em></span><input name="llama_threads" placeholder="auto"></label>
+                  <label class="field"><span>Extra args</span><input name="llama_extra_args" placeholder="--flash-attn on" spellcheck="false"></label>
+                </div>
+
+                <label class="field">
+                  <span>System prompt</span>
+                  <textarea name="local_system_prompt" rows="3"></textarea>
+                </label>
+
+                <div class="field-grid two">
+                  <label class="field"><span>Temperature</span><input name="local_temperature" type="number" min="0" max="2" step="0.1"></label>
+                  <label class="field"><span>Max tokens</span><input name="local_max_tokens" type="number" min="-1" step="1"></label>
+                </div>
+              </details>
+
+              <div class="llama-status-card" id="llamaSettingsStatus">
+                <div class="llama-status-main">
+                  <span class="status-dot" id="llamaSettingsDot"></span>
+                  <div>
+                    <strong id="llamaSettingsTitle">Not loaded</strong>
+                    <p class="muted" id="llamaSettingsLine">Start the model to keep it warm between runs.</p>
+                  </div>
+                </div>
+                <div class="head-actions">
+                  <button class="btn btn-secondary btn-small" id="llamaStartBtn" type="button">Start</button>
+                  <button class="btn btn-secondary btn-small" id="llamaStopBtn" type="button">Stop</button>
+                </div>
+              </div>
+
+              <div class="note">
+                Needs <code>llama-server</code>. Build it from llama.cpp with
+                <code>cmake -B build &amp;&amp; cmake --build build -t llama-server</code>,
+                then point the binary field at it.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card settings-card" id="settings-workspace">
+          <div class="card-head">
+            <div>
+              <h2>Workspace &amp; safety</h2>
+              <p class="muted">Where handoffs live and where agents do their work.</p>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Handoff folder</span>
+            <input name="handoff_dir" spellcheck="false">
+          </label>
+
+          <label class="field">
+            <span>Working directory</span>
+            <input name="workdir" spellcheck="false">
+          </label>
+
+          <div class="field-grid two">
+            <label class="field">
+              <span>Per-file timeout <em>seconds</em></span>
+              <input name="per_file_timeout" type="number" min="0" step="30">
+              <small class="field-hint" id="timeoutHint">0 = no timeout</small>
+            </label>
+            <div class="switch-row compact">
+              <div>
+                <strong>Stop on failure</strong>
+                <p class="muted">Don't continue the queue after a failed handoff.</p>
+              </div>
+              <label class="switch"><input type="checkbox" name="stop_on_failure" aria-label="Stop the queue on failure"><span></span></label>
+            </div>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Plan first, then code</strong>
+              <p class="muted">Run a read-only planning session, save the result as a new handoff, then execute that handoff.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="plan_then_code" aria-label="Plan first, then code"><span></span></label>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Back up before each handoff</strong>
+              <p class="muted">Copy the working directory to <code>data/backups/</code> before every handoff, so you can roll back to the step that broke.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="backup_before_run" aria-label="Back up before each handoff"><span></span></label>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Confine agents to the working directory</strong>
+              <p class="muted">Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="sandbox_runs" aria-label="Confine agents to the working directory"><span></span></label>
+          </div>
+          <div class="safety-note" id="sandboxNote">Checking bubblewrap availability…</div>
+        </section>
+
+        <section class="card settings-card" id="settings-system">
+          <div class="card-head">
+            <div>
+              <h2>System</h2>
+              <p class="muted">Version, local paths, and backup usage.</p>
+            </div>
+            <button class="btn btn-small btn-secondary" id="systemRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+          </div>
+
+          <div class="system-grid">
+            <div class="system-row">
+              <span>Version</span>
+              <strong id="systemVersion">—</strong>
+            </div>
+            <div class="system-row">
+              <span>Sandbox</span>
+              <strong id="systemSandbox">—</strong>
+            </div>
+            <div class="system-row">
+              <span>Backups</span>
+              <strong id="systemBackups">—</strong>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Data folder</span>
+            <div class="path-field">
+              <input id="systemDataPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemDataPath" data-icon="copy" aria-label="Copy data folder path"></button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Backups folder</span>
+            <div class="path-field">
+              <input id="systemBackupsPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemBackupsPath" data-icon="copy" aria-label="Copy backups folder path"></button>
+            </div>
+          </label>
+        </section>
+      </form>
+    </section>
+  </main>
+
+  <div class="toast-root" id="toastRoot" aria-live="polite" aria-atomic="false"></div>
+  <div id="modalRoot"></div>
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="drop-overlay-card">
+      <span data-icon="plus" aria-hidden="true"></span>
+      <strong>Drop markdown handoffs</strong>
+      <span>Release to add them to the queue.</span>
+    </div>
+  </div>
+  <div class="sr-only" id="srStatus" aria-live="polite"></div>
+  <input type="file" id="fileInput" accept=".md,text/markdown" multiple hidden>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
