@@ -3697,7 +3697,7 @@ code {
    ========================================================================== */
 
 .engine-picker {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 .toolchain-card {
@@ -4063,5 +4063,142 @@ code {
 
   .hf-model-main .hint {
     white-space: normal;
+  }
+}
+
+/* ==========================================================================
+   Plugins view
+   ========================================================================== */
+
+.plugins-card {
+  margin-bottom: 16px;
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.plugin-row.is-disabled {
+  opacity: 0.78;
+}
+
+.plugin-row.is-error {
+  border-color: var(--red-soft);
+  background: var(--red-soft);
+}
+
+.plugin-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+.plugin-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.plugin-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.plugin-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.plugin-name-row strong {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.plugin-main p {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.plugin-main .link-btn {
+  margin-top: 4px;
+}
+
+.plugin-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-tertiary);
+  font-size: 9px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.plugin-badge.is-muted {
+  opacity: 0.7;
+}
+
+.plugin-badge.is-error {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+}
+
+.plugins-hint {
+  margin-top: 4px;
+}
+
+.plugin-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+@media (max-width: 760px) {
+  .plugin-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .plugin-main {
+    flex: 1 1 calc(100% - 50px);
+  }
+
+  .plugin-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
   }
 }

@@ -1,0 +1,10 @@
+{
+  "id": "opencode",
+  "name": "OpenCode Go",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "provider",
+  "entry": "plugin.py",
+  "description": "OpenCode CLI with opencode-go subscription models.",
+  "enabled_by_default": true
+}

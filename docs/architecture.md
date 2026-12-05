@@ -9,7 +9,11 @@ browser. There is no Node build step and no frontend framework.
 app.py          Flask routes, JSON API, SSE entry point, settings validation
 config.py       Filesystem paths, defaults, CLI/llama detection
 store.py        SQLite access: settings, queue, runs, items, logs
-runner.py       Queue execution, subprocess lifecycle, cancellation, engines
+runner.py       Core queue execution, subprocess lifecycle, cancellation
+plugin_api.py   Provider/workflow interfaces, contexts, and result types
+plugin_registry.py  Built-in + external extension discovery/validation/config
+providers/      Preview, custom CLI, local llama.cpp, local API
+plugins/        Bundled OpenCode/plan-then-code and external extensions
 sandbox.py      Path allowlist and optional bubblewrap confinement
 backup.py       Pre-run working-directory snapshots
 opencode.py     OpenCode binary/model/auth discovery and command building
@@ -80,15 +84,21 @@ This gives users useful context without adding a second state store.
 
 ## Execution
 
-`RunManager.start()` freezes the options and filenames for the run, creates the
-`runs` and `run_items` rows, and starts a worker thread. The worker:
+`RunManager.start()` freezes the options and filenames for the run, resolves the
+selected provider from the plugin registry, creates the `runs` and
+`run_items` rows, and starts a worker thread. The worker:
 
 1. Optionally creates a backup snapshot.
-2. Optionally runs a read-only planning pass and writes a `plan-*.md`.
-3. Executes the handoff through the selected engine.
-4. Streams stdout/stderr line by line into the in-memory log buffer and SQLite.
+2. Runs enabled workflow `before_item` hooks (for example Plan-then-code).
+3. Executes the handoff through the selected provider.
+4. Streams output through the provider context into the in-memory log buffer and
+   SQLite.
 5. Marks the item and, when done, the run.
 6. Broadcasts SSE events.
+
+Providers and workflows are resolved through `plugin_registry.py`. Built-in
+providers always exist; bundled and external plugins are loaded from
+`plugins/*/plugin.json` and can be enabled or disabled in the Plugins view.
 
 Cancellation sets a stop event and terminates the active process. Stale running
 runs are marked failed on startup.
@@ -102,6 +112,10 @@ runs are marked failed on startup.
 - **Local API**: sends the same OpenAI-compatible chat request to a base URL the
   user already runs (LM Studio, Ollama, vLLM, external llama.cpp). No process
   lifecycle is managed by the app.
+- **OpenCode**: bundled provider plugin; command construction remains in
+  `opencode.py`.
+- **Extensions**: external providers/workflows use the same interfaces and are
+  loaded from `plugins/`.
 
 The engine-specific builders live in `opencode.py` and `llamacpp.py`; the
 orchestration is in `runner.py`.

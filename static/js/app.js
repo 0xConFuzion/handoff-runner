@@ -48,6 +48,7 @@ const S = {
   installer: {},
   installOptions: null,
   modelDownload: {},
+  plugins: [],
   hf: { query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
   version: '',
   paths: {},
@@ -198,10 +199,13 @@ function basename(path) {
 
 function engineLabelFrom(value) {
   if (!value) return '—';
+  if (value === 'preview') return 'Preview';
   if (value === 'opencode') return 'OpenCode';
   if (value === 'cli') return 'Custom CLI';
   if (value === 'local') return 'llama.cpp';
   if (value === 'api') return 'Local API';
+  const plugin = (S.plugins || []).find((entry) => entry.kind === 'provider' && entry.id === value);
+  if (plugin) return plugin.name;
   return value;
 }
 
@@ -316,7 +320,7 @@ function cycleTheme() {
 
 /* -- tabs / navigation --------------------------------------------------- */
 function setTab(tab, push = true) {
-  const allowed = ['queue', 'runner', 'history', 'settings'];
+  const allowed = ['queue', 'runner', 'history', 'settings', 'plugins'];
   if (!allowed.includes(tab)) tab = 'queue';
   if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
     openDirtySettingsDialog(tab);
@@ -361,6 +365,9 @@ function applyTab(tab, push = true) {
     renderApiMeta();
     renderLlamaInstaller();
     renderModelDownload(S.modelDownload);
+  }
+  if (tab === 'plugins') {
+    loadPlugins();
   }
   if (tab === 'queue') refreshFilesQuiet();
   if (tab === 'runner') {
@@ -454,7 +461,11 @@ function renderEngineCard() {
   let hint = 'Paid Go models through your signed-in OpenCode account.';
   let dotClass = '';
 
-  if (engine === 'local') {
+  if (engine === 'preview') {
+    name = 'Preview (cat)';
+    model = 'No model · safe file preview';
+    hint = 'Streams each markdown handoff without executing it.';
+  } else if (engine === 'local') {
     name = 'llama.cpp';
     model = basename(S.settings.model_path) || 'No model selected';
     hint = 'Loaded locally and kept warm between runs.';
@@ -470,6 +481,13 @@ function renderEngineCard() {
     name = 'Local API';
     model = S.settings.api_model || 'No model selected';
     hint = S.settings.api_base_url ? 'OpenAI-compatible server · ' + S.settings.api_base_url : 'Set a base URL in Settings.';
+  } else {
+    const descriptor = (S.plugins || []).find((plugin) => plugin.kind === 'provider' && plugin.id === engine);
+    if (descriptor) {
+      name = descriptor.name;
+      model = 'Plugin provider · v' + (descriptor.version || '?');
+      hint = descriptor.description || 'External provider plugin.';
+    }
   }
 
   if (S.settings.plan_then_code) hint += ' Plan → code mode is on.';
@@ -2450,6 +2468,238 @@ function openHfBrowser() {
   });
 }
 
+/* -- plugin registry UI -------------------------------------------------- */
+function pluginById(id) {
+  return (S.plugins || []).find((plugin) => plugin.id === id);
+}
+
+function renderProviderCards() {
+  const picker = $('#enginePicker');
+  if (!picker) return;
+  $$('.engine-option[data-engine]', picker).forEach((button) => {
+    const descriptor = pluginById(button.dataset.engine);
+    if (!descriptor) {
+      if (button.dataset.engine === 'opencode') {
+        button.disabled = true;
+        button.title = 'The OpenCode plugin is not installed.';
+      }
+      return;
+    }
+    const unavailable = !descriptor.healthy || !descriptor.enabled;
+    button.disabled = unavailable;
+    button.title = unavailable
+      ? (descriptor.error || (descriptor.enabled ? 'Plugin is unhealthy' : 'Plugin is disabled in Plugins.'))
+      : (descriptor.description || '');
+  });
+
+  $$('.plugin-engine-option', picker).forEach((button) => button.remove());
+  $$('#enginePanels [data-plugin-panel]').forEach((panel) => panel.remove());
+  const panels = $('.engine-panels');
+  (S.plugins || []).filter((plugin) => plugin.kind === 'provider' && !plugin.builtin && plugin.id !== 'opencode').forEach((descriptor) => {
+    const card = document.createElement('button');
+    card.className = 'engine-option plugin-engine-option';
+    card.type = 'button';
+    card.dataset.engine = descriptor.id;
+    card.setAttribute('aria-pressed', 'false');
+    card.innerHTML =
+      '<span class="engine-option-icon" data-icon="server" aria-hidden="true"></span>' +
+      '<strong>' + esc(descriptor.name) + '</strong>' +
+      '<small>' + esc(descriptor.description || 'External provider plugin.') + '</small>';
+    card.disabled = !descriptor.healthy || !descriptor.enabled;
+    picker.append(card);
+    applyIcons(card);
+    if (panels) {
+      const panel = document.createElement('div');
+      panel.className = 'engine-panel';
+      panel.dataset.enginePanel = descriptor.id;
+      panel.dataset.pluginPanel = '1';
+      panel.hidden = true;
+      panel.innerHTML =
+        '<div class="note">' + esc(descriptor.description || 'External provider plugin.') + '</div>' +
+        '<p class="hint">Configure this provider in the Plugins view.</p>' +
+        '<div class="inline-actions"><button class="btn btn-secondary btn-small" type="button" data-plugin-configure="' + esc(descriptor.id) + '">Configure in Plugins</button></div>';
+      panels.append(panel);
+    }
+  });
+}
+
+function pluginRow(descriptor) {
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : 'Provider';
+  const badges = [
+    descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
+    kindLabel,
+    'v' + (descriptor.version || '?'),
+  ];
+  if (!descriptor.healthy) badges.push('Error');
+  else if (!descriptor.enabled) badges.push('Disabled');
+  const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
+    descriptor.id !== 'opencode';
+  return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
+    '<span class="plugin-icon" data-icon="' + (descriptor.kind === 'workflow' ? 'refresh' : 'server') + '" aria-hidden="true"></span>' +
+    '<div class="plugin-main">' +
+      '<div class="plugin-name-row"><strong>' + esc(descriptor.name) + '</strong>' +
+        badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
+      '</div>' +
+      '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
+      (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
+    '</div>' +
+    '<div class="plugin-actions">' +
+      (configurable ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
+      (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
+    '</div>' +
+  '</div>';
+}
+
+function renderPlugins() {
+  const providers = (S.plugins || []).filter((plugin) => plugin.kind === 'provider');
+  const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
+  const providerRoot = $('#pluginProviders');
+  const workflowRoot = $('#pluginWorkflows');
+  if (providerRoot) {
+    providerRoot.innerHTML = providers.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No providers installed.</p></div>';
+    applyIcons(providerRoot);
+    providerRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    providerRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+    providerRoot.querySelectorAll('[data-plugin-settings]').forEach((button) => {
+      button.addEventListener('click', () => setTab('settings'));
+    });
+  }
+  if (workflowRoot) {
+    workflowRoot.innerHTML = workflows.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No workflows installed.</p></div>';
+    applyIcons(workflowRoot);
+    workflowRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    workflowRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+  }
+  const summary = $('#pluginsSummary');
+  if (summary) {
+    const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
+    summary.textContent = providers.length + ' provider' + (providers.length === 1 ? '' : 's') +
+      ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
+      (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
+  }
+  const banner = $('#pluginErrors');
+  if (banner) {
+    const failed = (S.plugins || []).filter((plugin) => !plugin.healthy);
+    banner.hidden = failed.length === 0;
+    const text = $('#pluginErrorsText');
+    if (text) text.textContent = failed.map((plugin) => plugin.id + ': ' + (plugin.error || 'unhealthy')).join(' · ');
+  }
+}
+
+function openPluginConfig(pluginId) {
+  const descriptor = pluginById(pluginId);
+  if (!descriptor) return;
+  const config = descriptor.config || {};
+  const fields = (descriptor.config_schema || []).map((field) => {
+    const key = field.key;
+    const value = config[key] == null ? '' : config[key];
+    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
+    if (field.type === 'switch') {
+      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
+      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
+        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
+    }
+    if (field.type === 'textarea') {
+      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
+    }
+    if (field.type === 'select') {
+      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
+        (field.options || []).map((option) => '<option value="' + esc(option.value) + '">' + esc(option.label) + '</option>').join('') +
+        '</select></label>';
+    }
+    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
+    const placeholder = field.type === 'secret'
+      ? (config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
+      : '';
+
+    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
+  }).join('');
+  openModal({
+    title: 'Configure ' + descriptor.name,
+    subtitle: 'Plugin v' + (descriptor.version || '?'),
+    body: '<div class="plugin-config-form">' + fields + '</div>',
+    focus: 'first',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-primary" id="pluginConfigSave" type="button">Save plugin settings</button>',
+    onMount(root) {
+      $('#pluginConfigSave', root).addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const payload = {};
+        $$('[data-plugin-field]', root).forEach((input) => {
+          payload[input.dataset.pluginField] = input.type === 'checkbox' ? input.checked : input.value;
+        });
+        setPending(button, true, 'Saving…');
+        try {
+          const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/config', { method: 'POST', body: payload });
+          S.plugins = data.plugins || S.plugins;
+          S.settings = data.settings || S.settings;
+          closeModal(true);
+          populateSettings(true);
+          renderProviderCards();
+          renderPlugins();
+          renderEngineCard();
+          toast('Plugin settings saved.', 'success');
+        } catch (error) {
+          setPending(button, false);
+          toast(error.message, 'error');
+        }
+      });
+    },
+  });
+}
+
+async function togglePlugin(pluginId, enabled) {
+  try {
+    const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/enable', { method: 'POST', body: { enabled } });
+    S.plugins = data.plugins || S.plugins;
+    S.settings = data.settings || S.settings;
+    const form = $('#settingsForm');
+    if (form && form.elements.plan_then_code) form.elements.plan_then_code.checked = Boolean(S.settings.plan_then_code);
+    renderPlugins();
+    renderProviderCards();
+    renderEngineCard();
+    updateDocumentTitle();
+    toast((enabled ? 'Enabled ' : 'Disabled ') + pluginId + '.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function loadPlugins() {
+  try {
+    const data = await api('/api/plugins');
+    S.plugins = data.plugins || [];
+    renderPlugins();
+    renderProviderCards();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function reloadPlugins() {
+  try {
+    const data = await api('/api/plugins/reload', { method: 'POST' });
+    S.plugins = data.plugins || [];
+    renderPlugins();
+    renderProviderCards();
+    renderEngineCard();
+    toast('Plugins reloaded.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function previewCliCommand() {
   const form = $('#settingsForm');
   const template = form.elements.command_template.value || '';
@@ -2974,17 +3224,24 @@ function bindStaticEvents() {
     await saveSettings();
   });
   $('#discardBtn').addEventListener('click', discardSettings);
-  $$('.engine-option').forEach((button) => {
-    button.addEventListener('click', () => {
-      setEngineUI(button.dataset.engine);
-      setDirty(true);
-      if (button.dataset.engine === 'opencode') loadOpenCodeModels(false);
-      if (button.dataset.engine === 'local') {
-        loadGgufModels(false);
-        loadLlamaInstallOptions(false);
-      }
-      if (button.dataset.engine === 'api') renderApiMeta();
-    });
+  $('#enginePicker').addEventListener('click', (event) => {
+    const button = event.target.closest('.engine-option[data-engine]');
+    if (!button || button.disabled) return;
+    setEngineUI(button.dataset.engine);
+    setDirty(true);
+    if (button.dataset.engine === 'opencode') loadOpenCodeModels(false);
+    if (button.dataset.engine === 'local') {
+      loadGgufModels(false);
+      loadLlamaInstallOptions(false);
+    }
+    if (button.dataset.engine === 'api') renderApiMeta();
+  });
+  $('.engine-panels').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-plugin-configure]');
+    if (button) {
+      setTab('plugins');
+      setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+    }
   });
   $('#cliPresets').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-preset]');
@@ -2994,6 +3251,16 @@ function bindStaticEvents() {
     setDirty(true);
   });
   $('#cliPreviewBtn').addEventListener('click', previewCliCommand);
+  $('#pluginsReloadBtn').addEventListener('click', reloadPlugins);
+  $('#pluginsFolderBtn').addEventListener('click', async () => {
+    const path = (S.paths && S.paths.base ? S.paths.base : '') + '/plugins';
+    try {
+      await navigator.clipboard.writeText(path);
+      toast('Plugins folder path copied.', 'success');
+    } catch (error) {
+      toast('Could not copy the plugins folder path.', 'error');
+    }
+  });
   $('#apiRefresh').addEventListener('click', loadApiModels);
   $('#llamaInstallBtn').addEventListener('click', installLlama);
   $('#llamaInstallCancel').addEventListener('click', cancelLlamaInstall);
@@ -3342,8 +3609,11 @@ async function refreshState() {
     S.gpu = data.gpu || {};
     S.installer = data.installer || {};
     S.modelDownload = data.model_download || {};
+    S.plugins = data.plugins || [];
     S.version = data.version || '';
     S.paths = data.paths || {};
+    renderProviderCards();
+    renderPlugins();
     populateSettings(true);
     renderQueue();
     renderRunner();
@@ -3379,7 +3649,7 @@ async function init() {
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');
   const [requestedTab, requestedDetail] = hash.split('/');
-  const initialTab = ['queue', 'runner', 'history', 'settings'].includes(requestedTab) ? requestedTab : 'queue';
+  const initialTab = ['queue', 'runner', 'history', 'settings', 'plugins'].includes(requestedTab) ? requestedTab : 'queue';
   applyTab(initialTab, false);
   await refreshState();
   connectEvents();

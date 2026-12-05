@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS runs (
     total_items      INTEGER NOT NULL DEFAULT 0,
     completed_items  INTEGER NOT NULL DEFAULT 0,
     command_template TEXT NOT NULL,
-    workdir          TEXT NOT NULL
+    workdir          TEXT NOT NULL,
+    engine           TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS run_items (
@@ -85,6 +86,9 @@ class Store:
         conn = self.connect()
         try:
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+            if "engine" not in columns:
+                conn.execute("ALTER TABLE runs ADD COLUMN engine TEXT NOT NULL DEFAULT ''")
             conn.commit()
         finally:
             conn.close()
@@ -251,14 +255,15 @@ class Store:
         workdir: str,
         filenames: list[str],
         started_at: str | None = None,
+        engine: str = "",
     ) -> tuple[int, list[dict]]:
         started_at = started_at or now_iso()
         conn = self.connect()
         try:
             cursor = conn.execute(
-                "INSERT INTO runs(status, started_at, total_items, command_template, workdir) "
-                "VALUES ('running', ?, ?, ?, ?)",
-                (started_at, len(filenames), template, workdir),
+                "INSERT INTO runs(status, started_at, total_items, command_template, workdir, engine) "
+                "VALUES ('running', ?, ?, ?, ?, ?)",
+                (started_at, len(filenames), template, workdir, engine),
             )
             run_id = int(cursor.lastrowid)
             items = []

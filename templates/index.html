@@ -48,6 +48,7 @@
         </button>
         <button class="segmented-item" id="tabHistory" data-tab="history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1">History</button>
         <button class="segmented-item" id="tabSettings" data-tab="settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
+        <button class="segmented-item" id="tabPlugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1">Plugins</button>
       </nav>
 
       <div class="topbar-right">
@@ -283,6 +284,11 @@
           </div>
 
           <div class="engine-picker" id="enginePicker">
+            <button class="engine-option" type="button" data-engine="preview" aria-pressed="false">
+              <span class="engine-option-icon" data-icon="eye" aria-hidden="true"></span>
+              <strong>Preview (cat)</strong>
+              <small>Stream the handoff file without running a model or command.</small>
+            </button>
             <button class="engine-option" type="button" data-engine="opencode" aria-pressed="false">
               <span class="engine-option-icon" data-icon="spark" aria-hidden="true"></span>
               <strong>OpenCode Go</strong>
@@ -307,6 +313,12 @@
           <input type="hidden" id="engineInput" name="engine" value="opencode">
 
           <div class="engine-panels">
+            <div class="engine-panel" data-engine-panel="preview" hidden>
+              <div class="note">
+                Preview reads each handoff file and streams it to the Runner. No model, shell command,
+                or filesystem write is performed. This is the safest queue smoke test.
+              </div>
+            </div>
             <div class="engine-panel" data-engine-panel="opencode">
               <div class="field-row">
                 <label class="field">
@@ -596,6 +608,48 @@
           </label>
         </section>
       </form>
+    </section>
+
+    <!-- Plugins -->
+    <section class="tab-panel" id="panel-plugins" data-panel="plugins" role="tabpanel" aria-labelledby="tabPlugins">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Extensions</p>
+          <h1>Plugins</h1>
+          <p class="page-sub" id="pluginsSummary">Providers and workflows installed in this app.</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-small btn-secondary" id="pluginsFolderBtn" data-icon="folder" type="button">Plugins folder</button>
+          <button class="btn btn-small btn-secondary" id="pluginsReloadBtn" data-icon="refresh" type="button">Reload plugins</button>
+        </div>
+      </div>
+
+      <div class="app-error" id="pluginErrors" hidden>
+        <span data-icon="alert" aria-hidden="true"></span>
+        <span id="pluginErrorsText"></span>
+      </div>
+
+      <section class="card plugins-card">
+        <div class="card-head">
+          <div>
+            <h2>Providers</h2>
+            <p class="muted">Choose how handoffs reach a model. Built-in providers are locked on.</p>
+          </div>
+        </div>
+        <div class="plugin-list" id="pluginProviders"></div>
+      </section>
+
+      <section class="card plugins-card">
+        <div class="card-head">
+          <div>
+            <h2>Workflows</h2>
+            <p class="muted">Hooks that run before or after each handoff. Queue order stays core-owned.</p>
+          </div>
+        </div>
+        <div class="plugin-list" id="pluginWorkflows"></div>
+      </section>
+
+      <p class="hint plugins-hint">Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest, then press Reload. Plugins are trusted local Python code.</p>
     </section>
   </main>
 

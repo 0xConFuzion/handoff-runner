@@ -8,7 +8,7 @@ output.
 No accounts, no cloud service, no frontend build step — just Flask, SQLite, and
 a browser.
 
-**Current version:** 1.5.0 · **[Documentation](docs/README.md)**
+**Current version:** 1.6.0 · **[Documentation](docs/README.md)**
 
 ---
 
@@ -22,8 +22,10 @@ already ran, and having no record of what the model did.
 Handoff Runner keeps that workflow in one local window:
 
 - A **queue** of markdown files in a deliberate order.
-- Four engines: OpenCode Go, any custom CLI (Claude Code, Codex, Aider, …), a
-  managed local llama.cpp server, or an existing local OpenAI-compatible API.
+- Multiple providers: a safe preview, OpenCode Go (bundled plugin), any custom
+  CLI, a managed local llama.cpp server, or an existing local OpenAI-compatible
+  API. Providers and workflows are pluggable; the queue and safety model stay
+  core.
 - A **live runner** with steps, progress, a terminal, and stop/retry controls.
 - **History** with every run, per-file notes, full logs, export, and re-run.
 - Optional **backups** and **bubblewrap confinement** so agent changes are
@@ -127,14 +129,20 @@ Press `?` in the app for the same list.
 
 ---
 
-## The four engines
+## Providers
 
 Pick an engine under **Settings → Execution engine**.
 
-### 1. OpenCode Go
+### Preview (cat)
+
+Streams the handoff file without running a model or command. This is the safest
+way to validate queue order, backups, streaming, and history.
+
+### OpenCode Go — bundled plugin
 
 Runs each handoff through the [OpenCode](https://opencode.ai) CLI using a model
-from a paid **opencode-go** subscription.
+from a paid **opencode-go** subscription. OpenCode is shipped as a bundled
+provider plugin and can be disabled in **Plugins**.
 
 - Requires `opencode` on your `PATH` (or set its full path in Settings) and a
   signed-in account. Check with `opencode auth list`.
@@ -153,7 +161,7 @@ from a paid **opencode-go** subscription.
   With **Attach file** enabled it passes `--file <path>` and a short instruction
   instead of inlining the whole document — better for long handoffs.
 
-### 2. Custom CLI
+### Custom CLI
 
 Any command that reads a handoff. Placeholders are substituted and **shell
 quoted** for you:
@@ -187,7 +195,7 @@ HANDOFF_FILE, HANDOFF_FILENAME, HANDOFF_DIR, HANDOFF_RUN_ID, HANDOFF_ITEM_ID
 Commands run through `/bin/bash` in the configured **working directory**. Their
 combined stdout/stderr streams into the Runner tab line by line.
 
-### 3. Local llama.cpp
+### Local llama.cpp
 
 Runs a GGUF model on this machine through a managed `llama-server` process.
 
@@ -218,7 +226,7 @@ Each handoff is sent as a user message to the server's OpenAI-compatible
 `/v1/chat/completions` endpoint and streamed back token by token. The system
 prompt, temperature, and max tokens are configurable.
 
-### 4. Local API
+### Local API
 
 Use an existing OpenAI-compatible server instead of managing llama.cpp:
 
@@ -295,6 +303,24 @@ edit files, but the read-only guarantee is not enforced.
 - Interrupted runs (for example, the app was killed mid-run) are recovered on
   startup and marked as failed rather than left hanging.
 
+## Plugins
+
+Open **Plugins** in the top bar to see providers and workflows.
+
+- **Providers** run handoffs. Built-ins are locked on; bundled/installed plugins
+  can be enabled or disabled.
+- **Workflows** run before/after handoffs. Plan-then-code is a bundled workflow;
+  queue order remains core-owned.
+- External extensions live under `plugins/<id>/` with a `plugin.json` manifest.
+  Drop one in, press **Reload plugins**, and configure it in the Plugins view.
+- Plugin configuration is schema-driven; secrets are stored server-side and
+  redacted from API responses.
+- Plugins are trusted local Python code. There is no remote plugin marketplace
+  or automatic install in this release.
+
+See [plugins.md](docs/plugins.md) for the provider/workflow contracts and a
+working example.
+
 ## Settings
 
 | Setting             | Meaning                                              |
@@ -360,7 +386,11 @@ config.py       Paths, defaults, CLI/llama-server detection
 sandbox.py      Path allowlist and bubblewrap confinement for runs
 backup.py       Pre-run working-directory snapshots
 store.py        SQLite: settings, queue, runs, items, logs
-runner.py       Queue execution, streaming, cancellation, engines
+runner.py       Core queue execution, streaming, cancellation, workflows
+plugin_api.py   Provider/workflow interfaces and execution contexts
+plugin_registry.py  Built-in + external extension discovery and config
+providers/      Built-in preview, CLI, local llama, and local API providers
+plugins/        Bundled OpenCode/plan-then-code and external extensions
 opencode.py     OpenCode model discovery and command builder
 llamacpp.py     Managed llama-server lifecycle and chat streaming
 openai_api.py   Local API engine client (OpenAI-compatible servers)
@@ -381,7 +411,11 @@ The UI is a thin client over a small JSON API. See
 [`docs/api.md`](docs/api.md) for request/response details.
 
 ```text
-GET    /api/state                     files, runner, settings, detection, sandbox
+GET    /api/state                     files, runner, settings, plugins, detection
+GET    /api/plugins                   providers, workflows, configs, errors
+POST   /api/plugins/reload            rescan plugins/ manifests
+POST   /api/plugins/<id>/enable       enable or disable a plugin
+POST   /api/plugins/<id>/config       save plugin schema config
 GET    /api/system                    version, paths, backup usage, sandbox
 POST   /api/files                     create a handoff
 PUT    /api/files/<name>              overwrite a handoff
@@ -419,6 +453,7 @@ GET    /api/models                    discover GGUF files
 - [Engines](docs/engines.md)
 - [Queue, runner, and history](docs/queue-and-runs.md)
 - [Settings and safety](docs/settings.md)
+- [Plugins and extension API](docs/plugins.md)
 - [API reference](docs/api.md)
 - [Architecture](docs/architecture.md)
 - [Troubleshooting](docs/troubleshooting.md)

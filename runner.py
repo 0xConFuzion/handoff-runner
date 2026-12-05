@@ -24,11 +24,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import opencode
-import openai_api
 import sandbox
 from backup import create_backup, timestamp_slug
 from llamacpp import LlamaCancelled, LlamaError, LlamaServer
+from plugin_api import ProviderContext, ProviderResult, WorkflowContext
 from store import Store, now_iso
 
 ANSI_RE = re.compile(
@@ -38,34 +37,12 @@ MAX_LINE_LENGTH = 4000
 LOG_FLUSH_EVERY = 1
 
 ENGINE_LABELS = {
+    "preview": "Preview",
     "opencode": "OpenCode",
     "cli": "Custom CLI",
     "local": "Local llama.cpp",
     "api": "Local API",
 }
-
-PLAN_PROMPT = """You are running a planning session only. Do not modify, create, or delete project files. Explore the repository read-only if you need to.
-
-Read the handoff below and produce a new markdown handoff document for a coding session. The new document must be self-contained and include:
-- a short title
-- the goal and relevant context
-- concrete, ordered implementation steps
-- the files or areas likely to change
-- how to verify the change
-
-Return only the markdown document. Do not wrap it in code fences and do not add commentary before or after it.
-
---- BEGIN HANDOFF {filename} ---
-{content}
---- END HANDOFF ---
-"""
-
-PLAN_SYSTEM_PROMPT = (
-    "You are a read-only planning agent. Never modify files. Study the handoff "
-    "and reply with a self-contained markdown handoff document for a coding "
-    "session, including goal, ordered steps, files to touch, and verification."
-)
-
 
 class RunnerError(RuntimeError):
     """Raised when a run cannot be started or configured."""
@@ -144,8 +121,9 @@ def _tool_name(command: str) -> str:
 class RunManager:
     """Owns the background runner thread and fans events out to SSE clients."""
 
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, registry: Any = None) -> None:
         self._store = store
+        self.registry = registry
         self._lock = threading.RLock()
         self._subscribers: set[queue.Queue] = set()
         self._logs: deque[dict] = deque(maxlen=5000)
@@ -242,10 +220,18 @@ class RunManager:
             raise RunnerError(f"Working directory does not exist: {workdir}")
 
         engine = str(options.get("engine") or "cli")
-        if engine not in ENGINE_LABELS:
-            raise RunnerError(f"Unknown engine: {engine}")
-
-        label = self._validate_engine(engine, options)
+        if self.registry is None:
+            raise RunnerError("Provider registry is not available.")
+        provider = self.registry.provider(engine)
+        if provider is None:
+            raise RunnerError(f"Unknown provider: {engine}")
+        if not self.registry.provider_enabled(engine, options):
+            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
+        try:
+            provider.validate(options)
+        except ValueError as exc:
+            raise RunnerError(str(exc)) from exc
+        label = provider.label(options)
         stop_on_failure = bool(options.get("stop_on_failure", True))
         timeout = int(options.get("per_file_timeout", 1800) or 0)
 
@@ -259,6 +245,7 @@ class RunManager:
                 workdir=str(workdir),
                 filenames=filenames,
                 started_at=started_at,
+                engine=engine,
             )
             self._state = "running"
             self._stop_event.clear()
@@ -314,51 +301,6 @@ class RunManager:
         if proc is not None:
             self._terminate(proc)
         self.llama.shutdown()
-
-    def _validate_engine(self, engine: str, options: dict[str, Any]) -> str:
-        if engine == "opencode":
-            binary = opencode.find_binary(str(options.get("opencode_binary") or ""))
-            if not binary:
-                raise RunnerError(
-                    "OpenCode CLI was not found. Install it or update the binary "
-                    "path in Settings."
-                )
-            model = str(options.get("opencode_model") or "").strip()
-            label = f"OpenCode · {model or 'default model'}"
-            if options.get("opencode_attach_file"):
-                label += " · attached file"
-            return label
-
-        if engine == "api":
-            base = str(options.get("api_base_url") or "").strip()
-            if not base:
-                raise RunnerError("Set the Local API base URL in Settings.")
-            try:
-                openai_api.normalize_base_url(base)
-            except LlamaError as exc:
-                raise RunnerError(str(exc)) from exc
-            model = str(options.get("api_model") or "").strip()
-            if not model:
-                raise RunnerError("Choose a model for the Local API engine.")
-            return f"Local API · {model}"
-
-        if engine == "local":
-            binary = Path(str(options.get("llama_binary") or "")).expanduser()
-            if not binary.is_file():
-                raise RunnerError(
-                    "llama-server was not found. Set its path in Settings or install "
-                    "llama.cpp first."
-                )
-            model_path = Path(str(options.get("model_path") or "")).expanduser()
-            if not model_path.is_file():
-                raise RunnerError("Choose a valid GGUF model file in Settings.")
-            ctx = options.get("llama_ctx") or "?"
-            return f"llama.cpp · {model_path.name} · {ctx} ctx"
-
-        template = str(options.get("command_template") or "").strip()
-        if not template:
-            raise RunnerError("The runner command is empty. Add one in Settings.")
-        return template
 
     # -- internals --------------------------------------------------------
     def _status_payload(self) -> dict:
@@ -434,9 +376,9 @@ class RunManager:
         options: dict[str, Any],
     ) -> None:
         engine = str(options.get("engine") or "cli")
+        provider = self.registry.provider(engine) if self.registry else None
         timeout = int(options.get("per_file_timeout", 1800) or 0)
         stop_on_failure = bool(options.get("stop_on_failure", True))
-        plan_then_code = bool(options.get("plan_then_code", False))
         any_failed = False
         stop_requested = False
 
@@ -445,7 +387,7 @@ class RunManager:
             self._log(
                 None,
                 f"Run #{run_id} started · {len(items)} handoff"
-                f"{'s' if len(items) != 1 else ''} · {ENGINE_LABELS.get(engine, engine)}",
+                f"{'s' if len(items) != 1 else ''} · {(provider.name if provider else ENGINE_LABELS.get(engine, engine))}",
                 "system",
             )
 
@@ -523,30 +465,47 @@ class RunManager:
                 exec_path = path
                 plan_error: str | None = None
 
-                if plan_then_code and backup_ok and not self._stop_event.is_set():
-                    plan_text, plan_error = self._plan_handoff(
-                        item, path, workdir, timeout, options
-                    )
-                    if plan_error is None:
+                workflow_error: str | None = None
+                workflow_note: str | None = None
+                if backup_ok and not self._stop_event.is_set():
+                    for workflow in self.registry.enabled_workflows(options):
                         try:
-                            exec_path = self._write_plan_handoff(
-                                handoff_dir, item, plan_text
+                            wctx = WorkflowContext(
+                                run=self._run,
+                                item=item,
+                                path=exec_path,
+                                workdir=workdir,
+                                options=options,
+                                stop_event=self._stop_event,
+                                provider=provider,
+                                log=lambda text, stream="system": self._log(item["id"], text, stream),
+                                execute_provider=lambda prompt_path, **kwargs: self._run_provider(
+                                    provider,
+                                    item,
+                                    prompt_path,
+                                    workdir,
+                                    options,
+                                    plan_pass=True,
+                                    **kwargs,
+                                ),
+                                write_plan_handoff=lambda text: self._write_plan_handoff(handoff_dir, item, text),
                             )
-                        except Exception as exc:  # noqa: BLE001
-                            plan_error = f"could not save the plan handoff: {exc}"
-                        else:
+                            result = workflow.before_item(wctx, self.registry.workflow_config(workflow.id, options))
+                        except Exception as exc:  # noqa: BLE001 - keep the queue alive
+                            workflow_error = f"{workflow.name} failed: {exc}"
+                            break
+                        if not result:
+                            continue
+                        if result.error:
+                            workflow_error = result.error
+                            break
+                        if result.execute_path:
+                            exec_path = result.execute_path
                             exec_item = {**item, "filename": exec_path.name}
-                            self._log(
-                                item["id"],
-                                f"Code handoff created: {exec_path}",
-                                "system",
-                            )
-                    if plan_error is not None:
-                        self._log(
-                            item["id"],
-                            f"Planning failed: {plan_error}",
-                            "error",
-                        )
+                        if result.note:
+                            workflow_note = result.note
+                    if workflow_error is not None:
+                        self._log(item["id"], f"Workflow failed: {workflow_error}", "error")
 
                 if not backup_ok:
                     status, exit_code, note = (
@@ -554,33 +513,19 @@ class RunManager:
                         None,
                         "Backup failed; handoff was not run",
                     )
-                elif plan_error is not None:
+                elif workflow_error is not None:
                     status, exit_code, note = (
                         "failed",
                         None,
-                        f"Planning failed: {plan_error}",
+                        f"Workflow failed: {workflow_error}",
                     )
                 elif self._stop_event.is_set():
                     status, exit_code, note = "cancelled", None, "Stopped by user"
                     stop_requested = True
                 else:
                     try:
-                        if engine == "local":
-                            status, exit_code, note = self._execute_local(
-                                exec_item, exec_path, workdir, options
-                            )
-                        elif engine == "api":
-                            status, exit_code, note = self._execute_api(
-                                exec_item, exec_path, workdir, options
-                            )
-                        elif engine == "opencode":
-                            status, exit_code, note = self._execute_opencode(
-                                exec_item, exec_path, workdir, timeout, options
-                            )
-                        else:
-                            status, exit_code, note = self._execute_shell(
-                                exec_item, exec_path, workdir, timeout, options
-                            )
+                        result = self._run_provider(provider, exec_item, exec_path, workdir, options)
+                        status, exit_code, note = result.status, result.exit_code, result.note
                     except Exception as exc:  # noqa: BLE001 - keep the queue alive
                         status, exit_code, note = (
                             "failed",
@@ -589,7 +534,7 @@ class RunManager:
                         )
 
                 if status == "success" and exec_path != path:
-                    note = f"Plan → {exec_path.name}"
+                    note = workflow_note or f"Plan → {exec_path.name}"
 
                 if self._stop_event.is_set():
                     status = "cancelled"
@@ -678,6 +623,44 @@ class RunManager:
             if run_snapshot:
                 self._broadcast("run", {"run": run_snapshot})
 
+    # -- provider execution ----------------------------------------------
+    def _run_provider(
+        self,
+        provider: Any,
+        item: dict,
+        path: Path,
+        workdir: Path,
+        options: dict[str, Any],
+        *,
+        plan_pass: bool = False,
+        system_prompt: str = "",
+        read_only: bool = False,
+        capture: list[str] | None = None,
+    ) -> ProviderResult:
+        provider_options = dict(options)
+        if plan_pass and provider.id == "opencode":
+            provider_options["opencode_agent"] = str(
+                options.get("opencode_plan_agent") or "plan"
+            )
+            provider_options["_plan_pass"] = True
+        ctx = ProviderContext(
+            run_id=self._run["id"] if self._run else None,
+            item=item,
+            path=path,
+            workdir=workdir,
+            options=provider_options,
+            stop_event=self._stop_event,
+            llama=self.llama,
+            log=lambda text, stream="stdout": self._log(item["id"], text, stream),
+            process_runner=self._execute_process,
+        )
+        return provider.run(
+            ctx,
+            system_prompt=system_prompt,
+            capture=capture,
+            read_only=read_only,
+        )
+
     # -- engines ----------------------------------------------------------
     def _backup_before_item(
         self,
@@ -721,103 +704,6 @@ class RunManager:
         self._broadcast("status", self._status_payload())
         return True
 
-    def _plan_handoff(
-        self,
-        item: dict,
-        path: Path,
-        workdir: Path,
-        timeout: int,
-        options: dict[str, Any],
-    ) -> tuple[str, str | None]:
-        """Run a read-only planning pass and return the generated markdown."""
-        try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return "", f"could not read the handoff: {exc}"
-
-        prompt = PLAN_PROMPT.format(filename=item["filename"], content=content)
-        data_dir = str(options.get("data_dir") or "").strip()
-        prompt_root = (
-            Path(data_dir).expanduser()
-            if data_dir
-            else Path(tempfile.gettempdir())
-        )
-        prompt_dir = prompt_root / "plan-prompts"
-        run_id = self._run["id"] if self._run else 0
-        prompt_path = prompt_dir / f"run-{run_id}-item-{item['id']}.md"
-        try:
-            prompt_dir.mkdir(parents=True, exist_ok=True)
-            prompt_path.write_text(prompt, encoding="utf-8")
-        except OSError as exc:
-            return "", f"could not prepare the planning prompt: {exc}"
-
-        engine = str(options.get("engine") or "cli")
-        plan_options = dict(options)
-        if engine == "local":
-            plan_options["local_system_prompt"] = PLAN_SYSTEM_PROMPT
-        elif engine == "api":
-            plan_options["api_system_prompt"] = PLAN_SYSTEM_PROMPT
-        elif engine == "opencode":
-            plan_options["opencode_agent"] = str(
-                options.get("opencode_plan_agent") or "plan"
-            )
-            plan_options["opencode_attach_file"] = False
-
-        capture: list[str] = []
-        self._log(item["id"], "Planning session started (read-only)…", "system")
-        if bool(options.get("sandbox_runs", True)) and not sandbox.bwrap_available():
-            self._log(
-                item["id"],
-                "Planning without a filesystem sandbox; relying on the plan prompt.",
-                "system",
-            )
-        try:
-            if engine == "local":
-                status, _code, note = self._execute_local(
-                    item, prompt_path, workdir, plan_options, capture=capture
-                )
-            elif engine == "api":
-                status, _code, note = self._execute_api(
-                    item, prompt_path, workdir, plan_options, capture=capture
-                )
-            elif engine == "opencode":
-                status, _code, note = self._execute_opencode(
-                    item,
-                    prompt_path,
-                    workdir,
-                    timeout,
-                    plan_options,
-                    capture=capture,
-                    read_only=True,
-                )
-            else:
-                status, _code, note = self._execute_shell(
-                    item,
-                    prompt_path,
-                    workdir,
-                    timeout,
-                    plan_options,
-                    capture=capture,
-                    read_only=True,
-                )
-        finally:
-            try:
-                prompt_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-        if status != "success":
-            return "", note or f"planning {status}"
-        text = "\n".join(capture).strip()
-        if not text:
-            return "", "the planning session produced no output"
-        self._log(
-            item["id"],
-            f"Planning complete · {len(text)} characters",
-            "system",
-        )
-        return text, None
-
     def _write_plan_handoff(
         self, handoff_dir: Path, item: dict, plan_text: str
     ) -> Path:
@@ -839,217 +725,6 @@ class RunManager:
         except Exception:  # noqa: BLE001 - the file is still usable on disk
             pass
         return path
-
-    def _execute_shell(
-        self,
-        item: dict,
-        path: Path,
-        workdir: Path,
-        timeout: int,
-        options: dict[str, Any],
-        *,
-        capture: list[str] | None = None,
-        read_only: bool = False,
-    ) -> tuple[str, int | None, str | None]:
-        try:
-            command = build_command(
-                str(options.get("command_template") or ""), path, workdir
-            )
-        except Exception as exc:  # noqa: BLE001
-            self._log(item["id"], f"Could not prepare command: {exc}", "error")
-            return "failed", None, f"Could not prepare command: {exc}"
-        return self._execute_process(
-            item,
-            command,
-            workdir,
-            timeout,
-            path,
-            "cli",
-            options,
-            capture=capture,
-            read_only=read_only,
-        )
-
-    def _execute_opencode(
-        self,
-        item: dict,
-        path: Path,
-        workdir: Path,
-        timeout: int,
-        options: dict[str, Any],
-        *,
-        capture: list[str] | None = None,
-        read_only: bool = False,
-    ) -> tuple[str, int | None, str | None]:
-        try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-            command = opencode.build_command(
-                binary=str(options.get("opencode_binary") or ""),
-                content=content,
-                filename=item["filename"],
-                model=str(options.get("opencode_model") or ""),
-                agent=str(options.get("opencode_agent") or ""),
-                auto=bool(options.get("opencode_auto", True)),
-                attach_file=bool(options.get("opencode_attach_file", False)),
-                file_path=str(path),
-            )
-        except (opencode.OpenCodeError, OSError) as exc:
-            self._log(item["id"], str(exc), "error")
-            return "failed", None, str(exc)
-        return self._execute_process(
-            item,
-            command,
-            workdir,
-            timeout,
-            path,
-            "opencode",
-            options,
-            capture=capture,
-            read_only=read_only,
-        )
-
-    def _execute_local(
-        self,
-        item: dict,
-        path: Path,
-        workdir: Path,
-        options: dict[str, Any],
-        *,
-        capture: list[str] | None = None,
-    ) -> tuple[str, int | None, str | None]:
-        config = {
-            "binary": str(options.get("llama_binary") or ""),
-            "model_path": str(options.get("model_path") or ""),
-            "port": int(options.get("llama_port") or 8090),
-            "ctx": int(options.get("llama_ctx") or 0),
-            "gpu_layers": str(options.get("llama_gpu_layers") or "auto"),
-            "threads": str(options.get("llama_threads") or ""),
-            "extra_args": str(options.get("llama_extra_args") or ""),
-        }
-        item_id = item["id"]
-        self._log(item_id, "Loading local model if needed…", "system")
-        try:
-            self.llama.ensure_running(config, self._stop_event)
-        except LlamaCancelled:
-            self.llama.stop()
-            return "cancelled", None, "Stopped while loading the model"
-        except LlamaError as exc:
-            self._log(item_id, str(exc), "error")
-            return "failed", None, str(exc)
-
-        if self._stop_event.is_set():
-            return "cancelled", None, "Stopped by user"
-
-        try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return "failed", None, f"Could not read handoff: {exc}"
-
-        self._log(item_id, "Model ready — sending handoff.", "system")
-        buffer = [""]
-
-        def emit_lines(force: bool = False) -> None:
-            while "\n" in buffer[0]:
-                line, buffer[0] = buffer[0].split("\n", 1)
-                self._log(item_id, line)
-            if force and buffer[0]:
-                self._log(item_id, buffer[0])
-                buffer[0] = ""
-            elif len(buffer[0]) > 240:
-                self._log(item_id, buffer[0])
-                buffer[0] = ""
-
-        def on_chunk(text: str) -> None:
-            if capture is not None:
-                capture.append(text)
-            buffer[0] += text
-            emit_lines()
-
-        try:
-            self.llama.chat_stream(
-                content,
-                system_prompt=str(options.get("local_system_prompt") or ""),
-                temperature=float(options.get("local_temperature") or 0.3),
-                max_tokens=int(options.get("local_max_tokens") or 0),
-                stop_event=self._stop_event,
-                on_chunk=on_chunk,
-            )
-        except LlamaCancelled:
-            emit_lines(force=True)
-            return "cancelled", None, "Stopped by user"
-        except LlamaError as exc:
-            emit_lines(force=True)
-            self._log(item_id, str(exc), "error")
-            return "failed", None, str(exc)
-        except Exception as exc:  # noqa: BLE001
-            emit_lines(force=True)
-            self._log(item_id, f"Local model error: {exc}", "error")
-            return "failed", None, f"Local model error: {exc}"
-
-        emit_lines(force=True)
-        return "success", 0, None
-
-    def _execute_api(
-        self,
-        item: dict,
-        path: Path,
-        workdir: Path,
-        options: dict[str, Any],
-        *,
-        capture: list[str] | None = None,
-    ) -> tuple[str, int | None, str | None]:
-        item_id = item["id"]
-        try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return "failed", None, f"Could not read handoff: {exc}"
-
-        self._log(item_id, "Sending handoff to the local API…", "system")
-        buffer = [""]
-
-        def emit_lines(force: bool = False) -> None:
-            while "\n" in buffer[0]:
-                line, buffer[0] = buffer[0].split("\n", 1)
-                self._log(item_id, line)
-            if force and buffer[0]:
-                self._log(item_id, buffer[0])
-                buffer[0] = ""
-            elif len(buffer[0]) > 240:
-                self._log(item_id, buffer[0])
-                buffer[0] = ""
-
-        def on_chunk(text: str) -> None:
-            if capture is not None:
-                capture.append(text)
-            buffer[0] += text
-            emit_lines()
-
-        try:
-            openai_api.chat_stream(
-                str(options.get("api_base_url") or ""),
-                str(options.get("api_model") or ""),
-                content,
-                system_prompt=str(options.get("api_system_prompt") or ""),
-                api_key=str(options.get("api_key") or ""),
-                temperature=float(options.get("api_temperature") or 0.3),
-                max_tokens=int(options.get("api_max_tokens") or 0),
-                stop_event=self._stop_event,
-                on_chunk=on_chunk,
-            )
-        except LlamaCancelled:
-            emit_lines(force=True)
-            return "cancelled", None, "Stopped by user"
-        except LlamaError as exc:
-            emit_lines(force=True)
-            self._log(item_id, str(exc), "error")
-            return "failed", None, str(exc)
-        except Exception as exc:  # noqa: BLE001
-            emit_lines(force=True)
-            self._log(item_id, f"Local API error: {exc}", "error")
-            return "failed", None, f"Local API error: {exc}"
-
-        emit_lines(force=True)
-        return "success", 0, None
 
     def _execute_process(
         self,

@@ -140,6 +140,22 @@ The System card shows:
 
 This is also where to find the paths for manual backup cleanup.
 
+## Plugins
+
+The **Plugins** view lists providers and workflows:
+
+- Built-in providers are locked on.
+- Bundled OpenCode and Plan-then-code can be enabled/disabled.
+- External plugins loaded from `plugins/` show status/config/errors.
+- Provider/workflow configuration is schema-driven.
+- **Reload plugins** rescans manifests; **Plugins folder** copies the folder path.
+
+Provider settings for built-in engines (including the bundled OpenCode panel)
+remain in Settings. External provider configuration opens from the Plugins view.
+Queue order remains core-owned.
+
+See [Plugins](plugins.md) for the extension contract.
+
 ## Appearance
 
 The top-bar appearance button cycles:

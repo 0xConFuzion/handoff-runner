@@ -22,6 +22,7 @@ import llama_installer
 import opencode
 import openai_api
 import sandbox
+from plugin_registry import PluginRegistry
 from llamacpp import LlamaError, scan_models
 from runner import RunManager, RunnerError
 from store import Store, iso_from_mtime
@@ -31,7 +32,8 @@ app.json.sort_keys = False
 
 store = Store(config.DB_PATH)
 store.ensure_settings(config.default_settings())
-manager = RunManager(store)
+registry = PluginRegistry()
+manager = RunManager(store, registry)
 model_downloads = huggingface.ModelDownloadManager(manager.publish)
 
 atexit.register(manager.shutdown)
@@ -127,6 +129,10 @@ def public_settings() -> dict[str, Any]:
     result: dict[str, Any] = dict(raw)
     result["api_key_set"] = bool(raw.get("api_key"))
     result["api_key"] = ""
+    for key in registry.secret_keys():
+        if result.get(key):
+            result[key] = ""
+            result[key + "__set"] = True
     for key in BOOLEAN_SETTINGS:
         result[key] = raw.get(key, "0") in {"1", "true", "True", "on"}
     for key, (low, high) in NUMERIC_SETTINGS.items():
@@ -275,6 +281,7 @@ def run_options() -> dict[str, Any]:
         "api_system_prompt": settings["api_system_prompt"],
         "api_temperature": settings["api_temperature"],
         "api_max_tokens": settings["api_max_tokens"],
+        "plugin_config": registry.config_map(raw_settings()),
     }
 
 
@@ -291,6 +298,7 @@ def state_payload() -> dict[str, Any]:
         "gpu": llama_installer.detect_gpu(),
         "installer": _installer_snapshot(),
         "model_download": model_downloads.status(),
+        "plugins": _plugin_descriptors(),
         "paths": {
             "base": str(config.BASE_DIR),
             "data": str(config.DATA_DIR),
@@ -631,8 +639,12 @@ def api_settings_save():
 
     current = raw_settings()
     updated: dict[str, str] = {}
+    allowed = set(ALLOWED_SETTINGS) | registry.config_keys()
+    secret_keys = registry.secret_keys()
     for key, value in data.items():
-        if key not in ALLOWED_SETTINGS:
+        if key not in allowed:
+            continue
+        if key in secret_keys and isinstance(value, str) and not value.strip() and current.get(key):
             continue
         if key == "api_key" and isinstance(value, str) and not value.strip() and current.get("api_key"):
             # An empty field in the UI means "keep the stored key".
@@ -656,7 +668,7 @@ def api_settings_save():
             return error(f"{key} is too long.")
         updated[key] = value.strip()
 
-    if "engine" in updated and updated["engine"] not in {"opencode", "cli", "local", "api"}:
+    if "engine" in updated and not registry.provider(updated["engine"]):
         return error("Unknown engine.")
 
     if "handoff_dir" in updated:
@@ -893,6 +905,97 @@ def api_models_download_cancel():
         return jsonify(model_downloads.cancel()), 202
     except huggingface.HuggingFaceError as exc:
         return error(str(exc), 409)
+
+
+# -- plugins ---------------------------------------------------------------
+def _plugin_descriptors() -> list[dict[str, Any]]:
+    settings = raw_settings()
+    descriptors = registry.descriptors_for(settings)
+    for descriptor in descriptors:
+        config = registry.config_for(descriptor["id"], settings)
+        for field in descriptor.get("config_schema", []):
+            if field.get("type") == "secret":
+                key = str(field.get("key") or "")
+                if key and config.get(key):
+                    config[key] = ""
+                    config[key + "__set"] = True
+        descriptor["config"] = config
+    return descriptors
+
+
+@app.get("/api/plugins")
+def api_plugins():
+    return jsonify({"plugins": _plugin_descriptors(), "errors": registry.errors})
+
+
+@app.post("/api/plugins/reload")
+def api_plugins_reload():
+    registry.reload()
+    return jsonify({"plugins": _plugin_descriptors(), "errors": registry.errors})
+
+
+@app.post("/api/plugins/<plugin_id>/enable")
+def api_plugin_enable(plugin_id: str):
+    descriptor = next((item for item in registry.descriptors if item["id"] == plugin_id), None)
+    if descriptor is None:
+        return error("Plugin not found.", 404)
+    if descriptor.get("builtin"):
+        return error("Built-in providers are always enabled.")
+    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
+    if plugin_id == "plan-then-code":
+        store.set_settings({"plan_then_code": "1" if enabled else "0"})
+    else:
+        store.set_settings({f"plugin.{plugin_id}.enabled": "1" if enabled else "0"})
+    return jsonify({"plugins": _plugin_descriptors(), "settings": public_settings(), "errors": registry.errors})
+
+
+@app.post("/api/plugins/<plugin_id>/config")
+def api_plugin_config(plugin_id: str):
+    descriptor = next((item for item in registry.descriptors if item["id"] == plugin_id), None)
+    if descriptor is None:
+        return error("Plugin not found.", 404)
+    if descriptor.get("builtin"):
+        return error("Built-in provider settings are edited in Settings.")
+    body = request.get_json(silent=True) or {}
+    updates: dict[str, str] = {}
+    current = raw_settings()
+    for field in descriptor.get("config_schema", []):
+        key = str(field.get("key") or "")
+        if not key or key not in body:
+            continue
+        value = body.get(key)
+        setting_key = registry.setting_key(plugin_id, key)
+        if field.get("type") == "switch":
+            updates[setting_key] = "1" if bool(value) else "0"
+            continue
+        if field.get("type") == "secret":
+            if value is None or str(value) == "":
+                continue
+            updates[setting_key] = str(value).strip()
+            continue
+        if field.get("type") == "number":
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return error(f"{field.get('label') or key} must be a number.")
+            updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
+            continue
+        updates[setting_key] = str(value or "").strip()
+    store.set_settings(updates)
+    return jsonify({"plugins": _plugin_descriptors(), "settings": public_settings(), "errors": registry.errors})
+
+
+@app.post("/api/plugins/<plugin_id>/action")
+def api_plugin_action(plugin_id: str):
+    provider = registry.provider(plugin_id)
+    if provider is None:
+        return error("Plugin provider not found.", 404)
+    action_id = str((request.get_json(silent=True) or {}).get("action") or "")
+    try:
+        result = provider.action(action_id, raw_settings())
+    except Exception as exc:  # noqa: BLE001
+        return error(str(exc))
+    return jsonify({"result": result})
 
 
 # -- llama.cpp installer ---------------------------------------------------

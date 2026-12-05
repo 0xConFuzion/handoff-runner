@@ -13,6 +13,25 @@
 
   Use `./run.sh --port 9000` if needed.
 
+## A plugin does not appear or is disabled
+
+- Confirm `plugins/<id>/plugin.json` exists and has a valid `id`, `api_version`,
+  `kind`, and `entry`.
+- Press **Reload plugins** and check the error banner in the Plugins view.
+- Manifest IDs must match the `PROVIDER`/`WORKFLOW` object `id`.
+- Entry files cannot escape the plugin folder.
+- Broken plugins are isolated; they do not crash the app.
+- Provider plugins can be disabled; selecting a disabled provider fails the run
+  with a clear error. Re-enable it in Plugins.
+- Plugins are trusted local Python code; only install code you trust.
+
+## Plan-then-code is not running
+
+- Enable the **Plan then code** workflow in Plugins or the Workspace toggle.
+- A workflow failure marks that handoff failed and skips its provider run.
+- Plan-then-code writes generated files under the handoff folder and disables
+  them so a later queue run does not duplicate the work.
+
 ## The queue stays empty
 
 - The handoff folder must contain `.md` files. The server does not scan

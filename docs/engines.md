@@ -1,16 +1,28 @@
 # Engines
 
-Handoff Runner supports four execution engines. Choose one under
-**Settings → Execution engine**. The current engine is shown in the queue
+Handoff Runner supports multiple providers. Choose one under
+**Settings → Execution engine**. Providers are pluggable; the queue and run
+lifecycle are core-owned. The bundled OpenCode provider and Plan-then-code
+workflow live under `plugins/`. The current engine is shown in the queue
 sidebar and on the Runner page.
 
 Each run snapshots the saved engine settings when it starts. Changes made during
 a run apply to the next run. If you try to run with unsaved settings, the app
 asks whether to save first.
 
+## Preview (cat)
+
+**Best for:** validating the queue and streaming without any model.
+
+Reads the handoff and streams it to the Runner. No command, model, or filesystem
+write is performed. This is the safest smoke test.
+
 ## OpenCode Go
 
 **Best for:** a paid OpenCode subscription and its model catalogue.
+
+This provider is a bundled plugin. It can be disabled in **Plugins**; its config
+still appears under Settings when enabled.
 
 **Requires:** the `opencode` CLI on `PATH` (or an absolute path) and a signed-in
 account.

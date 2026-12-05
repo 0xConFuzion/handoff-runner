@@ -19,7 +19,7 @@ Returns the complete initial screen state.
 
 ```json
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "files": [
     {
       "filename": "01-survey-repository.md",
@@ -63,7 +63,7 @@ latest item's `finished_at`; it is `null` when not computable.
 
 ```json
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "paths": {
     "base": "/path/to/app",
     "data": "/path/to/app/data",
@@ -77,6 +77,40 @@ latest item's `finished_at`; it is `null` when not computable.
   }
 }
 ```
+
+## Plugins
+
+### `GET /api/plugins`
+
+Returns provider/workflow descriptors with enabled/healthy state, config schema,
+and redacted config.
+
+### `POST /api/plugins/reload`
+
+Rescans `plugins/*/plugin.json` and returns the refreshed descriptors plus any
+per-plugin errors.
+
+### `POST /api/plugins/<id>/enable`
+
+```json
+{ "enabled": true }
+```
+
+Built-in providers reject this. `plan-then-code` maps to the Workspace
+`plan_then_code` setting.
+
+### `POST /api/plugins/<id>/config`
+
+Saves schema fields for an external plugin. Secret fields are blank-preserving
+and never returned in plaintext.
+
+```json
+{ "endpoint": "http://127.0.0.1:9000", "token": "..." }
+```
+
+### `POST /api/plugins/<id>/action`
+
+Runs an optional provider action.
 
 ## Files
 

@@ -1,0 +1,11 @@
+{
+  "id": "plan-then-code",
+  "name": "Plan then code",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "workflow",
+  "entry": "plugin.py",
+  "description": "Run a read-only planning pass, save the generated handoff, then execute it.",
+  "enabled_by_default": true,
+  "hooks": ["before_item"]
+}
