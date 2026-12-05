@@ -195,3 +195,17 @@ To restore, copy a snapshot's contents back over the working directory.
 If the app is killed mid-run, the next startup marks stale running runs as
 failed and their unfinished items as “Interrupted (app restarted)”. The logs
 collected before the crash remain in history.
+
+## Local model setup
+
+The Runner does not need a model configuration if you use OpenCode or a custom
+CLI. For the local engines:
+
+- **Local llama.cpp** — install a managed llama.cpp build and download a GGUF
+  model from **Settings → Local llama.cpp**. The download card shows progress
+  and selects the finished model; save Settings before the next run.
+- **Local API** — point Settings at an existing LM Studio, Ollama, vLLM, or
+  llama.cpp server and press **Load models**. The app does not start or stop
+  that server.
+
+See [Engines](engines.md) and [Settings](settings.md) for the full setup.
