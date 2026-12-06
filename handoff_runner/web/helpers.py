@@ -1,0 +1,202 @@
+"""Helpers shared by the Flask route modules."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from flask import jsonify
+
+from handoff_runner import config, sandbox
+from handoff_runner.integrations import llama_installer
+from handoff_runner.store import iso_from_mtime
+from handoff_runner.web import deps
+from handoff_runner.web.installer_state import _installer_snapshot
+from handoff_runner.web.settings_schema import BOOLEAN_SETTINGS, NUMERIC_SETTINGS
+
+
+def raw_settings() -> dict[str, str]:
+    values = config.default_settings()
+    values.update(deps.store.get_settings())
+    if not values.get("llama_binary"):
+        detected = config.find_llama_binary()
+        if detected:
+            values["llama_binary"] = detected
+    return values
+
+
+def public_settings() -> dict[str, Any]:
+    raw = raw_settings()
+    result: dict[str, Any] = dict(raw)
+    result["api_key_set"] = bool(raw.get("api_key"))
+    result["api_key"] = ""
+    for key in deps.registry.secret_keys():
+        if result.get(key):
+            result[key] = ""
+            result[key + "__set"] = True
+    for key in BOOLEAN_SETTINGS:
+        result[key] = raw.get(key, "0") in {"1", "true", "True", "on"}
+    for key, (low, high) in NUMERIC_SETTINGS.items():
+        try:
+            value = float(raw.get(key, "0"))
+            result[key] = int(value) if value.is_integer() else value
+        except (TypeError, ValueError):
+            result[key] = low
+    return result
+
+
+def resolve_dir(value: str, *, create: bool = True) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = config.BASE_DIR / path
+    path = path.resolve()
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def file_title(path: Path) -> str:
+    try:
+        head = path.read_text(encoding="utf-8", errors="replace")[:4000]
+    except OSError:
+        return path.stem
+    for line in head.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            line = line.lstrip("#").strip()
+        if line:
+            return line[:120]
+    return path.stem
+
+
+def queue_payload() -> list[dict]:
+    settings = raw_settings()
+    directory = resolve_dir(settings["handoff_dir"])
+    rows = deps.store.sync_queue(directory)
+    latest = deps.store.latest_item_by_filename()
+    entries: list[dict] = []
+    for row in rows:
+        try:
+            path = sandbox.ensure_inside(
+                sandbox.safe_join(directory, row["filename"]),
+                directory,
+                label="Handoff",
+            )
+            stat = path.stat()
+            last = latest.get(row["filename"])
+            changed_since_run = None
+            if last and last.get("finished_at"):
+                try:
+                    finished = datetime.fromisoformat(str(last["finished_at"]))
+                    changed_since_run = stat.st_mtime > finished.timestamp()
+                except ValueError:
+                    changed_since_run = None
+            entries.append(
+                {
+                    "filename": row["filename"],
+                    "position": row["position"],
+                    "enabled": row["enabled"],
+                    "title": file_title(path),
+                    "size": stat.st_size,
+                    "modified": iso_from_mtime(stat.st_mtime),
+                    "exists": True,
+                    "last_run": (
+                        {
+                            "run_id": last.get("run_id"),
+                            "status": last.get("status"),
+                            "note": last.get("note"),
+                            "finished_at": last.get("finished_at"),
+                        }
+                        if last
+                        else None
+                    ),
+                    "changed_since_run": changed_since_run,
+                }
+            )
+        except (OSError, sandbox.AccessError):
+            continue
+    return entries
+
+
+def run_options() -> dict[str, Any]:
+    settings = public_settings()
+    raw = raw_settings()
+    return {
+        "engine": settings["engine"],
+        "handoff_dir": settings["handoff_dir"],
+        "workdir": settings["workdir"],
+        "command_template": settings["command_template"],
+        "per_file_timeout": settings["per_file_timeout"],
+        "stop_on_failure": settings["stop_on_failure"],
+        "backup_before_run": settings["backup_before_run"],
+        "sandbox_runs": settings["sandbox_runs"],
+        "plan_then_code": settings["plan_then_code"],
+        "backups_dir": str(config.BACKUPS_DIR),
+        "data_dir": str(config.DATA_DIR),
+        "opencode_binary": settings["opencode_binary"],
+        "opencode_model": settings["opencode_model"],
+        "opencode_agent": settings["opencode_agent"],
+        "opencode_plan_agent": settings["opencode_plan_agent"],
+        "opencode_auto": settings["opencode_auto"],
+        "opencode_attach_file": settings["opencode_attach_file"],
+        "llama_binary": settings["llama_binary"],
+        "model_path": settings["model_path"],
+        "llama_port": settings["llama_port"],
+        "llama_ctx": settings["llama_ctx"],
+        "llama_gpu_layers": settings["llama_gpu_layers"],
+        "llama_threads": settings["llama_threads"],
+        "llama_extra_args": settings["llama_extra_args"],
+        "local_system_prompt": settings["local_system_prompt"],
+        "local_temperature": settings["local_temperature"],
+        "local_max_tokens": settings["local_max_tokens"],
+        "api_base_url": settings["api_base_url"],
+        "api_model": settings["api_model"],
+        "api_key": raw.get("api_key", ""),
+        "api_system_prompt": settings["api_system_prompt"],
+        "api_temperature": settings["api_temperature"],
+        "api_max_tokens": settings["api_max_tokens"],
+        "plugin_config": deps.registry.config_map(raw_settings()),
+    }
+
+
+def state_payload() -> dict[str, Any]:
+    settings = public_settings()
+    return {
+        "version": config.VERSION,
+        "files": queue_payload(),
+        "runner": deps.manager.snapshot(),
+        "settings": settings,
+        "detected": config.detect_clis(),
+        "llama": deps.manager.llama.status(),
+        "sandbox": {"available": sandbox.bwrap_available()},
+        "gpu": llama_installer.detect_gpu(),
+        "installer": _installer_snapshot(),
+        "model_download": deps.model_downloads.status(),
+        "plugins": _plugin_descriptors(),
+        "paths": {
+            "base": str(config.BASE_DIR),
+            "data": str(config.DATA_DIR),
+            "backups": str(config.BACKUPS_DIR),
+        },
+    }
+
+
+def error(message: str, status: int = 400):
+    return jsonify({"error": message}), status
+
+
+def _plugin_descriptors() -> list[dict[str, Any]]:
+    settings = raw_settings()
+    descriptors = deps.registry.descriptors_for(settings)
+    for descriptor in descriptors:
+        plugin_config = deps.registry.config_for(descriptor["id"], settings)
+        for field in descriptor.get("config_schema", []):
+            if field.get("type") == "secret":
+                key = str(field.get("key") or "")
+                if key and plugin_config.get(key):
+                    plugin_config[key] = ""
+                    plugin_config[key + "__set"] = True
+        descriptor["config"] = plugin_config
+    return descriptors

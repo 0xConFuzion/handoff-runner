@@ -1,0 +1,101 @@
+"""Plugin listing, reload, enable, config, and action routes."""
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, request
+
+from handoff_runner.web import deps, helpers
+
+bp = Blueprint("plugins", __name__)
+
+
+@bp.get("/api/plugins")
+def api_plugins():
+    return jsonify({"plugins": helpers._plugin_descriptors(), "errors": deps.registry.errors})
+
+
+@bp.post("/api/plugins/reload")
+def api_plugins_reload():
+    deps.registry.reload()
+    return jsonify({"plugins": helpers._plugin_descriptors(), "errors": deps.registry.errors})
+
+
+@bp.post("/api/plugins/<plugin_id>/enable")
+def api_plugin_enable(plugin_id: str):
+    descriptor = next(
+        (item for item in deps.registry.descriptors if item["id"] == plugin_id), None
+    )
+    if descriptor is None:
+        return helpers.error("Plugin not found.", 404)
+    if descriptor.get("builtin"):
+        return helpers.error("Built-in providers are always enabled.")
+    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
+    if plugin_id == "plan-then-code":
+        deps.store.set_settings({"plan_then_code": "1" if enabled else "0"})
+    else:
+        deps.store.set_settings(
+            {f"plugin.{plugin_id}.enabled": "1" if enabled else "0"}
+        )
+    return jsonify(
+        {
+            "plugins": helpers._plugin_descriptors(),
+            "settings": helpers.public_settings(),
+            "errors": deps.registry.errors,
+        }
+    )
+
+
+@bp.post("/api/plugins/<plugin_id>/config")
+def api_plugin_config(plugin_id: str):
+    descriptor = next(
+        (item for item in deps.registry.descriptors if item["id"] == plugin_id), None
+    )
+    if descriptor is None:
+        return helpers.error("Plugin not found.", 404)
+    if descriptor.get("builtin"):
+        return helpers.error("Built-in provider settings are edited in Settings.")
+    body = request.get_json(silent=True) or {}
+    updates: dict[str, str] = {}
+    current = helpers.raw_settings()
+    for field in descriptor.get("config_schema", []):
+        key = str(field.get("key") or "")
+        if not key or key not in body:
+            continue
+        value = body.get(key)
+        setting_key = deps.registry.setting_key(plugin_id, key)
+        if field.get("type") == "switch":
+            updates[setting_key] = "1" if bool(value) else "0"
+            continue
+        if field.get("type") == "secret":
+            if value is None or str(value) == "":
+                continue
+            updates[setting_key] = str(value).strip()
+            continue
+        if field.get("type") == "number":
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return helpers.error(f"{field.get('label') or key} must be a number.")
+            updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
+            continue
+        updates[setting_key] = str(value or "").strip()
+    deps.store.set_settings(updates)
+    return jsonify(
+        {
+            "plugins": helpers._plugin_descriptors(),
+            "settings": helpers.public_settings(),
+            "errors": deps.registry.errors,
+        }
+    )
+
+
+@bp.post("/api/plugins/<plugin_id>/action")
+def api_plugin_action(plugin_id: str):
+    provider = deps.registry.provider(plugin_id)
+    if provider is None:
+        return helpers.error("Plugin provider not found.", 404)
+    action_id = str((request.get_json(silent=True) or {}).get("action") or "")
+    try:
+        result = provider.action(action_id, helpers.raw_settings())
+    except Exception as exc:  # noqa: BLE001
+        return helpers.error(str(exc))
+    return jsonify({"result": result})

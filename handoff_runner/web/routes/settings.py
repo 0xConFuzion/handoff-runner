@@ -1,0 +1,139 @@
+"""Reading and saving application settings."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from flask import Blueprint, jsonify, request
+
+from handoff_runner import config, sandbox
+from handoff_runner.engines import openai_api
+from handoff_runner.web import deps, helpers
+from handoff_runner.web.settings_schema import (
+    ALLOWED_SETTINGS,
+    BOOLEAN_SETTINGS,
+    NUMERIC_SETTINGS,
+)
+
+bp = Blueprint("settings", __name__)
+
+
+@bp.get("/api/settings")
+def api_settings_get():
+    return jsonify(
+        {
+            "settings": helpers.public_settings(),
+            "detected": config.detect_clis(),
+            "llama": deps.manager.llama.status(),
+            "sandbox": {"available": sandbox.bwrap_available()},
+        }
+    )
+
+
+@bp.post("/api/settings")
+def api_settings_save():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return helpers.error("Expected a settings object.")
+
+    current = helpers.raw_settings()
+    updated: dict[str, str] = {}
+    allowed = set(ALLOWED_SETTINGS) | deps.registry.config_keys()
+    secret_keys = deps.registry.secret_keys()
+    for key, value in data.items():
+        if key not in allowed:
+            continue
+        if key in secret_keys and isinstance(value, str) and not value.strip() and current.get(key):
+            continue
+        if key == "api_key" and isinstance(value, str) and not value.strip() and current.get("api_key"):
+            # An empty field in the UI means "keep the stored key".
+            continue
+        if key in BOOLEAN_SETTINGS:
+            updated[key] = "1" if bool(value) else "0"
+            continue
+        if key in NUMERIC_SETTINGS:
+            low, high = NUMERIC_SETTINGS[key]
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return helpers.error(f"{key} must be a number.")
+            if not low <= number <= high:
+                return helpers.error(f"{key} must be between {low} and {high}.")
+            updated[key] = str(int(number)) if number.is_integer() else str(number)
+            continue
+        if not isinstance(value, str):
+            return helpers.error(f"{key} must be text.")
+        if len(value) > 20000:
+            return helpers.error(f"{key} is too long.")
+        updated[key] = value.strip()
+
+    if "engine" in updated and not deps.registry.provider(updated["engine"]):
+        return helpers.error("Unknown engine.")
+
+    if "handoff_dir" in updated:
+        try:
+            updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))
+        except OSError as exc:
+            return helpers.error(f"Could not use that handoff folder: {exc}")
+        if Path(updated["handoff_dir"]) == Path(Path(updated["handoff_dir"]).anchor):
+            return helpers.error("The filesystem root cannot be used as a handoff folder.")
+    if "models_dir" in updated:
+        try:
+            updated["models_dir"] = str(helpers.resolve_dir(updated["models_dir"]))
+        except OSError as exc:
+            return helpers.error(f"Could not use that models folder: {exc}")
+        if Path(updated["models_dir"]) == Path(Path(updated["models_dir"]).anchor):
+            return helpers.error("The filesystem root cannot be used as a models folder.")
+    if "workdir" in updated:
+        workdir = Path(updated["workdir"]).expanduser()
+        if not workdir.is_absolute():
+            workdir = config.BASE_DIR / workdir
+        workdir = workdir.resolve()
+        if not workdir.is_dir():
+            return helpers.error(f"Working directory does not exist: {workdir}")
+        if workdir == Path(workdir.anchor):
+            return helpers.error("The filesystem root cannot be used as a working directory.")
+        updated["workdir"] = str(workdir)
+
+    if "llama_binary" in updated and updated["llama_binary"]:
+        binary = Path(updated["llama_binary"]).expanduser()
+        if not binary.is_file():
+            return helpers.error(f"llama-server not found at: {binary}")
+        updated["llama_binary"] = str(binary.resolve())
+    if "model_path" in updated and updated["model_path"]:
+        model = Path(updated["model_path"]).expanduser()
+        if not model.is_file():
+            return helpers.error(f"Model file not found: {model}")
+        updated["model_path"] = str(model.resolve())
+    if "opencode_model" in updated:
+        model = updated["opencode_model"]
+        if model and "/" not in model:
+            return helpers.error("OpenCode models use the form provider/model.")
+    if "api_base_url" in updated and updated["api_base_url"]:
+        try:
+            updated["api_base_url"] = openai_api.normalize_base_url(updated["api_base_url"])
+        except openai_api.LlamaError as exc:
+            return helpers.error(str(exc))
+
+    llama_changed = any(
+        key in updated
+        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+    ) and any(
+        updated.get(key, current.get(key)) != current.get(key)
+        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+    )
+    if llama_changed:
+        deps.manager.llama.stop()
+
+    deps.store.set_settings(updated)
+    if "handoff_dir" in updated or "workdir" in updated:
+        deps.store.sync_queue(helpers.resolve_dir(helpers.raw_settings()["handoff_dir"]))
+
+    return jsonify(
+        {
+            "settings": helpers.public_settings(),
+            "files": helpers.queue_payload(),
+            "detected": config.detect_clis(),
+            "llama": deps.manager.llama.status(),
+            "sandbox": {"available": sandbox.bwrap_available()},
+        }
+    )

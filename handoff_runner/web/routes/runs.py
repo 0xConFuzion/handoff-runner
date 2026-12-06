@@ -1,0 +1,96 @@
+"""Starting, stopping, and streaming runner runs."""
+from __future__ import annotations
+
+import json
+import queue
+from pathlib import Path
+from typing import Any
+
+from flask import Blueprint, Response, jsonify, request, stream_with_context
+
+from handoff_runner import sandbox
+from handoff_runner.runner import RunnerError
+from handoff_runner.web import deps, helpers
+
+bp = Blueprint("runs", __name__)
+
+
+@bp.post("/api/run/start")
+def api_run_start():
+    data = request.get_json(silent=True) or {}
+    settings = helpers.public_settings()
+    directory = helpers.resolve_dir(settings["handoff_dir"])
+    deps.store.sync_queue(directory)
+
+    names = data.get("filenames")
+    if names is None and data.get("filename"):
+        names = [data["filename"]]
+    if names is None:
+        names = deps.store.enabled_filenames()
+    if not isinstance(names, list) or not names:
+        return helpers.error("The queue is empty. Add or enable at least one handoff.")
+    if not all(isinstance(name, str) for name in names):
+        return helpers.error("Invalid file list.")
+
+    valid: set[str] = set()
+    for entry in directory.iterdir():
+        if not entry.is_file() or entry.suffix.lower() != ".md":
+            continue
+        try:
+            sandbox.ensure_inside(
+                sandbox.safe_join(directory, entry.name),
+                directory,
+                label="Handoff",
+            )
+        except sandbox.AccessError:
+            continue
+        valid.add(entry.name)
+    missing = [name for name in names if Path(name).name != name or name not in valid]
+    if missing:
+        return helpers.error(f"Handoff file not found: {', '.join(missing[:3])}")
+
+    try:
+        snapshot = deps.manager.start(names, helpers.run_options())
+    except RunnerError as exc:
+        return helpers.error(str(exc))
+    return jsonify(snapshot), 202
+
+
+@bp.post("/api/run/stop")
+def api_run_stop():
+    stopped = deps.manager.stop()
+    if not stopped:
+        return helpers.error("No run is in progress.", 409)
+    return jsonify(deps.manager.snapshot())
+
+
+@bp.get("/api/run/stream")
+def api_run_stream():
+    subscription = deps.manager.subscribe()
+
+    def events():
+        try:
+            yield _sse("snapshot", deps.manager.snapshot())
+            while True:
+                try:
+                    message = subscription.get(timeout=15)
+                except queue.Empty:
+                    yield ": ping\n\n"
+                    continue
+                yield _sse(message["event"], message["data"])
+        finally:
+            deps.manager.unsubscribe(subscription)
+
+    return Response(
+        stream_with_context(events()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
