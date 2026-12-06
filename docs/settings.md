@@ -138,7 +138,35 @@ The System card shows:
 - Backups folder path with a copy button
 - **Refresh** to reload the numbers
 
-This is also where to find the paths for manual backup cleanup.
+### Backup retention
+
+The **Backup retention** card controls automatic pruning:
+
+- **Never prune** (`keep_all`, default) keeps every snapshot.
+- **Keep last N runs** keeps the newest `max_backups` run folders.
+- **Keep snapshots for N days** deletes snapshots older than
+  `backup_retention_days`.
+
+`keep_last` requires at least one run and `keep_days` requires at least one day.
+The counter that the selected mode does not use is disabled. The active run's
+backup folder is always protected, and **Apply policy now** runs the policy
+without waiting for the next run. Backups are never pruned until you choose a
+policy.
+
+### Backups panel
+
+The **Backups** panel lists one expandable row per run with its date, size, and
+snapshot count. Each snapshot shows its format (`.zip`, legacy `.tar.gz`, or
+folder), inner file count, timestamp, and size. Use the checkboxes to select
+snapshots and **Delete selected**, or **Delete run** for the whole folder.
+**Copy path** copies the run or snapshot path. The Restore… action prompts for
+explicit confirmation, warns that files are overwritten, and creates a
+pre-restore backup in `data/backups/restore-<timestamp>/`. Legacy `.tar.gz`
+snapshots and uncompressed snapshot folders remain supported.
+
+For manual cleanup, copy the desired path with the buttons above and remove it
+from the filesystem. For a manual restore, unzip the snapshot over the working
+directory with `unzip <snapshot>.zip -d /path/to/workdir`.
 
 ## Plugins
 

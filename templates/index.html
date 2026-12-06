@@ -616,6 +616,62 @@
             </div>
           </label>
         </section>
+
+        <section class="card settings-card" id="settings-backup-retention">
+          <div class="card-head">
+            <div>
+              <h2>Backup retention</h2>
+              <p class="muted">Choose whether old snapshots are pruned automatically.</p>
+            </div>
+            <button class="btn btn-small btn-secondary" id="backupPruneBtn" data-icon="refresh" type="button">Apply policy now</button>
+          </div>
+
+          <label class="field">
+            <span>Retention policy</span>
+            <select name="backup_retention_mode" id="backupRetentionMode">
+              <option value="keep_all">Never prune</option>
+              <option value="keep_last">Keep last N runs</option>
+              <option value="keep_days">Keep snapshots for N days</option>
+            </select>
+          </label>
+
+          <div class="field-grid two">
+            <label class="field">
+              <span>Keep last <em>runs</em></span>
+              <input name="max_backups" id="maxBackups" type="number" min="1" step="1">
+            </label>
+            <label class="field">
+              <span>Keep for <em>days</em></span>
+              <input name="backup_retention_days" id="backupRetentionDays" type="number" min="1" step="1">
+            </label>
+          </div>
+          <p class="hint">Backups are never pruned automatically until you choose a policy. The active run's backup folder is always protected.</p>
+        </section>
+
+        <section class="card settings-card" id="settings-backups">
+          <div class="card-head">
+            <div>
+              <h2>Backups</h2>
+              <p class="muted" id="backupsSummary">Loading snapshots…</p>
+            </div>
+            <button class="btn btn-small btn-secondary" id="backupsRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+          </div>
+
+          <div class="backups-error" id="backupsError" hidden></div>
+          <div class="backups-list" id="backupsList"></div>
+          <div class="empty backup-empty" id="backupsEmpty" hidden>
+            <span class="empty-icon" data-icon="folder" aria-hidden="true"></span>
+            <h3>No backups yet</h3>
+            <p>Turn on “Back up before each handoff” and run the queue to create a snapshot.</p>
+          </div>
+
+          <div class="note backup-restore-note">
+            <strong>Restoring merges files.</strong>
+            A restore writes the snapshot over your working directory. Files that exist in the
+            snapshot are overwritten; files created later and absent from the snapshot are left
+            alone. The restore action creates a pre-restore backup first.
+          </div>
+        </section>
       </form>
     </section>
 

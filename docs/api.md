@@ -75,10 +75,93 @@ latest item's `finished_at`; it is `null` when not computable.
     "bytes": 5062371,
     "runs": 1,
     "archives": 1,
+    "zips": 1,
+    "tarballs": 0,
     "legacy": 0
   }
 }
 ```
+
+## Backups
+
+### `GET /api/backups`
+
+Returns the backup root, the active retention policy, totals, and one group per
+run folder. Snapshots include their format, size, modified timestamp, and inner
+file count. `.zip` counts come from the central directory without decompressing;
+legacy `.tar.gz` archives report `files: 1`.
+
+```json
+{
+  "root": "/path/to/data/backups",
+  "policy": { "mode": "keep_all", "max_backups": 0, "max_days": 0 },
+  "totals": { "runs": 2, "snapshots": 5, "bytes": 123456, "files": 245 },
+  "runs": [
+    {
+      "name": "run-000012-20261205-143000",
+      "path": "/path/to/data/backups/run-000012-20261205-143000",
+      "run_id": 12,
+      "created_at": "2026-12-05T14:30:00+00:00",
+      "modified_at": "2026-12-05T15:02:11+00:00",
+      "bytes": 5062371,
+      "snapshot_count": 3,
+      "files": 243,
+      "snapshots": []
+    }
+  ]
+}
+```
+
+Root-level archives are grouped under a pseudo-run named `"."` with
+`"loose": true`. `restore-<timestamp>` folders are listed like runs with a
+`null` `run_id`.
+
+### `DELETE /api/backups/<run>`
+
+With no body, deletes every recognised snapshot in the run folder and removes
+the folder when it becomes empty. With a body, deletes only the named snapshots:
+
+```json
+{ "snapshots": ["01-01-survey.zip", "02-02-plan.zip"] }
+```
+
+```json
+{
+  "deleted": ["run-000012-20261205-143000/01-01-survey.zip"],
+  "bytes": 1200344,
+  "run_removed": false,
+  "backups": { "totals": {}, "runs": [] }
+}
+```
+
+Run paths are validated against the listing under `BACKUPS_DIR`. Absolute
+paths, `..`, symlinks that resolve outside the root, the root itself, and
+unrecognised files are rejected.
+
+### `POST /api/backups/<run>/restore`
+
+```json
+{ "snapshot": "01-01-survey.zip", "confirm": true }
+```
+
+`confirm` must be exactly `true`, and no run may be active. The target is the
+saved `workdir` setting. A `restore-<timestamp>/pre-restore.zip` backup is
+created first, then the snapshot is merged over the working directory. Files
+absent from the snapshot are not deleted.
+
+```json
+{
+  "restored": { "path": "...", "workdir": "...", "kind": "archive", "format": "zip" },
+  "pre_restore": { "path": "..." },
+  "backups": { "totals": {}, "runs": [] }
+}
+```
+
+### `POST /api/backups/prune`
+
+Applies the stored retention policy immediately and returns
+`{ "prune": { "mode": "...", "deleted": [], "bytes": 0, "runs_removed": 0 }, "backups": { ... } }`.
+The active run's backup folder is protected.
 
 ## Plugins
 
@@ -460,6 +543,18 @@ Response:
 
 Directory settings are resolved and created where appropriate. The working
 directory must already exist. The filesystem root is rejected.
+
+Backup retention settings:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `backup_retention_mode` | `keep_all` \| `keep_last` \| `keep_days` | `keep_all` | Pruning policy |
+| `max_backups` | integer 0–1,000,000 | `0` | Newest runs kept in `keep_last` mode |
+| `backup_retention_days` | integer 0–1,000,000 | `0` | Age threshold in `keep_days` mode |
+
+`keep_last` requires `max_backups >= 1`; `keep_days` requires
+`backup_retention_days >= 1`. `keep_all` ignores both counters. Saving a policy
+applies it immediately when no run is active.
 
 ## OpenCode
 

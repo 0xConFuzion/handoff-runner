@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from handoff_runner import config
+from handoff_runner import backup, config
 from handoff_runner.integrations import huggingface
 from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager
@@ -35,6 +35,10 @@ def initialize() -> None:
     store.ensure_settings(config.default_settings())
     store.migrate_settings(config.migrate_settings)
     store.enforce_history_retention()
+    try:
+        backup.prune_backups_from_settings(config.BACKUPS_DIR, store.get_settings())
+    except Exception:  # noqa: BLE001 - startup must survive a bad backup folder
+        pass
     registry = PluginRegistry()
     manager = RunManager(store, registry)
     model_downloads = huggingface.ModelDownloadManager(manager.publish)

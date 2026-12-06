@@ -24,7 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import config, sandbox
-from handoff_runner.backup import create_backup, timestamp_slug
+from handoff_runner.backup import (
+    create_backup,
+    prune_backups_from_settings,
+    timestamp_slug,
+)
 from handoff_runner.engines.llamacpp import LlamaServer
 from handoff_runner.plugin_api import ProviderContext, ProviderResult, WorkflowContext
 from handoff_runner.store import Store, now_iso
@@ -376,6 +380,9 @@ class RunManager:
         stop_on_failure = bool(options.get("stop_on_failure", True))
         any_failed = False
         stop_requested = False
+        backup_stamp = timestamp_slug()
+        backups_root: Path | None = None
+        prune_protect: tuple[Path, ...] = ()
 
         try:
             self._log(
@@ -401,11 +408,14 @@ class RunManager:
                     )
 
             backup_value = str(options.get("backups_dir") or "").strip()
-            backups_root = Path(backup_value).expanduser()
+            backups_root = Path(backup_value).expanduser() if backup_value else None
             backup_enabled = bool(options.get("backup_before_run", True)) and bool(
                 backup_value
             )
-            backup_stamp = timestamp_slug()
+            if backup_enabled and backups_root is not None:
+                prune_protect = (
+                    backups_root / f"run-{run_id:06d}-{backup_stamp}",
+                )
             if bool(options.get("backup_before_run", True)) and not backup_value:
                 self._log(
                     None,
@@ -620,6 +630,15 @@ class RunManager:
                     self._broadcast("status", self._status_payload())
                     if run_snapshot:
                         self._broadcast("run", {"run": run_snapshot})
+                    if backups_root is not None:
+                        try:
+                            prune_backups_from_settings(
+                                backups_root,
+                                self._store.get_settings(),
+                                protect=prune_protect,
+                            )
+                        except Exception:  # noqa: BLE001 - retention is best-effort
+                            pass
 
     # -- provider execution ----------------------------------------------
     def _run_provider(

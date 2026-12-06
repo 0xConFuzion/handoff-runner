@@ -139,13 +139,36 @@ without confinement, even when this is on.” The app does not fail the run.
 
 ## Backups are large
 
-Backups capture the working directory before every handoff and are never pruned
-automatically. Settings → System shows the snapshot count and size.
+Backups capture the working directory before every handoff. Settings → System
+shows the snapshot count and size, and the **Backups** panel lists each run for
+copying or deleting.
 
-- Delete old `.tar.gz` archives (or legacy snapshot folders) under `data/backups/` manually.
-- Turn off **Back up before each handoff** for low-risk queues.
-- Add reproducible folders such as `node_modules` to the backup ignore logic if
-  your project needs it.
+Backups are never pruned automatically until you choose a retention policy:
+
+- **Keep last N runs** keeps the newest run folders and deletes older ones.
+- **Keep snapshots for N days** deletes snapshots older than the threshold.
+- **Apply policy now** prunes immediately; **Never prune** keeps everything.
+
+The active run's backup folder is always protected. You can also select
+snapshots in the Backups panel and delete them directly. New snapshots are
+`.zip`; legacy `.tar.gz` archives and uncompressed snapshot folders are still
+recognised and can be deleted the same way.
+
+## I need to roll back a handoff
+
+- Open Settings → System → **Backups** and expand the run before the handoff
+  that misbehaved.
+- Use **Copy path** to find the snapshot, or **Restore…** to restore it after
+  checking the confirmation box.
+- Restore **merges** the snapshot into the saved working directory: files in
+  the snapshot overwrite their counterparts, while later files that are absent
+  from the snapshot are left alone.
+- A `restore-<timestamp>/pre-restore.zip` backup is created first, so the
+  restore itself can be undone.
+- Manual restore: `unzip data/backups/<run>/<snapshot>.zip -d /path/to/workdir`.
+
+If a restore is rejected, check that no run is active and that the snapshot
+still exists under the backups folder.
 
 ## History is slow to open for a large run
 

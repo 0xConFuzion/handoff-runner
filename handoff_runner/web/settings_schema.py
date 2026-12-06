@@ -37,6 +37,9 @@ ALLOWED_SETTINGS = {
     "sandbox_runs",
     "plan_then_code",
     "history_retention_runs",
+    "backup_retention_mode",
+    "max_backups",
+    "backup_retention_days",
 }
 
 BOOLEAN_SETTINGS = {
@@ -57,4 +60,6 @@ NUMERIC_SETTINGS = {
     "api_max_tokens": (-1, 4_000_000),
     "per_file_timeout": (0, 86_400),
     "history_retention_runs": (0, 1_000_000),
+    "max_backups": (0, 1_000_000),
+    "backup_retention_days": (0, 1_000_000),
 }

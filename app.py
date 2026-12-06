@@ -14,6 +14,7 @@ from handoff_runner.web.constants import MAX_REQUEST_BYTES
 from handoff_runner.web.helpers import raw_settings, resolve_dir
 
 from handoff_runner.web.routes import (
+    backups,
     files,
     history,
     importers,
@@ -39,6 +40,7 @@ BLUEPRINTS = (
     importers,
     models,
     installer,
+    backups,
 )
 
 

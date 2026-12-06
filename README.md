@@ -398,31 +398,47 @@ clearly if confinement cannot be enforced.
 
 When **Back up before each handoff** is on, the working directory is snapshotted
 before every file in the queue starts. A run creates one folder per run and one
-compressed snapshot per handoff inside it:
+deflated `.zip` snapshot per handoff inside it:
 
 ```text
 data/backups/run-000012-20261205-143000/
-  01-01-survey-repository.tar.gz
-  02-02-plan-small-change.tar.gz
-  03-03-implement-and-verify.tar.gz
+  01-01-survey-repository.zip
+  02-02-plan-small-change.zip
+  03-03-implement-and-verify.zip
 ```
 
 That way you can restore the exact state from just before the handoff that
 misbehaved instead of losing the work of the earlier steps. Each snapshot
-preserves executable permissions and symlinks, skips reproducible folders such
-as `node_modules`, `.venv`, and `__pycache__`, and writes a
-`.handoff-backup.json` manifest with the file count, size, and any errors. To
-restore, extract the archive into the working directory:
+preserves Unix permissions (including executable bits), empty directories, and
+symlinks, skips reproducible folders such as `node_modules`, `.venv`, and
+`__pycache__`, and writes a `.handoff-backup.json` manifest with the file count,
+size, and any errors. Snapshots are written to a `.zip.tmp` file and atomically
+renamed, so a crash never leaves a half-written archive in the listing.
+
+To restore one snapshot by hand, unzip it over the working directory:
 
 ```bash
-tar -xzf data/backups/run-000012-20261205-143000/01-01-survey-repository.tar.gz \
-  -C /path/to/workdir
+unzip data/backups/run-000012-20261205-143000/01-01-survey-repository.zip \
+  -d /path/to/workdir
 ```
 
-Legacy uncompressed snapshot folders are still recognised. The Settings →
-System card shows the current backup count and size. Backups are never pruned
-automatically, so remove old archives under `data/backups/` when you no longer
-need them. They live under `data/`, which is already git-ignored.
+Restore **merges**: files in the snapshot overwrite their counterparts, while
+files created later and absent from the snapshot are left alone.
+
+Settings → System shows the backup count and size, plus a **Backups** panel with
+one expandable row per run and per snapshot. It can copy any path and delete
+selected snapshots or a whole run. The optional **Restore…** action asks for
+explicit confirmation and creates a `restore-<timestamp>/pre-restore.zip` backup
+first. Backups are **never pruned automatically until you choose a retention
+policy**:
+
+- **Never prune** (`keep_all`) is the default and preserves existing behaviour.
+- **Keep last N runs** deletes older run folders after a run finishes.
+- **Keep snapshots for N days** deletes snapshots older than N days.
+
+The active run's backup folder is always protected. Legacy `.tar.gz` archives
+and uncompressed snapshot folders from older versions are still listed,
+restorable, and deletable. Backups live under `data/`, which is git-ignored.
 
 ---
 
@@ -468,6 +484,10 @@ POST   /api/importers/<id>/preview    preview tasks (read-only)
 POST   /api/importers/<id>/add        write selected tasks and sync queue
 POST   /api/importers/<id>/fetch      fetch a remote markdown URL
 GET    /api/system                    version, paths, backup usage, sandbox
+GET    /api/backups                   backup runs, snapshots, retention policy
+DELETE /api/backups/<run>             delete a run or selected snapshots
+POST   /api/backups/<run>/restore     restore with confirmation + pre-backup
+POST   /api/backups/prune             apply the retention policy now
 POST   /api/files                     create a handoff
 PUT    /api/files/<name>              overwrite a handoff
 GET    /api/files/<name>/content      read a handoff

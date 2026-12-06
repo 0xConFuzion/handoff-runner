@@ -64,6 +64,7 @@ const S = {
   version: '',
   paths: {},
   system: null,
+  backups: null,
   history: [],
   historyLoaded: false,
   historyFilter: '',
@@ -1682,8 +1683,22 @@ function populateSettings(force = false) {
   renderLlamaInstaller();
   renderModelDownload();
   updateEnginePanels();
+  renderRetentionControls();
   S.settingsPopulated = true;
   setDirty(false);
+}
+
+function renderRetentionControls() {
+  const form = $('#settingsForm');
+  if (!form) return;
+  const modeField = form.elements.backup_retention_mode;
+  const mode = modeField ? modeField.value : 'keep_all';
+  if (form.elements.max_backups) {
+    form.elements.max_backups.disabled = mode !== 'keep_last';
+  }
+  if (form.elements.backup_retention_days) {
+    form.elements.backup_retention_days.disabled = mode !== 'keep_days';
+  }
 }
 
 function setEngineUI(engine) {
@@ -1839,17 +1854,199 @@ async function loadSystem() {
     }
     const backups = $('#systemBackups');
     if (backups && data.backups) {
-      backups.textContent = data.backups.runs + ' snapshot' + (data.backups.runs === 1 ? '' : 's') + ' · ' + formatBytes(data.backups.bytes);
+      const snapshots = (data.backups.archives || 0) + (data.backups.legacy || 0);
+      backups.textContent = (data.backups.runs || 0) + ' run' + (data.backups.runs === 1 ? '' : 's') +
+        ' · ' + snapshots + ' snapshot' + (snapshots === 1 ? '' : 's') +
+        ' · ' + formatBytes(data.backups.bytes || 0);
     }
     const dataPath = $('#systemDataPath');
     if (dataPath) dataPath.value = (data.paths && data.paths.data) || '';
     const backupPath = $('#systemBackupsPath');
     if (backupPath) backupPath.value = (data.paths && data.paths.backups) || '';
     renderSettingsSafety();
+    renderRetentionControls();
+    loadBackups();
     return true;
   } catch (error) {
     /* Settings still work without system details. */
     return false;
+  }
+}
+
+/* -- backups ------------------------------------------------------------- */
+function backupFormatLabel(snapshot) {
+  if (snapshot.format === 'zip') return '.zip';
+  if (snapshot.format === 'tar.gz') return 'legacy .tar.gz';
+  return 'folder';
+}
+
+async function loadBackups() {
+  const errorBox = $('#backupsError');
+  try {
+    const data = await api('/api/backups');
+    S.backups = data;
+    if (errorBox) errorBox.hidden = true;
+    renderBackups();
+    return true;
+  } catch (error) {
+    if (errorBox) {
+      errorBox.textContent = 'Could not load backups: ' + error.message;
+      errorBox.hidden = false;
+    }
+    return false;
+  }
+}
+
+function renderBackups() {
+  const data = S.backups;
+  const list = $('#backupsList');
+  if (!data || !list) return;
+  const totals = data.totals || {};
+  const summary = $('#backupsSummary');
+  if (summary) {
+    summary.textContent = (totals.runs || 0) + ' run' + (totals.runs === 1 ? '' : 's') +
+      ' · ' + (totals.snapshots || 0) + ' snapshot' + (totals.snapshots === 1 ? '' : 's') +
+      ' · ' + formatBytes(totals.bytes || 0);
+  }
+  const runs = data.runs || [];
+  const empty = $('#backupsEmpty');
+  if (empty) empty.hidden = runs.length !== 0;
+  list.innerHTML = runs.map((run) => {
+    const snapshots = run.snapshots || [];
+    const displayName = run.loose ? 'Loose snapshots' : run.name;
+    const rows = snapshots.map((snapshot) =>
+      '<div class="backup-snapshot-row">' +
+        '<label class="backup-check-wrap">' +
+          '<input type="checkbox" data-backup-check data-run="' + esc(run.name) + '" data-snapshot="' + esc(snapshot.name) + '">' +
+          '<span class="sr-only">Select ' + esc(snapshot.name) + '</span>' +
+        '</label>' +
+        '<div class="backup-snapshot-main">' +
+          '<span class="backup-snapshot-name">' + esc(snapshot.name) + '</span>' +
+          '<span class="backup-snapshot-meta">' + esc(runDate(snapshot.modified_at)) + ' · ' +
+            (snapshot.files || 0) + ' file' + (snapshot.files === 1 ? '' : 's') + ' · ' +
+            formatBytes(snapshot.bytes || 0) + '</span>' +
+        '</div>' +
+        '<span class="backup-badge' + (snapshot.format === 'zip' ? ' is-current' : '') + '">' + esc(backupFormatLabel(snapshot)) + '</span>' +
+        '<div class="backup-snapshot-actions">' +
+          '<button class="link-btn" type="button" data-copy-path="' + esc(snapshot.path) + '">Copy path</button>' +
+          '<button class="link-btn" type="button" data-backup-restore data-run="' + esc(run.name) + '" data-snapshot="' + esc(snapshot.name) + '">Restore…</button>' +
+        '</div>' +
+      '</div>'
+    ).join('');
+    return '<article class="backup-run" data-backup-run="' + esc(run.name) + '">' +
+      '<div class="backup-run-head">' +
+        '<button class="backup-run-toggle" type="button" data-backup-toggle aria-expanded="true">' +
+          icon('chevronDown') +
+          '<span class="backup-run-name">' + esc(displayName) + '</span>' +
+        '</button>' +
+        '<div class="backup-run-meta">' +
+          '<span>' + esc(runDate(run.created_at)) + '</span>' +
+          '<span>' + snapshots.length + ' snapshot' + (snapshots.length === 1 ? '' : 's') + '</span>' +
+          '<span>' + formatBytes(run.bytes || 0) + '</span>' +
+        '</div>' +
+        '<div class="backup-run-actions">' +
+          '<button class="link-btn" type="button" data-copy-path="' + esc(run.path) + '">Copy path</button>' +
+          (run.loose ? '' : '<button class="btn btn-small btn-danger" type="button" data-backup-delete-run data-run="' + esc(run.name) + '">Delete run</button>') +
+        '</div>' +
+      '</div>' +
+      '<div class="backup-snapshots">' + rows +
+        '<div class="backup-run-foot">' +
+          '<button class="btn btn-small btn-danger" type="button" data-backup-delete-selected data-run="' + esc(run.name) + '" disabled>Delete selected</button>' +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }).join('');
+  updateBackupSelection();
+}
+
+function updateBackupSelection() {
+  $$('.backup-run', $('#backupsList') || document).forEach((run) => {
+    const selected = $$('input[data-backup-check]:checked', run).length;
+    const button = $('[data-backup-delete-selected]', run);
+    if (button) {
+      button.disabled = selected === 0;
+      button.textContent = selected ? 'Delete selected (' + selected + ')' : 'Delete selected';
+    }
+    run.classList.toggle('has-selection', selected > 0);
+  });
+}
+
+function findBackupSnapshot(runName, snapshotName) {
+  const runs = (S.backups && S.backups.runs) || [];
+  const run = runs.find((entry) => entry.name === runName);
+  if (!run) return null;
+  const snapshot = (run.snapshots || []).find((entry) => entry.name === snapshotName);
+  return snapshot ? { run, snapshot } : null;
+}
+
+async function deleteBackupSelection(runName, snapshotNames) {
+  const options = { method: 'DELETE' };
+  if (snapshotNames) options.body = { snapshots: snapshotNames };
+  const data = await api('/api/backups/' + encodeURIComponent(runName), options);
+  S.backups = data.backups;
+  renderBackups();
+  return data;
+}
+
+function openBackupRestoreModal(runName, snapshotName) {
+  const found = findBackupSnapshot(runName, snapshotName);
+  if (!found) return;
+  const workdir = (S.settings && S.settings.workdir) || '';
+  openModal({
+    title: 'Restore snapshot?',
+    subtitle: found.snapshot.name,
+    body:
+      '<p class="modal-text">Restore this snapshot into your saved working directory?</p>' +
+      '<label class="field"><span>Target working directory</span><input class="mono" value="' + esc(workdir) + '" readonly></label>' +
+      '<div class="safety-note is-warning">' +
+        '<span data-icon="alert" aria-hidden="true"></span>' +
+        '<span>Files in the snapshot are overwritten. Files created after the snapshot and absent from it are left alone.</span>' +
+      '</div>' +
+      '<p class="hint">A pre-restore backup is created in <code>data/backups/</code> before anything is written.</p>' +
+      '<label class="backup-confirm"><input type="checkbox" id="restoreConfirm">' +
+        '<span>I understand that this overwrites files in the working directory.</span></label>',
+    footer:
+      '<button class="btn btn-secondary" type="button" data-close data-focus-cancel>Cancel</button>' +
+      '<button class="btn btn-danger" id="restoreConfirmBtn" type="button" disabled>Restore snapshot</button>',
+    focus: 'cancel',
+    onMount(root) {
+      const check = $('#restoreConfirm', root);
+      const button = $('#restoreConfirmBtn', root);
+      applyIcons(root);
+      check.addEventListener('change', () => { button.disabled = !check.checked; });
+      button.addEventListener('click', async () => {
+        if (!check.checked) return;
+        setPending(button, true, 'Restoring…');
+        try {
+          const data = await api(
+            '/api/backups/' + encodeURIComponent(runName) + '/restore',
+            { method: 'POST', body: { snapshot: found.snapshot.name, confirm: true } }
+          );
+          S.backups = data.backups;
+          renderBackups();
+          closeModal(true);
+          toast('Restored ' + found.snapshot.name + '.', 'success');
+        } catch (error) {
+          setPending(button, false);
+          toast(error.message, 'error');
+        }
+      });
+    },
+  });
+}
+
+async function applyBackupPolicy(button) {
+  setPending(button, true, 'Pruning…');
+  try {
+    const data = await api('/api/backups/prune', { method: 'POST' });
+    S.backups = data.backups;
+    renderBackups();
+    const count = (data.prune && data.prune.deleted && data.prune.deleted.length) || 0;
+    toast(count ? 'Deleted ' + count + ' old snapshot' + (count === 1 ? '' : 's') + '.' : 'No snapshots needed pruning.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    setPending(button, false);
   }
 }
 
@@ -3811,6 +4008,83 @@ function bindStaticEvents() {
     if (ok) toast('System information refreshed.', 'success');
     else toast('Could not load system information.', 'error');
   });
+  const retentionMode = $('#backupRetentionMode');
+  if (retentionMode) retentionMode.addEventListener('change', renderRetentionControls);
+  $('#backupsRefreshBtn').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    setPending(button, true);
+    const ok = await loadBackups();
+    setPending(button, false);
+    if (ok) toast('Backups refreshed.', 'success');
+    else toast('Could not load backups.', 'error');
+  });
+  $('#backupPruneBtn').addEventListener('click', (event) => applyBackupPolicy(event.currentTarget));
+  const backupsList = $('#backupsList');
+  if (backupsList) {
+    backupsList.addEventListener('change', (event) => {
+      if (event.target.matches('input[data-backup-check]')) updateBackupSelection();
+    });
+    backupsList.addEventListener('click', async (event) => {
+      const toggle = event.target.closest('[data-backup-toggle]');
+      if (toggle) {
+        const run = toggle.closest('.backup-run');
+        const snapshots = $('.backup-snapshots', run);
+        if (snapshots) {
+          const hidden = snapshots.hidden;
+          snapshots.hidden = !hidden;
+          toggle.setAttribute('aria-expanded', hidden ? 'true' : 'false');
+          toggle.classList.toggle('is-collapsed', !hidden);
+        }
+        return;
+      }
+      const copy = event.target.closest('[data-copy-path]');
+      if (copy) {
+        try {
+          await navigator.clipboard.writeText(copy.dataset.copyPath);
+          toast('Path copied.', 'success');
+        } catch (error) {
+          toast('Could not copy the path.', 'error');
+        }
+        return;
+      }
+      const deleteRun = event.target.closest('[data-backup-delete-run]');
+      if (deleteRun) {
+        const runName = deleteRun.dataset.run;
+        confirmDialog({
+          title: 'Delete this backup run?',
+          text: 'This removes every snapshot in ' + runName + '. Handoff files and the working directory are untouched.',
+          confirm: 'Delete run',
+          danger: true,
+          async onConfirm() {
+            await deleteBackupSelection(runName, null);
+            toast('Backup run deleted.', 'success');
+          },
+        });
+        return;
+      }
+      const deleteSelected = event.target.closest('[data-backup-delete-selected]');
+      if (deleteSelected) {
+        const run = deleteSelected.closest('.backup-run');
+        const names = $$('input[data-backup-check]:checked', run).map((input) => input.dataset.snapshot);
+        if (!names.length) return;
+        confirmDialog({
+          title: 'Delete selected snapshots?',
+          text: 'This removes ' + names.length + ' snapshot' + (names.length === 1 ? '' : 's') + ' from ' + deleteSelected.dataset.run + '.',
+          confirm: 'Delete snapshots',
+          danger: true,
+          async onConfirm() {
+            await deleteBackupSelection(deleteSelected.dataset.run, names);
+            toast('Selected snapshots deleted.', 'success');
+          },
+        });
+        return;
+      }
+      const restore = event.target.closest('[data-backup-restore]');
+      if (restore) {
+        openBackupRestoreModal(restore.dataset.run, restore.dataset.snapshot);
+      }
+    });
+  }
   $$('[data-copy-field]').forEach((button) => {
     button.addEventListener('click', async () => {
       const field = document.getElementById(button.dataset.copyField);

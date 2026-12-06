@@ -5,7 +5,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import config, sandbox
+from handoff_runner import backup, config, sandbox
 from handoff_runner.engines import openai_api
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.settings_schema import (
@@ -114,6 +114,33 @@ def api_settings_save():
         except openai_api.LlamaError as exc:
             return helpers.error(str(exc))
 
+    retention_mode = updated.get(
+        "backup_retention_mode", current.get("backup_retention_mode") or "keep_all"
+    )
+    if retention_mode not in {"keep_all", "keep_last", "keep_days"}:
+        return helpers.error("Unknown backup retention mode.")
+    if retention_mode == "keep_last":
+        try:
+            max_backups = int(updated.get("max_backups", current.get("max_backups") or 0))
+        except (TypeError, ValueError):
+            max_backups = 0
+        if max_backups < 1:
+            return helpers.error("Keep last N runs requires max_backups of at least 1.")
+    if retention_mode == "keep_days":
+        try:
+            max_days = int(
+                updated.get(
+                    "backup_retention_days",
+                    current.get("backup_retention_days") or 0,
+                )
+            )
+        except (TypeError, ValueError):
+            max_days = 0
+        if max_days < 1:
+            return helpers.error(
+                "Keep snapshots for N days requires backup_retention_days of at least 1."
+            )
+
     llama_changed = any(
         key in updated
         for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
@@ -127,6 +154,13 @@ def api_settings_save():
     deps.store.set_settings(updated)
     if "handoff_dir" in updated or "workdir" in updated:
         deps.store.sync_queue(helpers.resolve_dir(helpers.raw_settings()["handoff_dir"]))
+    if not deps.manager.is_running:
+        try:
+            backup.prune_backups_from_settings(
+                config.BACKUPS_DIR, helpers.raw_settings()
+            )
+        except Exception:  # noqa: BLE001 - retention must not fail a save
+            pass
 
     return jsonify(
         {
