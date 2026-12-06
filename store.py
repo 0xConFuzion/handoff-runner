@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -119,6 +119,15 @@ class Store:
         missing = {key: value for key, value in defaults.items() if key not in existing}
         if missing:
             self.set_settings(missing)
+
+    def migrate_settings(
+        self, mutate: Callable[[dict[str, str]], dict[str, str]]
+    ) -> dict[str, str]:
+        """Apply a one-way settings migration, persisting the changes it returns."""
+        changes = mutate(self.get_settings())
+        if changes:
+            self.set_settings(changes)
+        return changes
 
     # -- queue ------------------------------------------------------------
     def sync_queue(self, directory: str | Path) -> list[dict]:

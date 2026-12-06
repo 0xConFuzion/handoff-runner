@@ -141,3 +141,40 @@ def default_settings() -> dict[str, str]:
         "sandbox_runs": "1",
         "plan_then_code": "0",
     }
+
+
+# Stored settings carry their one-way migration history in the
+# ``settings_version`` key; bump SETTINGS_VERSION for every new step.
+SETTINGS_VERSION = 2
+
+# The OpenCode command template as used by the generic CLI engine before
+# the first-class opencode provider existed.
+OPENCODE_CLI_TEMPLATE = next(
+    preset for command, _label, preset in CLI_PRESETS if command == "opencode"
+)
+
+
+def _settings_version(values: dict[str, str]) -> int:
+    try:
+        return max(int(str(values.get("settings_version") or "0")), 0)
+    except ValueError:
+        return 0
+
+
+def migrate_settings(values: dict[str, str]) -> dict[str, str]:
+    """Return the one-way settings migrations that still need to apply.
+
+    v1 -> v2 promotes installs that ran OpenCode through the generic CLI
+    engine (``engine=cli`` with the OpenCode command template) to the
+    first-class ``engine=opencode`` provider with the plan-then-code
+    workflow enabled. The returned mapping is ready to pass to
+    ``Store.set_settings`` and is empty when nothing applies.
+    """
+    changes: dict[str, str] = {}
+    if _settings_version(values) < 2:
+        template = str(values.get("command_template") or "").strip()
+        if values.get("engine") == "cli" and template == OPENCODE_CLI_TEMPLATE:
+            changes["engine"] = "opencode"
+            changes["plan_then_code"] = "1"
+            changes["settings_version"] = str(SETTINGS_VERSION)
+    return changes

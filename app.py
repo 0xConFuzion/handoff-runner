@@ -32,6 +32,7 @@ app.json.sort_keys = False
 
 store = Store(config.DB_PATH)
 store.ensure_settings(config.default_settings())
+store.migrate_settings(config.migrate_settings)
 registry = PluginRegistry()
 manager = RunManager(store, registry)
 model_downloads = huggingface.ModelDownloadManager(manager.publish)

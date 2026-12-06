@@ -36,6 +36,13 @@ opencode models
 The model picker is populated from `opencode models`, filtered to the
 `opencode-go` provider. You can still type any `provider/model` manually.
 
+**Upgrading from the CLI engine:** if your previous install ran OpenCode
+through the Custom CLI engine (its command template was
+`opencode run --auto {content}`), the next start promotes the engine to
+OpenCode automatically and turns on **Plan first, then code**. Your OpenCode
+binary/model/agent settings carry over. Switch back to Custom CLI in
+Settings if you prefer the old behaviour.
+
 Command shape:
 
 ```text

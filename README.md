@@ -399,7 +399,7 @@ llama_installer.py  GPU/platform detection and llama.cpp installation
 huggingface.py Hugging Face search, GGUF browsing, and model downloads
 templates/      index.html
 static/         app.css, app.js
-tests/          pytest unit tests (migrations, queue, plugins, downloads)
+tests/          pytest unit tests (migrations, queue, plugins, downloads, settings)
 handoffs/       Your markdown handoffs (three samples included)
 data/           app.db and backups/ — created at runtime
 models/         Optional GGUF models
@@ -476,6 +476,10 @@ Repeatable pytest unit tests live in `tests/`:
   server, SHA-256 verification (fresh and existing files), cancellation
   between chunks, retry behaviour, and safe archive extraction (path
   escapes, escaping symlinks/hardlinks, size limits).
+- **Settings migration** — legacy installs that ran OpenCode through the
+  generic CLI engine are promoted to `engine=opencode` with the
+  plan-then-code workflow enabled, applied exactly once per database;
+  fresh installs and other engines are left untouched.
 
 The suite is self-contained: each test builds its own database and files in
 a temp directory and touches no project data.
