@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS run_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_items_run ON run_items(run_id, position);
+CREATE INDEX IF NOT EXISTS idx_run_items_filename ON run_items(filename, id);
 CREATE INDEX IF NOT EXISTS idx_run_logs_run ON run_logs(run_id, id);
 """
 
@@ -365,21 +366,24 @@ class Store:
             rows = conn.execute(
                 "SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
-            counts = {
-                row["run_id"]: row
-                for row in conn.execute(
-                    "SELECT run_id, "
-                    "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success, "
-                    "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, "
-                    "SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
-                    "SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped "
-                    "FROM run_items GROUP BY run_id"
-                ).fetchall()
-            }
+            run_ids = [row["id"] for row in rows]
+            counts: dict[int, sqlite3.Row] = {}
             items: dict[int, list[dict]] = {}
-            if rows:
-                run_ids = [row["id"] for row in rows]
+            if run_ids:
                 placeholders = ",".join("?" for _ in run_ids)
+                counts = {
+                    row["run_id"]: row
+                    for row in conn.execute(
+                        "SELECT run_id, "
+                        "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success, "
+                        "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, "
+                        "SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
+                        "SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped "
+                        f"FROM run_items WHERE run_id IN ({placeholders}) "
+                        "GROUP BY run_id",
+                        run_ids,
+                    ).fetchall()
+                }
                 for item in conn.execute(
                     f"SELECT run_id, filename, status, note FROM run_items "
                     f"WHERE run_id IN ({placeholders}) ORDER BY position, id",
@@ -448,6 +452,19 @@ class Store:
             conn.close()
         return [dict(row) for row in rows]
 
+    def get_recent_logs(self, run_id: int, limit: int = 5000) -> list[dict]:
+        """Return up to ``limit`` of the newest logs in chronological order."""
+        conn = self.connect()
+        try:
+            rows = conn.execute(
+                "SELECT id, run_id, item_id, ts, stream, text FROM run_logs "
+                "WHERE run_id = ? ORDER BY id DESC LIMIT ?",
+                (run_id, limit),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(row) for row in reversed(rows)]
+
     def get_run_item(self, run_id: int, item_id: int) -> dict | None:
         conn = self.connect()
         try:
@@ -505,7 +522,7 @@ class Store:
             conn.close()
         return len(stale)
 
-    def last_run(self) -> dict | None:
+    def last_run(self, include_logs: bool = True) -> dict | None:
         conn = self.connect()
         try:
             row = conn.execute(
@@ -513,4 +530,4 @@ class Store:
             ).fetchone()
         finally:
             conn.close()
-        return self.get_run(int(row["id"])) if row else None
+        return self.get_run(int(row["id"]), include_logs=include_logs) if row else None

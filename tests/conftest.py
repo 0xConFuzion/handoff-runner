@@ -270,6 +270,3 @@ def wait_for_terminal(page, text: str, timeout: int = PAGE_TIMEOUT) -> None:
     )
 
 
-def wait_for_pill(page, state: str, timeout: int = PAGE_TIMEOUT) -> None:
-    """Wait until #runPill carries the given state class (is-success, …)."""
-    page.wait_for_selector(f"#runPill.{state}", timeout=timeout)

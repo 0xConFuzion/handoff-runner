@@ -203,14 +203,6 @@ class PluginRegistry:
         workflows.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
         return workflows
 
-    def enabled_importers(self, settings: dict[str, Any]) -> list[Any]:
-        importers = []
-        for importer_id, importer in self.importers.items():
-            if self.is_enabled(importer_id, settings):
-                importers.append(importer)
-        importers.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
-        return importers
-
     # -- settings/config -------------------------------------------------
     def _namespace_key(self, plugin_id: str, key: str) -> str:
         if self._manifests.get(plugin_id, {}).get("builtin_config") or plugin_id == "opencode":

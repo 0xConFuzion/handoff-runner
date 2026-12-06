@@ -153,5 +153,4 @@ def build_command(
     return shlex.join(args)
 
 
-def reset_cache() -> None:
-    _CACHE.update({"at": 0.0, "models": [], "binary": ""})
+

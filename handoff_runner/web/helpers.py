@@ -55,11 +55,23 @@ def resolve_dir(value: str, *, create: bool = True) -> Path:
     return path
 
 
+_FILE_TITLE_CACHE: dict[tuple[str, int, int], str] = {}
+
+
 def file_title(path: Path) -> str:
+    try:
+        stat = path.stat()
+    except OSError:
+        return path.stem
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    cached = _FILE_TITLE_CACHE.get(key)
+    if cached is not None:
+        return cached
     try:
         head = path.read_text(encoding="utf-8", errors="replace")[:4000]
     except OSError:
         return path.stem
+    title = path.stem
     for line in head.splitlines():
         line = line.strip()
         if not line:
@@ -67,8 +79,12 @@ def file_title(path: Path) -> str:
         if line.startswith("#"):
             line = line.lstrip("#").strip()
         if line:
-            return line[:120]
-    return path.stem
+            title = line[:120]
+            break
+    if len(_FILE_TITLE_CACHE) > 4096:
+        _FILE_TITLE_CACHE.clear()
+    _FILE_TITLE_CACHE[key] = title
+    return title
 
 
 def queue_payload() -> list[dict]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -34,8 +35,23 @@ DEFAULT_LOCAL_SYSTEM_PROMPT = (
 )
 
 
+_DISCOVERY_CACHE_SECONDS = 5.0
+_cli_cache: tuple[float, list[dict]] | None = None
+_llama_binary_cache: dict[tuple[str, str, str, str], tuple[float, str]] = {}
+
+
 def detect_clis() -> list[dict]:
     """Return installed CLI runners (no subprocess calls, just PATH lookup)."""
+    global _cli_cache
+    now = time.monotonic()
+    if _cli_cache is not None and now - _cli_cache[0] < _DISCOVERY_CACHE_SECONDS:
+        return [dict(item) for item in _cli_cache[1]]
+    found = _detect_clis_uncached()
+    _cli_cache = (now, found)
+    return [dict(item) for item in found]
+
+
+def _detect_clis_uncached() -> list[dict]:
     found: list[dict] = []
     for command, label, preset in CLI_PRESETS:
         path = shutil.which(command)
@@ -52,6 +68,17 @@ def detect_clis() -> list[dict]:
 
 
 def find_llama_binary(configured: str = "") -> str:
+    key = (configured, str(TOOLS_DIR), str(BASE_DIR), str(Path.home()))
+    now = time.monotonic()
+    cached = _llama_binary_cache.get(key)
+    if cached is not None and now - cached[0] < _DISCOVERY_CACHE_SECONDS:
+        return cached[1]
+    found = _find_llama_binary_uncached(configured)
+    _llama_binary_cache[key] = (now, found)
+    return found
+
+
+def _find_llama_binary_uncached(configured: str) -> str:
     if configured and Path(configured).expanduser().is_file():
         return str(Path(configured).expanduser())
     for name in ("llama-server", "llama-server.exe", "server"):

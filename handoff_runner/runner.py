@@ -16,7 +16,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import tempfile
 import threading
 import time
 from collections import deque
@@ -26,7 +25,7 @@ from typing import Any
 
 from handoff_runner import sandbox
 from handoff_runner.backup import create_backup, timestamp_slug
-from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError, LlamaServer
+from handoff_runner.engines.llamacpp import LlamaServer
 from handoff_runner.plugin_api import ProviderContext, ProviderResult, WorkflowContext
 from handoff_runner.store import Store, now_iso
 
@@ -46,24 +45,6 @@ ENGINE_LABELS = {
 
 class RunnerError(RuntimeError):
     """Raised when a run cannot be started or configured."""
-
-
-def build_command(template: str, file_path: Path, workdir: Path) -> str:
-    """Substitute shell-safe placeholders in a command template."""
-    content = file_path.read_text(encoding="utf-8", errors="replace")
-    mapping = {
-        "file": str(file_path),
-        "filename": file_path.name,
-        "content": content,
-        "dir": str(file_path.parent),
-        "workdir": str(workdir),
-    }
-    pattern = re.compile(r"\{(file|filename|content|dir|workdir)\}")
-
-    def replace(match: re.Match[str]) -> str:
-        return shlex.quote(mapping[match.group(1)])
-
-    return pattern.sub(replace, template)
 
 
 def _clean_line(text: str) -> str:
@@ -141,7 +122,7 @@ class RunManager:
     # -- startup recovery -------------------------------------------------
     def _load_last_run(self) -> None:
         interrupted = self._store.fail_stale_runs()
-        last = self._store.last_run()
+        last = self._store.last_run(include_logs=False)
         if not last:
             return
         completed = sum(
@@ -162,7 +143,7 @@ class RunManager:
             "interrupted": interrupted > 0,
             "backups": [],
         }
-        for log in last["logs"][-5000:]:
+        for log in self._store.get_recent_logs(last["id"], 5000):
             entry = {
                 "ts": log["ts"],
                 "text": log["text"],

@@ -20,19 +20,6 @@ def sanitize_filename(name: str) -> str:
     return stem + ".md"
 
 
-def unique_path(directory: Path, filename: str) -> Path:
-    candidate = directory / filename
-    if not candidate.exists() and not candidate.is_symlink():
-        return candidate
-    stem = Path(filename).stem
-    suffix = Path(filename).suffix or ".md"
-    for index in range(2, 1000):
-        candidate = directory / f"{stem} ({index}){suffix}"
-        if not candidate.exists() and not candidate.is_symlink():
-            return candidate
-    raise RuntimeError("Could not find a free filename.")
-
-
 def write_text_unique(
     directory: Path,
     filename: str,
@@ -43,7 +30,7 @@ def write_text_unique(
 ) -> Path:
     """Create a new file without ever replacing or following an existing path.
 
-    ``unique_path`` is only a naming helper; two writers can still race for the
+    A naming helper alone is not enough; two writers can still race for the
     same free name. This function uses ``O_CREAT | O_EXCL`` (and ``O_NOFOLLOW``
     where available) so the loser gets ``FileExistsError`` and tries the next
     suffix instead of clobbering a file or following a symlink.

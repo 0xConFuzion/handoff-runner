@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import shlex
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 
 COMMAND_PATTERN = re.compile(r"\{(file|filename|content|dir|workdir)\}")

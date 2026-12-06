@@ -528,9 +528,4 @@ def install_variant(
         raise InstallerError(str(exc)) from exc
 
 
-def downloaded_binary() -> Path | None:
-    for manifest in _installed_manifests():
-        path = Path(str(manifest.get("binary") or ""))
-        if path.is_file():
-            return path
-    return None
+

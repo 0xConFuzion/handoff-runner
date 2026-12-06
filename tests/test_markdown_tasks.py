@@ -4,8 +4,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_PATH = ROOT / "plugins" / "markdown_tasks" / "plugin.py"
 
