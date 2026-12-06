@@ -480,6 +480,12 @@ Repeatable pytest unit tests live in `tests/`:
   generic CLI engine are promoted to `engine=opencode` with the
   plan-then-code workflow enabled, applied exactly once per database;
   fresh installs and other engines are left untouched.
+- **End-to-end (Preview run)** — Playwright drives headless Chromium
+  against the real Flask app, booted on a temp database and handoff
+  directory: it selects the Preview engine, runs the queue from the top
+  bar, and checks the streamed terminal output and the run recorded in
+  the database. These tests are marked `e2e` — run them with
+  `pytest -m e2e`, or skip them with `pytest -m "not e2e"`.
 
 The suite is self-contained: each test builds its own database and files in
 a temp directory and touches no project data.

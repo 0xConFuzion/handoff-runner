@@ -178,7 +178,13 @@ ID appears.
 
 ## Testing
 
-There is no test runner in the repository. Changes should be verified with:
+Repeatable pytest tests live in `tests/` (see the README's Testing
+section): SQLite migrations, queue, plugin discovery, downloads, settings
+migration, and a Playwright end-to-end Preview run. Run them with
+`.venv/bin/pytest`; add `-m "not e2e"` to skip the browser tests.
+
+The automated suite is a safety net, not a substitute for a manual smoke
+pass. Before releasing a change, still verify it by hand:
 
 - `python3 -m py_compile app.py store.py`
 - `node --check static/js/app.js`
