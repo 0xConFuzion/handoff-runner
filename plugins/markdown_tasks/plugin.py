@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from plugin_api import BaseImporter, ParsedTask
+from handoff_runner.plugin_api import BaseImporter, ParsedTask
 
 CHECKBOX_RE = re.compile(
     r"^(?P<indent>[ \t]*)[-*+][ \t]+\[(?P<mark>[ xX])\][ \t]*(?P<title>.*)$"

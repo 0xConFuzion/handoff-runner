@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from downloads import DownloadCancelled, DownloadError, download_file
+from handoff_runner.integrations.downloads import DownloadCancelled, DownloadError, download_file
 
 API_BASE = "https://huggingface.co/api"
 HOST = "huggingface.co"

@@ -423,23 +423,20 @@ which is already git-ignored.
 
 ```text
 app.py          Flask app, JSON API, SSE stream, entry point
-config.py       Paths, defaults, CLI/llama-server detection
-sandbox.py      Path allowlist and bubblewrap confinement for runs
-backup.py       Pre-run working-directory snapshots
-store.py        SQLite: settings, queue, runs, items, logs
-runner.py       Core queue execution, streaming, cancellation, workflows
-plugin_api.py   Provider/importer/workflow interfaces and execution contexts
-plugin_registry.py  Built-in + external extension discovery and config
-task_import.py  Core importer service: sources, rendering, file writes, queue sync
-file_names.py   Safe handoff filename helpers
-providers/      Built-in preview, CLI, local llama, and local API providers
+handoff_runner/
+  config.py     Paths, defaults, CLI/llama-server detection
+  sandbox.py    Path allowlist and bubblewrap confinement for runs
+  backup.py     Pre-run working-directory snapshots
+  store.py      SQLite: settings, queue, runs, items, logs
+  runner.py     Core queue execution, streaming, cancellation, workflows
+  plugin_api.py Provider/importer/workflow interfaces and execution contexts
+  plugin_registry.py  Built-in + external extension discovery and config
+  task_import.py  Core importer service: sources, rendering, file writes, queue sync
+  file_names.py Safe handoff filename helpers
+  providers/    Built-in preview, CLI, local llama, and local API providers
+  engines/      opencode.py, llamacpp.py, openai_api.py
+  integrations/ downloads.py, llama_installer.py, huggingface.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, and extensions
-opencode.py     OpenCode model discovery and command builder
-llamacpp.py     Managed llama-server lifecycle and chat streaming
-openai_api.py   Local API engine client (OpenAI-compatible servers)
-downloads.py    Resumable downloads and safe archive extraction
-llama_installer.py  GPU/platform detection and llama.cpp installation
-huggingface.py Hugging Face search, GGUF browsing, and model downloads
 templates/      index.html
 static/         app.css, app.js
 tests/          pytest unit tests (migrations, queue, plugins, downloads, settings)

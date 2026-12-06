@@ -5,7 +5,8 @@ import json
 import shutil
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+PACKAGE_DIR = Path(__file__).resolve().parent
+BASE_DIR = PACKAGE_DIR.parent
 HANDOFFS_DIR = BASE_DIR / "handoffs"
 DATA_DIR = BASE_DIR / "data"
 BACKUPS_DIR = DATA_DIR / "backups"

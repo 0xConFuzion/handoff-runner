@@ -7,23 +7,20 @@ browser. There is no Node build step and no frontend framework.
 
 ```text
 app.py          Flask routes, JSON API, SSE entry point, settings validation
-config.py       Filesystem paths, defaults, CLI/llama detection
-store.py        SQLite access: settings, queue, runs, items, logs
-runner.py       Core queue execution, subprocess lifecycle, cancellation
-plugin_api.py   Provider/importer/workflow interfaces and result types
-plugin_registry.py  Built-in + external extension discovery/validation/config
-task_import.py  Importer sources, rendering, safe writes, queue sync
-file_names.py   Safe handoff filename helpers
-providers/      Preview, custom CLI, local llama.cpp, local API
+handoff_runner/
+  config.py     Filesystem paths, defaults, CLI/llama detection
+  store.py      SQLite access: settings, queue, runs, items, logs
+  runner.py     Core queue execution, subprocess lifecycle, cancellation
+  plugin_api.py Provider/importer/workflow interfaces and result types
+  plugin_registry.py  Built-in + external extension discovery/validation/config
+  task_import.py  Importer sources, rendering, safe writes, queue sync
+  file_names.py Safe handoff filename helpers
+  providers/    Preview, custom CLI, local llama.cpp, local API
+  sandbox.py    Path allowlist and optional bubblewrap confinement
+  backup.py     Pre-run working-directory snapshots
+  engines/      opencode.py, llamacpp.py, openai_api.py
+  integrations/ downloads.py, llama_installer.py, huggingface.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, extensions
-sandbox.py      Path allowlist and optional bubblewrap confinement
-backup.py       Pre-run working-directory snapshots
-opencode.py     OpenCode binary/model/auth discovery and command building
-llamacpp.py     Managed llama-server process and chat streaming
-openai_api.py   Local API engine client for OpenAI-compatible servers
-downloads.py    Streaming/resumable downloads and safe archive extraction
-llama_installer.py  GPU/platform detection and llama.cpp installation
-huggingface.py  Hugging Face search, GGUF metadata, model downloads
 templates/      Single-page shell
 static/         CSS design system and vanilla JS client
 ```
@@ -98,7 +95,7 @@ selected provider from the plugin registry, creates the `runs` and
 5. Marks the item and, when done, the run.
 6. Broadcasts SSE events.
 
-Providers, importers, and workflows are resolved through `plugin_registry.py`.
+Providers, importers, and workflows are resolved through `handoff_runner/plugin_registry.py`.
 Built-in providers always exist; bundled and external plugins are loaded from
 `plugins/*/plugin.json` and can be enabled or disabled in the Plugins view.
 
@@ -119,7 +116,7 @@ app.py
 importer plugin
   │  parse(text, filename, options) -> ParsedTask[]
   ▼
-task_import.py
+handoff_runner/task_import.py
   │  canonical handoff rendering + safe filenames
   │  write one .md file per selected task
   ▼
@@ -149,17 +146,18 @@ private-network URLs** is enabled.
   user already runs (LM Studio, Ollama, vLLM, external llama.cpp). No process
   lifecycle is managed by the app.
 - **OpenCode**: bundled provider plugin; command construction remains in
-  `opencode.py`.
+  `handoff_runner/engines/opencode.py`.
 - **Extensions**: external providers/importers/workflows use the same interfaces
   and are loaded from `plugins/`.
 
-The engine-specific builders live in `opencode.py` and `llamacpp.py`; the
-orchestration is in `runner.py`.
+The engine-specific builders live in `handoff_runner/engines/opencode.py` and
+`handoff_runner/engines/llamacpp.py`; the
+orchestration is in `handoff_runner/runner.py`.
 
 ## Managed downloads
 
-`llama_installer.py` resolves official GitHub release assets, probes the CPU/GPU,
-and exposes CPU/Vulkan/CUDA/ROCm/Metal variants. `downloads.py` handles Range
+`handoff_runner/integrations/llama_installer.py` resolves official GitHub release assets, probes the CPU/GPU,
+and exposes CPU/Vulkan/CUDA/ROCm/Metal variants. `handoff_runner/integrations/downloads.py` handles Range
 resume, SHA-256 verification, cancellation, disk-space checks, and safe archive
 extraction. Installed binaries live under:
 
@@ -171,7 +169,7 @@ data/tools/llama.cpp/<tag>-<variant>/
 
 `config.find_llama_binary()` discovers these automatically.
 
-`huggingface.py` validates repository ids and filenames, reads the public model
+`handoff_runner/integrations/huggingface.py` validates repository ids and filenames, reads the public model
 API with `?blobs=true` for sizes/LFS hashes, and downloads to:
 
 ```text
@@ -226,7 +224,7 @@ and its persistence, and the original Preview run. Run them with
 The automated suite is a safety net, not a substitute for a manual smoke
 pass. Before releasing a change, still verify it by hand:
 
-- `python3 -m py_compile app.py store.py`
+- `python3 -m py_compile app.py handoff_runner/store.py`
 - `node --check static/js/app.js`
 - A safe `cat {file}` run through the queue
 - Playwright or a browser at desktop (≥1440px) and mobile (390px) widths,

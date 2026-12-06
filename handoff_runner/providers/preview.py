@@ -1,7 +1,7 @@
 """Safe preview provider: stream the handoff file without executing it."""
 from __future__ import annotations
 
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
 
 
 class PreviewProvider(BaseProvider):

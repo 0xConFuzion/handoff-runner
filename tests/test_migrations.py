@@ -12,7 +12,7 @@ import sqlite3
 
 import pytest
 
-from store import Store
+from handoff_runner.store import Store
 
 # The schema exactly as it shipped before the ``engine`` column: the ``runs``
 # table has no engine column, everything else matches the current schema.

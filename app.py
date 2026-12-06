@@ -15,19 +15,15 @@ from typing import Any
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 from werkzeug.exceptions import RequestEntityTooLarge
 
-import config
-import huggingface
-import task_import
-from downloads import DownloadCancelled
-from file_names import sanitize_filename, write_text_unique
-import llama_installer
-import opencode
-import openai_api
-import sandbox
-from plugin_registry import PluginRegistry
-from llamacpp import LlamaError, scan_models
-from runner import RunManager, RunnerError
-from store import Store, iso_from_mtime
+from handoff_runner import config, sandbox, task_import
+from handoff_runner.engines import opencode, openai_api
+from handoff_runner.engines.llamacpp import LlamaError, scan_models
+from handoff_runner.file_names import sanitize_filename, write_text_unique
+from handoff_runner.integrations import huggingface, llama_installer
+from handoff_runner.integrations.downloads import DownloadCancelled
+from handoff_runner.plugin_registry import PluginRegistry
+from handoff_runner.runner import RunManager, RunnerError
+from handoff_runner.store import Store, iso_from_mtime
 
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 app = Flask(__name__)

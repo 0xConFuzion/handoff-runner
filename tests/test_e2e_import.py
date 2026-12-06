@@ -22,7 +22,7 @@ SOURCE = """# Plan
 
 @pytest.fixture()
 def app_server(tmp_path):
-    import config
+    from handoff_runner import config
 
     config.DATA_DIR = tmp_path / "data"
     config.DB_PATH = config.DATA_DIR / "app.db"

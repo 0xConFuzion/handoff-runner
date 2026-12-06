@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import config
+from handoff_runner import config
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 API_VERSION = 1
@@ -40,10 +40,10 @@ class PluginRegistry:
 
     # -- built-ins -------------------------------------------------------
     def _load_builtin_providers(self) -> None:
-        from providers.cli import CliProvider
-        from providers.local_api import LocalApiProvider
-        from providers.local_llama import LocalLlamaProvider
-        from providers.preview import PreviewProvider
+        from handoff_runner.providers.cli import CliProvider
+        from handoff_runner.providers.local_api import LocalApiProvider
+        from handoff_runner.providers.local_llama import LocalLlamaProvider
+        from handoff_runner.providers.preview import PreviewProvider
 
         for provider in (PreviewProvider(), CliProvider(), LocalLlamaProvider(), LocalApiProvider()):
             self.providers[provider.id] = provider

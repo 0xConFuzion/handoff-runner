@@ -13,8 +13,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-import config
-from downloads import (
+from handoff_runner import config
+from handoff_runner.integrations.downloads import (
     DownloadCancelled,
     DownloadError,
     download_file,

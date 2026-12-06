@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from store import Store
+from handoff_runner.store import Store
 
 
 @pytest.fixture

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from plugin_registry import PLUGIN_ID_RE, PluginRegistry
+from handoff_runner.plugin_registry import PLUGIN_ID_RE, PluginRegistry
 
 BUILTIN_IDS = {"preview", "cli", "local", "api"}
 

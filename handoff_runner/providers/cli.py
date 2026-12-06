@@ -1,8 +1,8 @@
 """Custom shell-command provider."""
 from __future__ import annotations
 
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
-from providers.common import build_command
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.providers.common import build_command
 
 
 class CliProvider(BaseProvider):

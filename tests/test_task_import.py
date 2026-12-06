@@ -8,10 +8,9 @@ from pathlib import Path
 
 import pytest
 
-import file_names
-import task_import
-from plugin_registry import PluginRegistry
-from store import Store
+from handoff_runner import file_names, task_import
+from handoff_runner.plugin_registry import PluginRegistry
+from handoff_runner.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
 

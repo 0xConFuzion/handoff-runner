@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from plugin_api import BaseWorkflow, WorkflowContext, WorkflowResult
+from handoff_runner.plugin_api import BaseWorkflow, WorkflowContext, WorkflowResult
 
 PLAN_SYSTEM_PROMPT = (
     "You are a read-only planning agent. Never modify files. Study the handoff "

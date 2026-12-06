@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import pytest
 
-import config
-from config import OPENCODE_CLI_TEMPLATE, SETTINGS_VERSION, migrate_settings
-from store import Store
+from handoff_runner import config
+from handoff_runner.config import OPENCODE_CLI_TEMPLATE, SETTINGS_VERSION, migrate_settings
+from handoff_runner.store import Store
 
 CLAUDE_TEMPLATE = "claude -p {content}"
 CODEX_TEMPLATE = "codex exec {content}"

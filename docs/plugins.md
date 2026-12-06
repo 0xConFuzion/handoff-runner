@@ -61,7 +61,7 @@ plugins/
 ### Provider module
 
 ```python
-from plugin_api import BaseProvider, ProviderResult
+from handoff_runner.plugin_api import BaseProvider, ProviderResult
 
 
 class MyProvider(BaseProvider):
@@ -119,7 +119,7 @@ It is passed to the provider in `options["plugin_config"][<plugin-id>]`.
 ### Importer module
 
 ```python
-from plugin_api import BaseImporter, ParsedTask
+from handoff_runner.plugin_api import BaseImporter, ParsedTask
 
 
 class MyImporter(BaseImporter):
@@ -186,7 +186,7 @@ The importer preview/add API is documented in [api.md](api.md). The bundled
 ### Workflow module
 
 ```python
-from plugin_api import BaseWorkflow, WorkflowResult
+from handoff_runner.plugin_api import BaseWorkflow, WorkflowResult
 
 
 class MyWorkflow(BaseWorkflow):

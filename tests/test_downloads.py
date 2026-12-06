@@ -26,8 +26,8 @@ from pathlib import Path
 
 import pytest
 
-import downloads
-from downloads import DownloadCancelled, DownloadError, download_file, safe_extract
+from handoff_runner.integrations import downloads
+from handoff_runner.integrations.downloads import DownloadCancelled, DownloadError, download_file, safe_extract
 
 # Larger than downloads.CHUNK_SIZE so mid-transfer cancellation is possible.
 PAYLOAD = bytes(range(256)) * 3200  # 819200 bytes

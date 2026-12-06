@@ -14,7 +14,7 @@ import pytest
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    import config
+    from handoff_runner import config
 
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "data" / "app.db")

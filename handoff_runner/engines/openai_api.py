@@ -11,7 +11,7 @@ import urllib.request
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from llamacpp import LlamaCancelled, LlamaError
+from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
 
 
 def normalize_base_url(value: str) -> str:

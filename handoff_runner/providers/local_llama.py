@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from llamacpp import LlamaCancelled, LlamaError
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
-from providers.common import LineEmitter
+from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.providers.common import LineEmitter
 
 
 class LocalLlamaProvider(BaseProvider):

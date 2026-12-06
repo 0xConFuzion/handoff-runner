@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import unquote, urljoin, urlsplit
 
-from file_names import sanitize_filename, write_text_unique
-from plugin_api import ParsedTask
+from handoff_runner.file_names import sanitize_filename, write_text_unique
+from handoff_runner.plugin_api import ParsedTask
 
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_LINES = 20_000

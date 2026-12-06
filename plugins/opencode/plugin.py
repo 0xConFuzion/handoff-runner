@@ -1,8 +1,8 @@
 """Bundled OpenCode provider plugin."""
 from __future__ import annotations
 
-import opencode
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.engines import opencode
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
 
 
 class OpenCodeProvider(BaseProvider):

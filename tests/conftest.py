@@ -79,7 +79,7 @@ ECHO_TOOL_PLUGIN_PY = '''\
 """Generated provider plugin for the e2e suite (never shipped)."""
 from __future__ import annotations
 
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
 
 
 class EchoToolProvider(BaseProvider):
@@ -130,7 +130,7 @@ def _boot_app(tmp_path: Path, monkeypatch, base_dir: Path | None = None):
     """
     _skip_without_playwright()
 
-    import config
+    from handoff_runner import config
 
     bundled_plugins = config.BASE_DIR / "plugins"
 

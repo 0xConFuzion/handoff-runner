@@ -1,9 +1,9 @@
 """Existing OpenAI-compatible local API provider."""
 from __future__ import annotations
 
-import openai_api
-from plugin_api import BaseProvider, ProviderContext, ProviderResult
-from providers.common import LineEmitter
+from handoff_runner.engines import openai_api
+from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
+from handoff_runner.providers.common import LineEmitter
 
 
 class LocalApiProvider(BaseProvider):
@@ -48,7 +48,7 @@ class LocalApiProvider(BaseProvider):
                 on_chunk=emitter.feed,
             )
         except Exception as exc:
-            from llamacpp import LlamaCancelled, LlamaError
+            from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
             emitter.finish()
             if isinstance(exc, LlamaCancelled):
                 return ProviderResult("cancelled", None, "Stopped by user")

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import pytest
 
-import huggingface as hf
+from handoff_runner.integrations import huggingface as hf
 from conftest import wait_for_terminal
 
 pytestmark = pytest.mark.e2e
