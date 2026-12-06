@@ -134,15 +134,16 @@ class PluginRegistry:
                     }
                 )
             except Exception as exc:  # noqa: BLE001 - a bad plugin must not break the app
-                plugin_id = str((manifest or {}).get("id") or folder.name)
+                safe_manifest = manifest if isinstance(manifest, dict) else {}
+                plugin_id = str(safe_manifest.get("id") or folder.name)
                 message = str(exc)
                 self.errors.append({"id": plugin_id, "error": message})
                 self.descriptors.append(
                     {
                         "id": plugin_id,
-                        "name": str((manifest or {}).get("name") or plugin_id),
-                        "version": str((manifest or {}).get("version") or ""),
-                        "kind": str((manifest or {}).get("kind") or "unknown"),
+                        "name": str(safe_manifest.get("name") or plugin_id),
+                        "version": str(safe_manifest.get("version") or ""),
+                        "kind": str(safe_manifest.get("kind") or "unknown"),
                         "description": "",
                         "builtin": False,
                         "bundled": False,
