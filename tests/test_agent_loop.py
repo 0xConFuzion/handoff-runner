@@ -482,3 +482,67 @@ def test_tools_rejection_is_remembered(workdir: Path) -> None:
     assert "tools" in client.calls[0]["kwargs"]
     assert "tools" not in client.calls[1]["kwargs"]
     assert "tool_choice" not in client.calls[1]["kwargs"]
+
+
+def test_on_step_fires_once_per_tool_turn(workdir: Path) -> None:
+    class Client:
+        def __init__(self):
+            self.calls = 0
+
+        def stream(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return ChatResult(
+                    content="",
+                    tool_calls=[ToolCall(id="c1", name="list_dir", arguments='{"path": "."}')],
+                    finish_reason="tool_calls",
+                )
+            return ChatResult(content="done")
+
+    steps = []
+    loop = AgentLoop(
+        Client(),
+        make_executor(workdir),
+        max_steps=5,
+        on_step=lambda step, total: steps.append((step, total)),
+    )
+    result = loop.run([{"role": "user", "content": "go"}])
+    assert result.status == "success"
+    assert steps == [(1, 5)]
+
+
+def test_denied_call_is_reported(workdir: Path) -> None:
+    events: list[dict[str, Any]] = []
+    client = ScriptedClient(
+        [
+            tool_turn("write_file", {"path": "x.txt", "content": "hello"}),
+            text_turn("I could not write the file."),
+        ]
+    )
+    result = AgentLoop(
+        client,
+        make_executor(workdir, on_tool_event=events.append),
+        approval=lambda call: False,
+    ).run(messages())
+    assert result.status == "failed"
+    assert any(
+        str(event.get("text") or "").startswith("← denied") for event in events
+    )
+
+
+def test_invalid_call_is_reported(workdir: Path) -> None:
+    events: list[dict[str, Any]] = []
+    client = ScriptedClient(
+        [
+            tool_turn("frobnicate", {}),
+            text_turn("I will use read_file instead."),
+        ]
+    )
+    result = AgentLoop(
+        client,
+        make_executor(workdir, on_tool_event=events.append),
+    ).run(messages())
+    assert result.status == "success"
+    assert any(
+        str(event.get("text") or "").startswith("← invalid") for event in events
+    )

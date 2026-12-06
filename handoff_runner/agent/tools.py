@@ -680,6 +680,10 @@ class ToolExecutor:
         else:
             self._log(text, stream)
 
+    def report(self, kind: str, text: str, stream: str = "tool", **fields: Any) -> None:
+        """Emit a loop-level tool line (denied, invalid, …)."""
+        self._emit(kind, text, stream, **fields)
+
     @staticmethod
     def _call_summary(parsed: ParsedToolCall) -> str:
         args = parsed.arguments

@@ -7,6 +7,7 @@ from handoff_runner.agent.loop import AgentLoop
 from handoff_runner.agent.tools import ToolExecutor
 from handoff_runner.plugin_api import ProviderContext, ProviderResult
 from handoff_runner.providers.common import LineEmitter
+from handoff_runner.visibility import detail_level
 
 
 def run_agent_loop(
@@ -47,6 +48,10 @@ def run_agent_loop(
         file_path=ctx.path,
         on_tool_event=ctx.emit_tool_event,
     )
+    level = detail_level(ctx.options)
+    on_step = None
+    if level in {"normal", "verbose"}:
+        on_step = lambda step, total: ctx.log(f"· step {step}/{total}", "system")
     loop = AgentLoop(
         client,
         executor,
@@ -54,6 +59,7 @@ def run_agent_loop(
         deadline=ctx.deadline,
         stop_event=ctx.stop_event,
         on_text=emitter.feed,
+        on_step=on_step,
         approval=ctx.request_approval,
         approve_all=ctx.approval_mode == "always",
         approval_timeout=300.0,

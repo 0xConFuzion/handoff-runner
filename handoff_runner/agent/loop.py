@@ -53,6 +53,7 @@ class AgentLoop:
         timeout: float | None = None,
         stop_event: Any | None = None,
         on_text: Callable[[str], None] | None = None,
+        on_step: Callable[[int, int], None] | None = None,
         approval: Callable[[ParsedToolCall], Any] | Any | None = None,
         approve_all: bool = False,
         context_budget: int | None = None,
@@ -69,6 +70,7 @@ class AgentLoop:
         self.deadline = _normalise_deadline(deadline, timeout)
         self.stop_event = stop_event
         self.on_text = on_text
+        self.on_step = on_step
         self.approval = approval
         self.approve_all = bool(approve_all)
         self.context_budget = int(
@@ -98,6 +100,7 @@ class AgentLoop:
             "timeout",
             "stop_event",
             "on_text",
+            "on_step",
             "approval",
             "approve_all",
             "context_budget",
@@ -203,6 +206,9 @@ class AgentLoop:
                     note="tool call was truncated; raise Max tokens or split the task",
                 )
 
+            if self.on_step is not None:
+                self.on_step(step, self.max_steps)
+
             for call in calls:
                 preflight = self._preflight(
                     messages, steps, tool_call_count, denied_count
@@ -213,6 +219,15 @@ class AgentLoop:
                     parsed = self.executor.validate(call)
                 except ToolCallError as exc:
                     invalid_streak += 1
+                    detail = str(exc)
+                    if len(detail) > 120:
+                        detail = detail[:119] + "…"
+                    self.executor.report(
+                        "tool_result",
+                        f"← invalid · {call.name} · {detail}",
+                        stream="error",
+                        name=call.name,
+                    )
                     messages.append(
                         self._tool_message(call.id, str(exc), name=call.name)
                     )
@@ -253,6 +268,9 @@ class AgentLoop:
                     elif decision != "allow":
                         denied_count += 1
                         denied_since_success = True
+                        self.executor.report(
+                            "tool_result", f"← denied · {parsed.name}", name=parsed.name
+                        )
                         messages.append(
                             self._tool_message(call.id, _DENIED_TEXT, name=call.name)
                         )
