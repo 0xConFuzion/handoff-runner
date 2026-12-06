@@ -165,6 +165,8 @@ def default_settings() -> dict[str, str]:
         # Local agent tool loop
         "local_max_steps": "25",
         "tool_approval_mode": "auto_safe",
+        "live_output_detail": "normal",
+        "opencode_live_output": "0",
         # Shared run behaviour
         "per_file_timeout": "1800",
         "stop_on_failure": "1",

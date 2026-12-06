@@ -96,6 +96,8 @@ def test_default_settings_include_agent_loop_keys() -> None:
     settings = config.default_settings()
     assert settings["local_max_steps"] == "25"
     assert settings["tool_approval_mode"] == "auto_safe"
+    assert settings["live_output_detail"] == "normal"
+    assert settings["opencode_live_output"] == "0"
 
 
 def test_local_api_provider_writes_through_tools(workspace) -> None:

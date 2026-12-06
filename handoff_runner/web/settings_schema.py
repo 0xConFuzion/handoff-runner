@@ -33,6 +33,8 @@ ALLOWED_SETTINGS = {
     "api_max_tokens",
     "local_max_steps",
     "tool_approval_mode",
+    "live_output_detail",
+    "opencode_live_output",
     "per_file_timeout",
     "stop_on_failure",
     "backup_before_run",
@@ -47,6 +49,7 @@ ALLOWED_SETTINGS = {
 BOOLEAN_SETTINGS = {
     "opencode_auto",
     "opencode_attach_file",
+    "opencode_live_output",
     "stop_on_failure",
     "backup_before_run",
     "sandbox_runs",

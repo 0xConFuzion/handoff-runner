@@ -590,6 +590,27 @@
               </select>
             </label>
           </div>
+          <div class="field-grid two">
+            <label class="field">
+              <span>Live output detail <em>local engines</em></span>
+              <select name="live_output_detail">
+                <option value="quiet">Quiet — final text, writes &amp; commands</option>
+                <option value="normal">Normal — text, tools, steps</option>
+                <option value="verbose">Verbose — also reasoning &amp; token streaming</option>
+              </select>
+              <small class="field-hint">How much agent activity appears in the live output.</small>
+            </label>
+            <div class="switch-row compact">
+              <div>
+                <strong>Stream OpenCode output in a terminal</strong>
+                <p class="muted">Uses a pseudo-terminal so the OpenCode CLI flushes progress live.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" name="opencode_live_output" aria-label="Stream OpenCode output in a terminal">
+                <span></span>
+              </label>
+            </div>
+          </div>
           <div class="safety-note is-warning" id="approvalSafetyNote" hidden>
             <span data-icon="alert" aria-hidden="true"></span>
             <span>Tool approval is off. The local model can write files and run commands without asking.</span>

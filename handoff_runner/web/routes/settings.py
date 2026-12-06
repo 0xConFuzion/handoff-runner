@@ -78,6 +78,15 @@ def api_settings_save():
             "tool_approval_mode must be one of: auto_safe, always, never."
         )
 
+    if "live_output_detail" in updated and updated["live_output_detail"] not in {
+        "quiet",
+        "normal",
+        "verbose",
+    }:
+        return helpers.error(
+            "live_output_detail must be one of: quiet, normal, verbose."
+        )
+
     if "handoff_dir" in updated:
         try:
             updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))

@@ -17,6 +17,7 @@ import pytest
 from handoff_runner import config
 from handoff_runner.config import OPENCODE_CLI_TEMPLATE, SETTINGS_VERSION, migrate_settings
 from handoff_runner.store import Store
+from handoff_runner.web.settings_schema import ALLOWED_SETTINGS, BOOLEAN_SETTINGS
 
 CLAUDE_TEMPLATE = "claude -p {content}"
 CODEX_TEMPLATE = "codex exec {content}"
@@ -206,3 +207,10 @@ class TestFreshInstall:
         assert store.get_settings()["engine"] == "opencode"
         # A fresh install keeps plan-then-code at its default (off).
         assert store.get_settings()["plan_then_code"] == "0"
+
+
+def test_visibility_settings_are_known() -> None:
+    assert "live_output_detail" in ALLOWED_SETTINGS
+    assert "opencode_live_output" in ALLOWED_SETTINGS
+    assert "opencode_live_output" in BOOLEAN_SETTINGS
+    assert "live_output_detail" not in BOOLEAN_SETTINGS
