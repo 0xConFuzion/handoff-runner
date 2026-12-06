@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import file_names
 import task_import
 from plugin_registry import PluginRegistry
 from store import Store
@@ -44,6 +45,61 @@ def test_plugin_config_does_not_fall_back_to_core_settings():
     registry = PluginRegistry(ROOT / "plugins")
     config = registry.config_for("markdown-tasks", {"mode": "checkboxes"})
     assert config["mode"] == "auto"
+
+
+def test_queue_lock_blocks_a_concurrent_rescan(store, tmp_path):
+    handoffs = tmp_path / "handoffs"
+    handoffs.mkdir()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def hold_lock():
+        with store.queue_lock():
+            entered.set()
+            release.wait(2)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert entered.wait(1)
+    finished = threading.Event()
+
+    def rescan():
+        store.sync_queue(handoffs)
+        finished.set()
+
+    rescan_thread = threading.Thread(target=rescan, daemon=True)
+    rescan_thread.start()
+    assert not finished.wait(0.1)
+    release.set()
+    assert finished.wait(2)
+
+
+def test_preview_fingerprint_binds_parser_config(importer):
+    src = source("- [ ] Task\n")
+    baseline = task_import.preview_fingerprint(
+        importer, {"mode": "auto", "heading_level": "2"}, src
+    )
+    changed = task_import.preview_fingerprint(
+        importer, {"mode": "auto", "heading_level": "3"}, src
+    )
+    assert baseline != changed
+    assert len(baseline) == 64
+
+
+def test_write_text_unique_publishes_only_complete_content(monkeypatch, tmp_path):
+    real_link = file_names.os.link
+    visible_when_linking: list[list[str]] = []
+
+    def checking_link(source, target):
+        visible_when_linking.append(
+            [path.name for path in tmp_path.iterdir() if path.suffix == ".md"]
+        )
+        return real_link(source, target)
+
+    monkeypatch.setattr(file_names.os, "link", checking_link)
+    path = file_names.write_text_unique(tmp_path, "task.md", "complete body")
+    assert visible_when_linking == [[]]
+    assert path.read_text(encoding="utf-8") == "complete body"
 
 
 def test_preview_does_not_write(importer, tmp_path):
