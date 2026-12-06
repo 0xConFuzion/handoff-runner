@@ -399,7 +399,7 @@ llama_installer.py  GPU/platform detection and llama.cpp installation
 huggingface.py Hugging Face search, GGUF browsing, and model downloads
 templates/      index.html
 static/         app.css, app.js
-tests/          pytest unit tests (SQLite schema and migrations)
+tests/          pytest unit tests (SQLite migrations, queue, last-run context)
 handoffs/       Your markdown handoffs (three samples included)
 data/           app.db and backups/ — created at runtime
 models/         Optional GGUF models
@@ -461,11 +461,17 @@ GET    /api/models                    discover GGUF files
 
 ## Testing
 
-Repeatable pytest unit tests cover the SQLite schema and migrations in
-`tests/` (fresh databases, the legacy pre-`engine` database gaining the
-`runs.engine` column, data preservation, and idempotent re-migration).
-The suite is self-contained: each test builds its own database in a temp
-directory and touches no project data.
+Repeatable pytest unit tests live in `tests/`:
+
+- **SQLite schema and migrations** — fresh databases, the legacy pre-`engine`
+  database gaining the `runs.engine` column, data preservation, and
+  idempotent re-migration.
+- **Queue** — `sync_queue` reconciliation with the handoff directory,
+  `set_order` drag ordering, enable/disable toggles, removal, and the
+  per-file last-run context shown in the queue.
+
+The suite is self-contained: each test builds its own database and files in
+a temp directory and touches no project data.
 
 ```bash
 python3 -m venv .venv
