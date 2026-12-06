@@ -399,7 +399,7 @@ llama_installer.py  GPU/platform detection and llama.cpp installation
 huggingface.py Hugging Face search, GGUF browsing, and model downloads
 templates/      index.html
 static/         app.css, app.js
-tests/          pytest unit tests (migrations, queue, last-run context, plugins)
+tests/          pytest unit tests (migrations, queue, plugins, downloads)
 handoffs/       Your markdown handoffs (three samples included)
 data/           app.db and backups/ — created at runtime
 models/         Optional GGUF models
@@ -472,6 +472,10 @@ Repeatable pytest unit tests live in `tests/`:
 - **Plugins** — manifest validation (JSON shape, id pattern, api_version,
   kind, entry), duplicate ids, entry path traversal, and import failures
   (a bad plugin must never break discovery of the others).
+- **Downloads** — resumable transfers against a local Range-capable HTTP
+  server, SHA-256 verification (fresh and existing files), cancellation
+  between chunks, retry behaviour, and safe archive extraction (path
+  escapes, escaping symlinks/hardlinks, size limits).
 
 The suite is self-contained: each test builds its own database and files in
 a temp directory and touches no project data.
