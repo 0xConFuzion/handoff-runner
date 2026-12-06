@@ -35,6 +35,17 @@ const ICONS = {
 
 const TERM_MAX = 4000;
 const HISTORY_MAX = 500;
+const IMPORT_FORMAT_PROMPT = `Reformat the document below as a markdown task list for Handoff Runner.
+Use one top-level checkbox per task, with a short imperative title:
+
+- [ ] Short task title
+  Relevant detail, constraints, and verification steps.
+
+Keep code fences and links intact. Do not nest checkboxes under checkboxes;
+put shared context under a heading above the list. Return only the markdown.
+
+--- DOCUMENT ---
+<paste the document here>`;
 
 const S = {
   files: [],
@@ -79,6 +90,7 @@ const S = {
   lastActiveItemId: null,
   modal: null,
   suppressAutoConfirm: false,
+  importHighlights: new Set(),
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -552,7 +564,7 @@ function renderQueue(preserveFocus = true) {
   visible.forEach((file) => {
     const index = S.files.indexOf(file);
     const row = document.createElement('div');
-    row.className = 'queue-item' + (file.enabled ? '' : ' is-paused');
+    row.className = 'queue-item' + (file.enabled ? '' : ' is-paused') + (S.importHighlights.has(file.filename) ? ' is-new' : '');
     row.draggable = !running;
     row.dataset.filename = file.filename;
     row.tabIndex = 0;
@@ -828,7 +840,20 @@ async function startRun(filenames, options = {}) {
   try {
     const payload = filenames ? { filenames } : {};
     const snapshot = await api('/api/run/start', { method: 'POST', body: payload });
-    applyRunnerSnapshot(snapshot, true);
+    const current = S.runner.run;
+    // SSE events can arrive before the POST response. Do not let a stale
+    // response regress a run that already finished, and never rebuild the
+    // terminal from it: live log events are newer than this snapshot.
+    const stale = current && snapshot.run && (
+      current.id > snapshot.run.id ||
+      (current.id === snapshot.run.id && S.runner.state === 'idle' && snapshot.state === 'running')
+    );
+    if (!stale) {
+      applyRunnerSnapshot(snapshot, false);
+      if (!S.termEntries.length && snapshot.logs && snapshot.logs.length) {
+        rebuildTerminal(snapshot.logs);
+      }
+    }
     setTab('runner');
     announce('Run started.');
   } catch (error) {
@@ -2524,7 +2549,8 @@ function renderProviderCards() {
 }
 
 function pluginRow(descriptor) {
-  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : 'Provider';
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : 'Provider';
+  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : 'server';
   const badges = [
     descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
     kindLabel,
@@ -2535,7 +2561,7 @@ function pluginRow(descriptor) {
   const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
     descriptor.id !== 'opencode';
   return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
-    '<span class="plugin-icon" data-icon="' + (descriptor.kind === 'workflow' ? 'refresh' : 'server') + '" aria-hidden="true"></span>' +
+    '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
       '<div class="plugin-name-row"><strong>' + esc(descriptor.name) + '</strong>' +
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
@@ -2552,8 +2578,10 @@ function pluginRow(descriptor) {
 
 function renderPlugins() {
   const providers = (S.plugins || []).filter((plugin) => plugin.kind === 'provider');
+  const importers = (S.plugins || []).filter((plugin) => plugin.kind === 'importer');
   const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
   const providerRoot = $('#pluginProviders');
+  const importerRoot = $('#pluginImporters');
   const workflowRoot = $('#pluginWorkflows');
   if (providerRoot) {
     providerRoot.innerHTML = providers.map(pluginRow).join('') ||
@@ -2567,6 +2595,17 @@ function renderPlugins() {
     });
     providerRoot.querySelectorAll('[data-plugin-settings]').forEach((button) => {
       button.addEventListener('click', () => setTab('settings'));
+    });
+  }
+  if (importerRoot) {
+    importerRoot.innerHTML = importers.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No importers installed.</p></div>';
+    applyIcons(importerRoot);
+    importerRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    importerRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
     });
   }
   if (workflowRoot) {
@@ -2584,9 +2623,11 @@ function renderPlugins() {
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
     summary.textContent = providers.length + ' provider' + (providers.length === 1 ? '' : 's') +
+      ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
       ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
       (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
   }
+  updateImportButtons();
   const banner = $('#pluginErrors');
   if (banner) {
     const failed = (S.plugins || []).filter((plugin) => !plugin.healthy);
@@ -2614,7 +2655,9 @@ function openPluginConfig(pluginId) {
     }
     if (field.type === 'select') {
       return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
-        (field.options || []).map((option) => '<option value="' + esc(option.value) + '">' + esc(option.label) + '</option>').join('') +
+        (field.options || []).map((option) =>
+          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
+        ).join('') +
         '</select></label>';
     }
     const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
@@ -2911,6 +2954,466 @@ function openNewHandoff() {
   });
 }
 
+/* -- task importers ------------------------------------------------------ */
+function isOn(value) {
+  return ['1', 'true', 'on', 'yes'].includes(String(value == null ? '' : value).toLowerCase());
+}
+
+function importerPlugins() {
+  return (S.plugins || []).filter((plugin) => plugin.kind === 'importer' && plugin.healthy !== false);
+}
+
+function enabledImporters() {
+  return importerPlugins().filter((plugin) => plugin.enabled);
+}
+
+function updateImportButtons() {
+  const available = enabledImporters().length > 0;
+  ['#importTasksBtn', '#queueImportBtn', '#emptyImportBtn'].forEach((selector) => {
+    const button = $(selector);
+    if (button) button.hidden = !available;
+  });
+}
+
+function importModeOptions(selected) {
+  const modes = [
+    ['auto', 'Auto (detect)'],
+    ['checkbox', 'Checkboxes'],
+    ['numbered', 'Numbered list'],
+    ['sections', 'Sections (headings)'],
+    ['document', 'Whole document'],
+  ];
+  return modes.map(([value, label]) =>
+    '<option value="' + value + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>'
+  ).join('');
+}
+
+function importKindLabel(kind) {
+  if (kind === 'checkbox') return 'Checkbox';
+  if (kind === 'numbered') return 'Numbered';
+  if (kind === 'heading') return 'Section';
+  if (kind === 'document') return 'Document';
+  return kind || 'Task';
+}
+
+function importTaskRow(task, state) {
+  const isAdded = state.added.has(task.index);
+  const completedBlocked = task.completed && !state.includeCompleted;
+  const disabled = isAdded || completedBlocked;
+  const checked = state.selected.has(task.index) || isAdded;
+  const badges = [
+    '<span class="badge">' + esc(importKindLabel(task.kind)) + '</span>',
+    task.completed ? '<span class="badge is-muted">Done</span>' : '',
+    isAdded ? '<span class="badge is-success">Added</span>' : '',
+  ].join('');
+  return '<div class="import-task' + (isAdded ? ' is-added' : '') + (completedBlocked ? ' is-muted' : '') + '">' +
+    '<label class="import-task-check"><input type="checkbox" data-import-task="' + task.index + '"' +
+      (checked ? ' checked' : '') + (disabled ? ' disabled' : '') + ' aria-label="Select ' + esc(task.title) + '"></label>' +
+    '<div class="import-task-main">' +
+      '<div class="import-task-title"><strong>' + esc(task.title) + '</strong>' + badges + '</div>' +
+      '<div class="import-task-meta">Lines ' + task.start_line + '–' + task.end_line +
+        (task.section ? ' · ' + esc(task.section) : '') + '</div>' +
+      (task.excerpt ? '<p class="import-task-excerpt">' + esc(task.excerpt) + '</p>' : '') +
+    '</div>' +
+    '<button class="btn btn-small btn-secondary" type="button" data-import-add="' + task.index + '"' +
+      (disabled ? ' disabled' : '') + '>' + (isAdded ? 'Added' : 'Add') + '</button>' +
+  '</div>';
+}
+
+function updateImportAddButton(root, state) {
+  const button = $('#importAddSelected', root);
+  if (!button) return;
+  const count = state.tasks.filter((task) =>
+    state.selected.has(task.index) && !state.added.has(task.index) &&
+    !(task.completed && !state.includeCompleted)
+  ).length;
+  button.disabled = state.adding || count === 0;
+  button.textContent = state.adding ? 'Adding…' : 'Add selected' + (count ? ' (' + count + ')' : '');
+}
+
+function renderImportResults(root, state) {
+  const host = $('#importResults', root);
+  if (!host) return;
+  if (!state.tasks.length) {
+    host.innerHTML = '<div class="import-empty"><span data-icon="file" aria-hidden="true"></span><p>' +
+      esc(state.emptyMessage || 'Preview the source to see the tasks it contains.') + '</p></div>';
+    applyIcons(host);
+    updateImportAddButton(root, state);
+    return;
+  }
+  const eligible = state.tasks.filter((task) =>
+    !state.added.has(task.index) && !(task.completed && !state.includeCompleted)
+  );
+  const allSelected = eligible.length > 0 && eligible.every((task) => state.selected.has(task.index));
+  const completed = state.tasks.filter((task) => task.completed).length;
+  const warnings = (state.warnings || []).map((warning) =>
+    '<div class="import-warning">' + icon('alert') + '<span>' + esc(warning) + '</span></div>'
+  ).join('');
+  host.innerHTML =
+    '<div class="import-summary">' +
+      '<div><strong>' + state.tasks.length + ' task' + (state.tasks.length === 1 ? '' : 's') + ' detected</strong>' +
+        (completed ? '<span class="muted"> · ' + completed + ' completed</span>' : '') +
+        ((state.detectedMode || state.mode) ? '<span class="muted"> · ' + esc(state.detectedMode || state.mode) + '</span>' : '') + '</div>' +
+      '<label class="import-select-all"><input type="checkbox" id="importSelectAll"' +
+        (allSelected ? ' checked' : '') + '> Select all</label>' +
+    '</div>' +
+    warnings +
+    '<div class="import-task-list">' + state.tasks.map((task) => importTaskRow(task, state)).join('') + '</div>';
+  applyIcons(host);
+
+  const selectAll = $('#importSelectAll', host);
+  if (selectAll) {
+    selectAll.addEventListener('change', (event) => {
+      state.tasks.forEach((task) => {
+        if (state.added.has(task.index) || (task.completed && !state.includeCompleted)) return;
+        if (event.target.checked) state.selected.add(task.index);
+        else state.selected.delete(task.index);
+      });
+      renderImportResults(root, state);
+    });
+  }
+  $$('[data-import-task]', host).forEach((input) => {
+    input.addEventListener('change', () => {
+      const index = Number(input.dataset.importTask);
+      if (input.checked) state.selected.add(index);
+      else state.selected.delete(index);
+      updateImportAddButton(root, state);
+    });
+  });
+  $$('[data-import-add]', host).forEach((button) => {
+    button.addEventListener('click', () => {
+      if (state.adding) return;
+      addImportTasks(root, state, [Number(button.dataset.importAdd)], false);
+    });
+  });
+  updateImportAddButton(root, state);
+}
+
+async function addImportTasks(root, state, indexes, closeAfter) {
+  const selected = indexes.filter((index) => !state.added.has(index));
+  if (!selected.length) return;
+  if (!state.sourceHash || !state.previewHash) {
+    toast('Preview the source before adding tasks.', 'info');
+    return;
+  }
+  const generation = state.generation;
+  const importerId = state.importerId;
+  const sourceHash = state.sourceHash;
+  const previewHash = state.previewHash;
+  state.adding = true;
+  updateImportAddButton(root, state);
+  try {
+    const data = await api('/api/importers/' + encodeURIComponent(importerId) + '/add', {
+      method: 'POST',
+      body: {
+        content: state.content,
+        source_name: state.sourceName,
+        source_hash: sourceHash,
+        preview_hash: previewHash,
+        indexes: selected,
+        mode: state.mode,
+        include_completed: state.includeCompleted,
+        enabled: state.enabled,
+      },
+    });
+    S.files = Array.isArray(data.files) ? data.files : S.files;
+    S.importHighlights = new Set((data.added || []).map((item) => item.filename));
+    renderQueue();
+    setTimeout(() => {
+      S.importHighlights.clear();
+      renderQueue(false);
+    }, 5000);
+    const count = (data.added || []).length || selected.length;
+    toast('Added ' + count + ' handoff' + (count === 1 ? '' : 's') + '.', 'success');
+    if (data.warning) toast(data.warning, 'info');
+    const stillCurrent = generation === state.generation &&
+      importerId === state.importerId &&
+      sourceHash === state.sourceHash &&
+      previewHash === state.previewHash;
+    if (stillCurrent) {
+      selected.forEach((index) => state.added.add(index));
+      if (closeAfter) closeModal(true);
+      else renderImportResults(root, state);
+    }
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    state.adding = false;
+    updateImportAddButton(root, state);
+  }
+}
+
+function openTaskImport() {
+  const importers = enabledImporters();
+  if (!importers.length) {
+    toast('Enable a task importer in Plugins first.', 'error');
+    return;
+  }
+  const first = importers[0];
+  const config = first.config || {};
+  const modes = ['auto', 'checkbox', 'numbered', 'sections', 'document'];
+  const state = {
+    importerId: first.id,
+    content: '',
+    sourceName: 'pasted.md',
+    sourceHash: '',
+    previewHash: '',
+    mode: modes.includes(config.mode) ? config.mode : 'auto',
+    detectedMode: '',
+    includeCompleted: isOn(config.include_completed),
+    enabled: !isOn(config.add_disabled),
+    tasks: [],
+    selected: new Set(),
+    added: new Set(),
+    warnings: [],
+    emptyMessage: '',
+    adding: false,
+    generation: 0,
+  };
+  const importerField = importers.length > 1
+    ? '<label class="field"><span>Importer</span><select id="importImporter">' +
+        importers.map((plugin) => '<option value="' + esc(plugin.id) + '"' +
+          (plugin.id === first.id ? ' selected' : '') + '>' + esc(plugin.name) + '</option>').join('') +
+      '</select></label>'
+    : '';
+  const queuedOptions = ['<option value="">Load from queue…</option>']
+    .concat((S.files || []).map((file) =>
+      '<option value="' + esc(file.filename) + '">' + esc(file.filename) + '</option>'
+    )).join('');
+
+  openModal({
+    title: 'Import tasks',
+    subtitle: 'Preview the tasks this document contains, then add the ones you want to the queue.',
+    wide: true,
+    body:
+      '<div class="import-form">' +
+        importerField +
+        '<label class="field"><span>Markdown</span><textarea id="importContent" rows="9" placeholder="Paste markdown, choose a .md file, or load a URL…"></textarea></label>' +
+        '<div class="import-source-actions">' +
+          '<button class="btn btn-small btn-secondary" id="importChooseFile" type="button">' + icon('file') + 'Choose file</button>' +
+          '<label class="field import-queue-pick"><span>Or use an existing handoff</span><select id="importQueued">' + queuedOptions + '</select></label>' +
+        '</div>' +
+        '<div class="import-url-row">' +
+          '<label class="field"><span>Load from URL</span><input id="importUrl" type="url" placeholder="https://example.com/plan.md" spellcheck="false"></label>' +
+          '<button class="btn btn-small btn-secondary" id="importUrlBtn" type="button">Load URL</button>' +
+        '</div>' +
+        '<div class="import-source-name"><label class="field"><span>Source name</span><input id="importSourceName" value="pasted.md" spellcheck="false"></label></div>' +
+        '<div class="import-options">' +
+          '<label class="field"><span>Detect as</span><select id="importMode">' + importModeOptions(state.mode) + '</select></label>' +
+          '<div class="switch-row compact import-switch"><div><strong>Include completed</strong><p>Allow [x] tasks to be added.</p></div>' +
+            '<label class="switch"><input type="checkbox" id="importIncludeCompleted"' + (state.includeCompleted ? ' checked' : '') + '><span></span></label></div>' +
+          '<div class="switch-row compact import-switch"><div><strong>Add enabled</strong><p>Uncheck to add the new handoffs paused.</p></div>' +
+            '<label class="switch"><input type="checkbox" id="importEnabled"' + (state.enabled ? ' checked' : '') + '><span></span></label></div>' +
+        '</div>' +
+        '<div class="import-preview-head">' +
+          '<button class="btn btn-primary" id="importPreviewBtn" type="button">Preview tasks</button>' +
+          '<div class="import-preview-side">' +
+            '<span class="muted" id="importPreviewHint">Nothing is written until you add tasks.</span>' +
+            '<button class="link-btn" id="importPromptBtn" type="button">Copy AI formatting prompt</button>' +
+          '</div>' +
+        '</div>' +
+        '<div id="importResults" aria-live="polite"></div>' +
+        '<input id="importFileInput" type="file" accept=".md,text/markdown" hidden>' +
+      '</div>',
+    footer:
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-primary" id="importAddSelected" type="button" disabled>Add selected</button>',
+    focus: 'first',
+    onMount(root) {
+      const content = $('#importContent', root);
+      const sourceName = $('#importSourceName', root);
+      const mode = $('#importMode', root);
+      const includeCompleted = $('#importIncludeCompleted', root);
+      const enabled = $('#importEnabled', root);
+      const previewButton = $('#importPreviewBtn', root);
+      const fileInput = $('#importFileInput', root);
+
+      const invalidate = () => {
+        state.generation += 1;
+        state.tasks = [];
+        state.selected.clear();
+        state.added.clear();
+        state.sourceHash = '';
+        state.previewHash = '';
+        state.detectedMode = '';
+        state.warnings = [];
+        state.emptyMessage = '';
+        renderImportResults(root, state);
+      };
+      const setSource = (text, name) => {
+        state.content = text;
+        state.sourceName = name || 'pasted.md';
+        content.value = text;
+        content.scrollTop = 0;
+        sourceName.value = state.sourceName;
+        invalidate();
+      };
+
+      content.addEventListener('input', () => {
+        state.content = content.value;
+        invalidate();
+      });
+      sourceName.addEventListener('input', () => {
+        state.sourceName = sourceName.value.trim() || 'pasted.md';
+      });
+      mode.addEventListener('change', () => {
+        state.mode = mode.value;
+        invalidate();
+      });
+      includeCompleted.addEventListener('change', () => {
+        state.includeCompleted = includeCompleted.checked;
+        state.tasks.forEach((task) => {
+          if (state.added.has(task.index)) return;
+          if (state.includeCompleted) state.selected.add(task.index);
+          else if (task.completed) state.selected.delete(task.index);
+        });
+        renderImportResults(root, state);
+      });
+      enabled.addEventListener('change', () => {
+        state.enabled = enabled.checked;
+      });
+
+      $('#importChooseFile', root).addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        fileInput.value = '';
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) {
+          toast('Markdown files are limited to 5 MB.', 'error');
+          return;
+        }
+        const generation = state.generation;
+        try {
+          const text = await file.text();
+          if (generation !== state.generation) return;
+          setSource(text, file.name);
+        } catch (error) {
+          toast('Could not read that file.', 'error');
+        }
+      });
+
+      $('#importQueued', root).addEventListener('change', async (event) => {
+        const filename = event.target.value;
+        if (!filename) return;
+        const generation = state.generation;
+        event.target.disabled = true;
+        try {
+          const data = await api('/api/files/' + encodeURIComponent(filename) + '/content');
+          if (generation !== state.generation) return;
+          setSource(data.content, filename);
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          event.target.disabled = false;
+        }
+      });
+
+      $('#importUrlBtn', root).addEventListener('click', async (event) => {
+        const url = $('#importUrl', root).value.trim();
+        if (!url) {
+          toast('Enter a URL first.', 'info');
+          return;
+        }
+        const button = event.currentTarget;
+        const generation = state.generation;
+        const importerId = state.importerId;
+        setPending(button, true, 'Loading…');
+        try {
+          const data = await api('/api/importers/' + encodeURIComponent(importerId) + '/fetch', {
+            method: 'POST',
+            body: { url },
+          });
+          if (generation !== state.generation || importerId !== state.importerId) return;
+          setSource(data.content, data.source_name);
+          toast('Loaded ' + data.source_name + '.', 'success');
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          setPending(button, false);
+        }
+      });
+
+      $('#importPromptBtn', root).addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(IMPORT_FORMAT_PROMPT);
+          toast('AI formatting prompt copied.', 'success');
+        } catch (error) {
+          toast('Could not copy the formatting prompt.', 'error');
+        }
+      });
+
+      const importerSelect = $('#importImporter', root);
+      if (importerSelect) {
+        importerSelect.addEventListener('change', () => {
+          state.importerId = importerSelect.value;
+          const descriptor = pluginById(state.importerId) || {};
+          const next = descriptor.config || {};
+          state.mode = modes.includes(next.mode) ? next.mode : 'auto';
+          state.includeCompleted = isOn(next.include_completed);
+          state.enabled = !isOn(next.add_disabled);
+          mode.value = state.mode;
+          includeCompleted.checked = state.includeCompleted;
+          enabled.checked = state.enabled;
+          invalidate();
+        });
+      }
+
+      previewButton.addEventListener('click', async () => {
+        const text = content.value;
+        if (!text.trim()) {
+          toast('Add some markdown first.', 'info');
+          return;
+        }
+        const generation = state.generation;
+        const importerId = state.importerId;
+        const requestedMode = mode.value;
+        setPending(previewButton, true, 'Previewing…');
+        try {
+          const data = await api('/api/importers/' + encodeURIComponent(importerId) + '/preview', {
+            method: 'POST',
+            body: {
+              content: text,
+              source_name: sourceName.value.trim() || 'pasted.md',
+              mode: requestedMode,
+            },
+          });
+          if (generation !== state.generation || importerId !== state.importerId) return;
+          state.content = text;
+          state.sourceName = data.source.name;
+          sourceName.value = state.sourceName;
+          state.sourceHash = data.source.hash;
+          state.previewHash = data.preview_hash || '';
+          state.tasks = data.tasks || [];
+          state.warnings = data.warnings || [];
+          state.mode = requestedMode;
+          state.detectedMode = data.mode || requestedMode;
+          state.selected = new Set(state.tasks
+            .filter((task) => !task.completed || state.includeCompleted)
+            .map((task) => task.index));
+          state.added.clear();
+          state.emptyMessage = state.tasks.length ? '' : 'No tasks found. Try a different detection mode, or choose “Whole document”.';
+          renderImportResults(root, state);
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          setPending(previewButton, false);
+        }
+      });
+
+      $('#importAddSelected', root).addEventListener('click', () => {
+        const indexes = state.tasks
+          .filter((task) => state.selected.has(task.index) && !state.added.has(task.index))
+          .filter((task) => !(task.completed && !state.includeCompleted))
+          .map((task) => task.index);
+        addImportTasks(root, state, indexes, true);
+      });
+
+      renderImportResults(root, state);
+    },
+  });
+}
+
 async function openPreview(filename) {
   try {
     const data = await api('/api/files/' + encodeURIComponent(filename) + '/content');
@@ -3086,6 +3589,9 @@ function bindStaticEvents() {
   $('#globalRunBtn').addEventListener('click', () => startRun(null));
   $('#globalStopBtn').addEventListener('click', stopRun);
   $('#newBtn').addEventListener('click', openNewHandoff);
+  $('#importTasksBtn').addEventListener('click', openTaskImport);
+  $('#queueImportBtn').addEventListener('click', openTaskImport);
+  $('#emptyImportBtn').addEventListener('click', openTaskImport);
   $('#stopBtn').addEventListener('click', stopRun);
   $('#rerunBtn').addEventListener('click', rerunLast);
   $('#runnerRetryBtn').addEventListener('click', retryFailed);

@@ -8,7 +8,7 @@ output.
 No accounts, no cloud service, no frontend build step — just Flask, SQLite, and
 a browser.
 
-**Current version:** 1.6.0 · **[Documentation](docs/README.md)**
+**Current version:** 1.7.0 · **[Documentation](docs/README.md)**
 
 ---
 
@@ -22,10 +22,12 @@ already ran, and having no record of what the model did.
 Handoff Runner keeps that workflow in one local window:
 
 - A **queue** of markdown files in a deliberate order.
+- **Task import**: turn a markdown plan or checklist into individual queue
+  items, with a preview before anything is written.
 - Multiple providers: a safe preview, OpenCode Go (bundled plugin), any custom
   CLI, a managed local llama.cpp server, or an existing local OpenAI-compatible
-  API. Providers and workflows are pluggable; the queue and safety model stay
-  core.
+  API. Providers, importers, and workflows are pluggable; the queue and safety
+  model stay core.
 - A **live runner** with steps, progress, a terminal, and stop/retry controls.
 - **History** with every run, per-file notes, full logs, export, and re-run.
 - Optional **backups** and **bubblewrap confinement** so agent changes are
@@ -64,6 +66,9 @@ flow safely with the **Preview (cat)** runner, which only prints each file.
 
 - Add `.md` files by dropping them anywhere on the page, choosing them from the
   file picker, or composing a new handoff in the app.
+- **Import tasks** from a markdown plan or checklist. The preview shows the
+  detected tasks, their source lines, and their sections; add one task or a
+  selection, and each task becomes its own handoff.
 - Drag rows to reorder, or use the up/down buttons. `Alt+↑` / `Alt+↓` also work
   from a focused row.
 - Each row shows the file title, size, edit age, and **last run** status. A
@@ -290,6 +295,40 @@ edit files, but the read-only guarantee is not enforced.
   still run. Remaining files are marked skipped.
 - The per-file timeout kills a stuck process (default 30 minutes; `0` disables).
 
+## Importing tasks
+
+Press **Import tasks** in the queue. Choose a `.md` file, paste markdown, load
+one of the queued handoffs, or fetch a public URL. The **Markdown Tasks**
+importer previews what it found:
+
+- checkboxes (`- [ ] Task`) win over numbered lists, which win over `##`
+  sections;
+- nested list items stay in the parent task's body;
+- completed `[x]` tasks are shown but skipped by default;
+- fenced code and YAML front matter are ignored during detection;
+- **Whole document** turns the source into one handoff instead.
+
+Nothing is written until you add tasks. Each selected task is saved as a new
+`.md` handoff with a source/line note, then appended to the queue. Imported
+handoffs are enabled by default; the importer settings can add them paused.
+Sources are limited to 5 MB / 20,000 lines.
+
+If an AI is reformatting a messy document for you, this short prompt works well:
+
+```text
+Reformat the document below as a markdown task list for Handoff Runner.
+Use one top-level checkbox per task, with a short imperative title:
+
+- [ ] Short task title
+  Relevant detail, constraints, and verification steps.
+
+Keep code fences and links intact. Do not nest checkboxes under checkboxes;
+put shared context under a heading above the list. Return only the markdown.
+
+--- DOCUMENT ---
+<paste the document here>
+```
+
 ## Runner and history
 
 - **Runner** shows the current file, a progress bar, elapsed time, a per-file
@@ -305,10 +344,12 @@ edit files, but the read-only guarantee is not enforced.
 
 ## Plugins
 
-Open **Plugins** in the top bar to see providers and workflows.
+Open **Plugins** in the top bar to see providers, importers, and workflows.
 
 - **Providers** run handoffs. Built-ins are locked on; bundled/installed plugins
   can be enabled or disabled.
+- **Importers** parse a document into queue tasks. **Markdown Tasks** is the
+  bundled importer; file writes and queue order remain core-owned.
 - **Workflows** run before/after handoffs. Plan-then-code is a bundled workflow;
   queue order remains core-owned.
 - External extensions live under `plugins/<id>/` with a `plugin.json` manifest.
@@ -318,8 +359,8 @@ Open **Plugins** in the top bar to see providers and workflows.
 - Plugins are trusted local Python code. There is no remote plugin marketplace
   or automatic install in this release.
 
-See [plugins.md](docs/plugins.md) for the provider/workflow contracts and a
-working example.
+See [plugins.md](docs/plugins.md) for the provider/importer/workflow contracts
+and working examples.
 
 ## Settings
 
@@ -387,10 +428,12 @@ sandbox.py      Path allowlist and bubblewrap confinement for runs
 backup.py       Pre-run working-directory snapshots
 store.py        SQLite: settings, queue, runs, items, logs
 runner.py       Core queue execution, streaming, cancellation, workflows
-plugin_api.py   Provider/workflow interfaces and execution contexts
+plugin_api.py   Provider/importer/workflow interfaces and execution contexts
 plugin_registry.py  Built-in + external extension discovery and config
+task_import.py  Core importer service: sources, rendering, file writes, queue sync
+file_names.py   Safe handoff filename helpers
 providers/      Built-in preview, CLI, local llama, and local API providers
-plugins/        Bundled OpenCode/plan-then-code and external extensions
+plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, and extensions
 opencode.py     OpenCode model discovery and command builder
 llamacpp.py     Managed llama-server lifecycle and chat streaming
 openai_api.py   Local API engine client (OpenAI-compatible servers)
@@ -417,6 +460,9 @@ GET    /api/plugins                   providers, workflows, configs, errors
 POST   /api/plugins/reload            rescan plugins/ manifests
 POST   /api/plugins/<id>/enable       enable or disable a plugin
 POST   /api/plugins/<id>/config       save plugin schema config
+POST   /api/importers/<id>/preview    preview tasks (read-only)
+POST   /api/importers/<id>/add        write selected tasks and sync queue
+POST   /api/importers/<id>/fetch      fetch a remote markdown URL
 GET    /api/system                    version, paths, backup usage, sandbox
 POST   /api/files                     create a handoff
 PUT    /api/files/<name>              overwrite a handoff
@@ -472,6 +518,9 @@ Repeatable pytest unit tests live in `tests/`:
 - **Plugins** — manifest validation (JSON shape, id pattern, api_version,
   kind, entry), duplicate ids, entry path traversal, and import failures
   (a bad plugin must never break discovery of the others).
+- **Task import** — checkbox/numbered/section detection, fenced code and front
+  matter, nested tasks, completed tasks, source hash checks, safe filenames,
+  queue sync, paused imports, and remote URL allow/block behaviour.
 - **Downloads** — resumable transfers against a local Range-capable HTTP
   server, SHA-256 verification (fresh and existing files), cancellation
   between chunks, retry behaviour, and safe archive extraction (path
@@ -480,12 +529,32 @@ Repeatable pytest unit tests live in `tests/`:
   generic CLI engine are promoted to `engine=opencode` with the
   plan-then-code workflow enabled, applied exactly once per database;
   fresh installs and other engines are left untouched.
-- **End-to-end (Preview run)** — Playwright drives headless Chromium
-  against the real Flask app, booted on a temp database and handoff
-  directory: it selects the Preview engine, runs the queue from the top
-  bar, and checks the streamed terminal output and the run recorded in
-  the database. These tests are marked `e2e` — run them with
-  `pytest -m e2e`, or skip them with `pytest -m "not e2e"`.
+- **End-to-end (runner)** — Playwright drives headless Chromium against
+  the real Flask app, booted on a temp database and handoff directory:
+  it selects the CLI engine, streams a live run into the terminal, stops
+  the run mid-flight (the active item is cancelled and the remainder
+  skipped), and retries failed runs until they succeed.
+- **End-to-end (history)** — opens a run's detail with lazily loaded
+  per-item logs, exports a run log through a real browser download and
+  checks its contents, deletes a run through the confirmation dialog,
+  and reports when a run has no failed step to jump to.
+- **End-to-end (settings and plugins)** — guards unsaved settings when a
+  run starts and when leaving the tab (save and discard both persist
+  correctly), toggles plugin enablement, saves a plugin's configuration
+  modal, and browses Hugging Face models with the network layer
+  monkeypatched so no real download ever starts.
+- **End-to-end (layout and theme)** — at a 390px phone viewport asserts
+  no horizontal overflow across all five tabs, that the New-handoff
+  modal fits, and that the appearance cycle (system → light → dark →
+  system) follows the OS color scheme in system mode and survives a
+  reload.
+- **End-to-end (Preview run)** — the original e2e: selects the Preview
+  engine, runs the queue from the top bar, and checks the streamed
+  terminal output and the run recorded in the database.
+
+These tests are marked `e2e` — run them with `pytest -m e2e`, or skip
+them with `pytest -m "not e2e"`. They need the `playwright` package and
+Chromium (`playwright install chromium`); without it they skip cleanly.
 
 The suite is self-contained: each test builds its own database and files in
 a temp directory and touches no project data.

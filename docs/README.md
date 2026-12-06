@@ -17,7 +17,7 @@ This documentation is organised by what you are trying to do.
 - **[Settings and safety](settings.md)** — every setting, backups, bubblewrap,
   `--auto`, and the System panel.
 - **[Keyboard shortcuts](keyboard-shortcuts.md)** — the full shortcut list.
-- **[Plugins and extension API](plugins.md)** — provider/workflow contracts, manifests, configuration, and security.
+- **[Plugins and extension API](plugins.md)** — provider/importer/workflow contracts, manifests, configuration, and security.
 
 ## Reference
 
@@ -43,7 +43,10 @@ The recent UI and engine pass added:
 - a Hugging Face GGUF browser with download, resume, checksum, and VRAM fit
   estimates;
 - a fourth **Local API** engine for existing OpenAI-compatible servers;
-- a modular provider/workflow registry with bundled OpenCode and Plan-then-code plugins;
+- a modular provider/importer/workflow registry with bundled OpenCode, Markdown
+  Tasks, and Plan-then-code plugins;
+- **Import tasks**: preview a markdown plan or checklist as individual queue
+  items, then add one or many, with optional URL loading;
 - a Plugins view for enable/config/status, with manifest-based external extensions;
 - lazy history item logs, per-run history deletion, `/api/system`, and
   `PUT /api/files/<name>`.

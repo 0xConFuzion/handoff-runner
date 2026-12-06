@@ -10,10 +10,12 @@ app.py          Flask routes, JSON API, SSE entry point, settings validation
 config.py       Filesystem paths, defaults, CLI/llama detection
 store.py        SQLite access: settings, queue, runs, items, logs
 runner.py       Core queue execution, subprocess lifecycle, cancellation
-plugin_api.py   Provider/workflow interfaces, contexts, and result types
+plugin_api.py   Provider/importer/workflow interfaces and result types
 plugin_registry.py  Built-in + external extension discovery/validation/config
+task_import.py  Importer sources, rendering, safe writes, queue sync
+file_names.py   Safe handoff filename helpers
 providers/      Preview, custom CLI, local llama.cpp, local API
-plugins/        Bundled OpenCode/plan-then-code and external extensions
+plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, extensions
 sandbox.py      Path allowlist and optional bubblewrap confinement
 backup.py       Pre-run working-directory snapshots
 opencode.py     OpenCode binary/model/auth discovery and command building
@@ -96,12 +98,46 @@ selected provider from the plugin registry, creates the `runs` and
 5. Marks the item and, when done, the run.
 6. Broadcasts SSE events.
 
-Providers and workflows are resolved through `plugin_registry.py`. Built-in
-providers always exist; bundled and external plugins are loaded from
+Providers, importers, and workflows are resolved through `plugin_registry.py`.
+Built-in providers always exist; bundled and external plugins are loaded from
 `plugins/*/plugin.json` and can be enabled or disabled in the Plugins view.
 
 Cancellation sets a stop event and terminates the active process. Stale running
 runs are marked failed on startup.
+
+## Task import
+
+Importers are a third extension point beside providers and workflows.
+
+```text
+Browser
+  │  POST /api/importers/<id>/preview  (read-only)
+  ▼
+app.py
+  │  source validation + size limits
+  ▼
+importer plugin
+  │  parse(text, filename, options) -> ParsedTask[]
+  ▼
+task_import.py
+  │  canonical handoff rendering + safe filenames
+  │  write one .md file per selected task
+  ▼
+Store.sync_queue()
+```
+
+The plugin is pure: it never touches the filesystem, network, or queue. The core
+owns source limits, filename sanitisation, unique naming, provenance notes, file
+writes, and queue sync. The browser preview receives only task metadata and a
+short excerpt; Add re-parses the original content and verifies both the source
+hash and a preview fingerprint that binds the importer, version, content, mode,
+and parser-affecting configuration.
+
+`POST /api/importers/<id>/fetch` resolves and validates a remote host once,
+pins the connection to that address, keeps the original host for HTTPS SNI and
+certificate validation, re-validates redirects, and blocks private, loopback,
+link-local, and reserved addresses unless the importer setting **Allow
+private-network URLs** is enabled.
 
 ## Engines
 
@@ -114,8 +150,8 @@ runs are marked failed on startup.
   lifecycle is managed by the app.
 - **OpenCode**: bundled provider plugin; command construction remains in
   `opencode.py`.
-- **Extensions**: external providers/workflows use the same interfaces and are
-  loaded from `plugins/`.
+- **Extensions**: external providers/importers/workflows use the same interfaces
+  and are loaded from `plugins/`.
 
 The engine-specific builders live in `opencode.py` and `llamacpp.py`; the
 orchestration is in `runner.py`.
@@ -180,7 +216,11 @@ ID appears.
 
 Repeatable pytest tests live in `tests/` (see the README's Testing
 section): SQLite migrations, queue, plugin discovery, downloads, settings
-migration, and a Playwright end-to-end Preview run. Run them with
+migration, and Playwright end-to-end tests covering the runner terminal
+(stop and retry-failed), the history panel (detail, lazy logs, export,
+delete), the settings dirty guard with plugin enablement and the mocked
+Hugging Face model browser, the mobile layout at 390px, the theme cycle
+and its persistence, and the original Preview run. Run them with
 `.venv/bin/pytest`; add `-m "not e2e"` to skip the browser tests.
 
 The automated suite is a safety net, not a substitute for a manual smoke

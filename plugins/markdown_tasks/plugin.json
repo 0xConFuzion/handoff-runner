@@ -1,0 +1,10 @@
+{
+  "id": "markdown-tasks",
+  "name": "Markdown Tasks",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "importer",
+  "entry": "plugin.py",
+  "description": "Split a markdown document into individual handoff tasks.",
+  "enabled_by_default": true
+}

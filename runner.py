@@ -277,9 +277,12 @@ class RunManager:
                 name=f"handoff-run-{run_id}",
                 daemon=True,
             )
-            self._thread.start()
 
+        # Publish the running state before the worker can emit log/item events.
+        # Otherwise a fast worker can log first and the client's status handler
+        # clears the terminal it just populated.
         self._broadcast("status", self._status_payload())
+        self._thread.start()
         return self.snapshot()
 
     def stop(self) -> bool:

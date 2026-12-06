@@ -1,13 +1,16 @@
 # Plugins and extension API
 
 Handoff Runner is a **modular monolith**. The core owns the queue, run lifecycle,
-history, logs, settings, backups, sandboxing, and the UI shell. Two extension
+history, logs, settings, backups, sandboxing, and the UI shell. Three extension
 points sit beside it:
 
 - **Providers** decide how a handoff reaches a model.
+- **Importers** decide how a document becomes individual queue tasks.
 - **Workflows** decide what happens around a handoff.
 
-The queue remains core-owned. A plugin cannot reorder the queue.
+The queue remains core-owned. A plugin cannot reorder the queue or write
+handoff files directly. Importers return task data; the core renders, names,
+writes, and syncs the files.
 
 ## Built-in providers
 
@@ -25,10 +28,11 @@ These are always enabled and cannot be removed.
 | ID | Kind | Default |
 | --- | --- | --- |
 | `opencode` | Provider | Enabled |
+| `markdown-tasks` | Importer | Enabled |
 | `plan-then-code` | Workflow | Follows the Workspace toggle |
 
-OpenCode and Plan-then-code live under `plugins/` and use the same interface as
-third-party extensions.
+OpenCode, Markdown Tasks, and Plan-then-code live under `plugins/` and use the
+same interface as third-party extensions.
 
 ## External plugin layout
 
@@ -97,6 +101,72 @@ plugin.<plugin-id>.<field-key>
 
 It is passed to the provider in `options["plugin_config"][<plugin-id>]`.
 
+### Importer manifest
+
+```json
+{
+  "id": "my-importer",
+  "name": "My Importer",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "importer",
+  "entry": "plugin.py",
+  "description": "Turns a document into queue tasks.",
+  "enabled_by_default": true
+}
+```
+
+### Importer module
+
+```python
+from plugin_api import BaseImporter, ParsedTask
+
+
+class MyImporter(BaseImporter):
+    id = "my-importer"
+    name = "My Importer"
+    version = "1.0.0"
+    description = "Turns a document into queue tasks."
+    config_schema = []
+
+    def parse(self, text, *, filename, options):
+        # Pure parsing only: no file writes, queue changes, or network calls.
+        return [
+            ParsedTask(
+                index=0,
+                title="First task",
+                body="Details for the first task.",
+                start_line=1,
+                end_line=3,
+                kind="heading",
+                completed=False,
+                section="Plan",
+            )
+        ]
+
+
+IMPORTER = MyImporter()
+```
+
+`ParsedTask` fields:
+
+| Field | Meaning |
+| --- | --- |
+| `index` | Zero-based task index; the core renumbers results |
+| `title` | Short task title used for the handoff heading and filename |
+| `body` | Markdown body for the generated handoff |
+| `start_line` / `end_line` | 1-based source line range shown in the preview |
+| `kind` | `checkbox`, `numbered`, `heading`, `document`, or a custom label |
+| `completed` | True for `[x]` tasks; completed tasks are skipped by default |
+| `section` | Optional parent section shown in the preview and provenance note |
+
+The core writes one file per selected task. A plugin cannot choose an absolute
+path or overwrite an existing handoff; the core sanitizes names and adds a
+numeric suffix when needed.
+
+The importer preview/add API is documented in [api.md](api.md). The bundled
+`markdown-tasks` plugin is a complete example.
+
 ### Workflow manifest
 
 ```json
@@ -146,7 +216,8 @@ At startup and on **Reload plugins**, the registry:
 - scans `plugins/*/plugin.json`;
 - validates the ID, API version, kind, manifest, and entry;
 - ensures the entry stays inside the plugin folder;
-- imports the module and requires `PROVIDER` or `WORKFLOW`;
+- imports the module and requires `PROVIDER`, `WORKFLOW`, or `IMPORTER`
+  according to the declared kind;
 - matches the object ID to the manifest ID;
 - reports broken plugins in the Plugins view without crashing the app.
 
@@ -167,14 +238,52 @@ Supported field types:
 | `secret` | Password input; value never returned by the API |
 | `path` | Text input for a path |
 
-Optional fields can set `"optional": true`. Secret values are stored in the
-local SQLite settings database and returned only as a `__set` flag.
+Optional fields can set `"optional": true`. A field can set `"default"` (for
+example `"default": "1"` or `"default": "auto"`); the Plugins UI and the
+plugin receive that value until the user saves an override. Secret values are
+stored in the local SQLite settings database and returned only as a `__set`
+flag.
 
 Providers may additionally implement:
 
 - `status(options)` — status object for UI/diagnostics.
 - `field_options(field, options)` — dynamic select/datalist values.
 - `action(action_id, options)` — provider-specific actions.
+
+## Formatting a source for the Markdown Tasks importer
+
+Any of these shapes works out of the box:
+
+```markdown
+- [ ] Short task title
+  Details, constraints, and verification.
+```
+
+```markdown
+## Phase one
+
+Context for the phase.
+
+## Phase two
+
+Context for the phase.
+```
+
+If an AI is cleaning up a messy document, give it this prompt:
+
+```text
+Reformat the document below as a markdown task list for Handoff Runner.
+Use one top-level checkbox per task, with a short imperative title:
+
+- [ ] Short task title
+  Relevant detail, constraints, and verification steps.
+
+Keep code fences and links intact. Do not nest checkboxes under checkboxes;
+put shared context under a heading above the list. Return only the markdown.
+
+--- DOCUMENT ---
+<paste the document here>
+```
 
 ## Security
 
@@ -183,4 +292,10 @@ Providers may additionally implement:
 - Entry paths cannot escape the plugin folder.
 - Secrets are redacted from API responses.
 - Broken or disabled providers fail with a clear run error.
+- Importer output is written only through the core into the handoff folder.
+- Remote URL loading resolves once, validates the address, and connects only
+  to that pinned IP (HTTPS keeps the original SNI/certificate host). It blocks
+  private, loopback, link-local, and reserved addresses by default. The importer
+  setting **Allow private-network URLs** is an explicit opt-in for trusted local
+  networks.
 - Plugin view never renders arbitrary plugin HTML; configuration is schema-driven.

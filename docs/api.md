@@ -19,7 +19,7 @@ Returns the complete initial screen state.
 
 ```json
 {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "files": [
     {
       "filename": "01-survey-repository.md",
@@ -63,7 +63,7 @@ latest item's `finished_at`; it is `null` when not computable.
 
 ```json
 {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "paths": {
     "base": "/path/to/app",
     "data": "/path/to/app/data",
@@ -82,8 +82,8 @@ latest item's `finished_at`; it is `null` when not computable.
 
 ### `GET /api/plugins`
 
-Returns provider/workflow descriptors with enabled/healthy state, config schema,
-and redacted config.
+Returns provider/importer/workflow descriptors with enabled/healthy state,
+config schema, and redacted config.
 
 ### `POST /api/plugins/reload`
 
@@ -111,6 +111,111 @@ and never returned in plaintext.
 ### `POST /api/plugins/<id>/action`
 
 Runs an optional provider action.
+
+## Importers
+
+Importer endpoints are available only when the plugin is healthy and enabled.
+`<id>` is the importer plugin ID, for example `markdown-tasks`.
+
+### `POST /api/importers/<id>/preview`
+
+Parses markdown and returns the tasks the importer found. This is read-only:
+nothing is written and the queue is unchanged.
+
+```json
+{
+  "content": "# Plan\n\n- [ ] First task\n  Details\n",
+  "source_name": "plan.md",
+  "mode": "auto"
+}
+```
+
+`mode` is optional: `auto`, `checkbox`, `numbered`, `sections`, or `document`.
+
+```json
+{
+  "source": {
+    "name": "plan.md",
+    "hash": "sha256...",
+    "bytes": 39,
+    "lines": 4
+  },
+  "mode": "checkbox",
+  "preview_hash": "sha256...",
+  "tasks": [
+    {
+      "index": 0,
+      "title": "First task",
+      "kind": "checkbox",
+      "completed": false,
+      "start_line": 3,
+      "end_line": 4,
+      "section": "Plan",
+      "excerpt": "Details"
+    }
+  ],
+  "completed": 0,
+  "warnings": []
+}
+```
+
+Returns `400` for empty/invalid content or an unknown mode, `413` for an
+oversized request/source, `403` for a disabled importer, and `404` for an
+unknown importer. Sources are limited to 5 MB / 20,000 lines.
+
+### `POST /api/importers/<id>/add`
+
+Re-parses the same content, verifies `source_hash`, writes one handoff per
+selected task, and returns the new queue.
+
+```json
+{
+  "content": "# Plan\n\n- [ ] First task\n  Details\n",
+  "source_name": "plan.md",
+  "source_hash": "sha256...",
+  "preview_hash": "sha256...",
+  "indexes": [0],
+  "mode": "auto",
+  "include_completed": false,
+  "enabled": true
+}
+```
+
+- `source_hash` and `preview_hash` must both come from the preview. A
+  mismatch, missing preview, changed mode/configuration, or changed source
+  returns `409`.
+- `enabled: false` adds the new handoffs paused.
+- Completed tasks require `include_completed: true`.
+- `enabled` and `include_completed` must be JSON booleans; indexes must be
+  whole numbers.
+- Invalid indexes and empty selections return `400`. Sources are limited to
+  5 MB / 20,000 lines.
+
+```json
+{
+  "added": [
+    { "filename": "plan-01-First-task.md", "title": "First task", "index": 0 }
+  ],
+  "files": []
+}
+```
+
+### `POST /api/importers/<id>/fetch`
+
+Fetches markdown over http/https and returns it to the browser so it can be
+reviewed and previewed locally.
+
+```json
+{ "url": "https://example.com/plan.md" }
+```
+
+Response: `{ "content": "...", "source_name": "plan.md", "hash": "...", "bytes": 123 }`
+
+The server resolves the host once, validates the address, and connects only to
+that pinned IP; HTTPS keeps the original SNI/certificate host. Private,
+loopback, link-local, and reserved addresses are blocked by default. Set
+**Allow private-network URLs** in the importer settings to opt in. Redirects
+are re-validated and the whole fetch has a time and size budget.
 
 ## Files
 

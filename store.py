@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -69,8 +70,10 @@ class Store:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        # Concurrent HTTP requests can all reconcile the queue at once.
-        self._queue_lock = threading.Lock()
+        # Concurrent HTTP requests can all reconcile the queue at once. A
+        # re-entrant lock lets an importer hold it across file publication and
+        # a nested sync_queue() call.
+        self._queue_lock = threading.RLock()
         self._init_schema()
 
     # -- plumbing ---------------------------------------------------------
@@ -130,19 +133,24 @@ class Store:
         return changes
 
     # -- queue ------------------------------------------------------------
+    @contextmanager
+    def queue_lock(self) -> Iterator[None]:
+        """Hold the queue reconciliation lock across a multi-step operation."""
+        with self._queue_lock:
+            yield
+
     def sync_queue(self, directory: str | Path) -> list[dict]:
         """Reconcile the queue with the .md files currently on disk."""
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
-        on_disk = sorted(
-            entry.name
-            for entry in directory.iterdir()
-            if entry.is_file() and entry.suffix.lower() == ".md"
-        )
-
-        conn = self.connect()
-        try:
-            with self._queue_lock:
+        with self._queue_lock:
+            on_disk = sorted(
+                entry.name
+                for entry in directory.iterdir()
+                if entry.is_file() and entry.suffix.lower() == ".md"
+            )
+            conn = self.connect()
+            try:
                 conn.execute("BEGIN IMMEDIATE")
                 existing = {
                     row["filename"]
@@ -162,18 +170,22 @@ class Store:
                             (name, max_position),
                         )
                 conn.commit()
-        finally:
-            conn.close()
-        return self.get_queue()
+            finally:
+                conn.close()
+            # Keep the snapshot and the returned rows in the same critical
+            # section so a concurrent importer cannot change enabled state in
+            # between reconciliation and the caller's read.
+            return self.get_queue()
 
     def get_queue(self) -> list[dict]:
-        conn = self.connect()
-        try:
-            rows = conn.execute(
-                "SELECT filename, position, enabled FROM queue ORDER BY position, filename"
-            ).fetchall()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                rows = conn.execute(
+                    "SELECT filename, position, enabled FROM queue ORDER BY position, filename"
+                ).fetchall()
+            finally:
+                conn.close()
         return [
             {
                 "filename": row["filename"],
@@ -184,51 +196,55 @@ class Store:
         ]
 
     def set_order(self, filenames: Iterable[str]) -> None:
-        conn = self.connect()
-        try:
-            known = {
-                row["filename"]
-                for row in conn.execute("SELECT filename FROM queue").fetchall()
-            }
-            ordered = [name for name in filenames if name in known]
-            # Keep anything the client forgot at the end rather than dropping it.
-            for name in sorted(known - set(ordered)):
-                ordered.append(name)
-            conn.executemany(
-                "UPDATE queue SET position = ? WHERE filename = ?",
-                [(index, name) for index, name in enumerate(ordered)],
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                known = {
+                    row["filename"]
+                    for row in conn.execute("SELECT filename FROM queue").fetchall()
+                }
+                ordered = [name for name in filenames if name in known]
+                # Keep anything the client forgot at the end rather than dropping it.
+                for name in sorted(known - set(ordered)):
+                    ordered.append(name)
+                conn.executemany(
+                    "UPDATE queue SET position = ? WHERE filename = ?",
+                    [(index, name) for index, name in enumerate(ordered)],
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def set_enabled(self, filename: str, enabled: bool) -> None:
-        conn = self.connect()
-        try:
-            conn.execute(
-                "UPDATE queue SET enabled = ? WHERE filename = ?",
-                (1 if enabled else 0, filename),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    "UPDATE queue SET enabled = ? WHERE filename = ?",
+                    (1 if enabled else 0, filename),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def remove_from_queue(self, filename: str) -> None:
-        conn = self.connect()
-        try:
-            conn.execute("DELETE FROM queue WHERE filename = ?", (filename,))
-            conn.commit()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute("DELETE FROM queue WHERE filename = ?", (filename,))
+                conn.commit()
+            finally:
+                conn.close()
 
     def enabled_filenames(self) -> list[str]:
-        conn = self.connect()
-        try:
-            rows = conn.execute(
-                "SELECT filename FROM queue WHERE enabled = 1 ORDER BY position, filename"
-            ).fetchall()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                rows = conn.execute(
+                    "SELECT filename FROM queue WHERE enabled = 1 ORDER BY position, filename"
+                ).fetchall()
+            finally:
+                conn.close()
         return [row["filename"] for row in rows]
 
     def latest_item_by_filename(self) -> dict[str, dict]:

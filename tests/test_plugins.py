@@ -56,6 +56,25 @@ def _workflow_entry(plugin_id: str) -> str:
     )
 
 
+def _importer_entry(plugin_id: str) -> str:
+    return (
+        "class I:\n"
+        f"    id = {plugin_id!r}\n"
+        '    name = "I"\n'
+        '    version = "1.0.0"\n'
+        '    description = ""\n'
+        "    config_schema = []\n"
+        "\n"
+        "    def validate(self, options):\n"
+        "        return None\n"
+        "\n"
+        "    def parse(self, text, *, filename, options):\n"
+        "        return []\n"
+        "\n"
+        "IMPORTER = I()\n"
+    )
+
+
 def _manifest(plugin_id: str, kind: str = "provider", entry: str = "plugin.py", **overrides) -> dict:
     data = {"id": plugin_id, "api_version": 1, "kind": kind, "entry": entry}
     data.update(overrides)
@@ -150,10 +169,12 @@ class TestManifestValidation:
             {"id": "wrong-api", "error": "unsupported plugin api_version (expected 1)"}
         ]
 
-    def test_kind_must_be_provider_or_workflow(self, plugins_dir):
+    def test_kind_must_be_provider_workflow_or_importer(self, plugins_dir):
         _write_plugin(plugins_dir, "bad-kind", manifest=_manifest("bad-kind", kind="engine"))
         reg = PluginRegistry(plugins_dir)
-        assert _errors(reg, "bad-kind") == [{"id": "bad-kind", "error": "kind must be provider or workflow"}]
+        assert _errors(reg, "bad-kind") == [
+            {"id": "bad-kind", "error": "kind must be provider, workflow, or importer"}
+        ]
 
     def test_id_colliding_with_builtin_is_rejected(self, plugins_dir):
         _write_plugin(
@@ -209,6 +230,16 @@ class TestManifestValidation:
         assert reg.workflow("flow") is not None
         assert _descriptor(reg, "flow")["kind"] == "workflow"
 
+    def test_valid_importer_plugin_loads(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "tasks",
+            manifest=_manifest("tasks", kind="importer"), entry=_importer_entry("tasks"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert reg.errors == []
+        assert reg.importer("tasks") is not None
+        assert _descriptor(reg, "tasks")["kind"] == "importer"
+
 
 # -- duplicate ids --------------------------------------------------------------
 class TestDuplicateIds:
@@ -238,6 +269,19 @@ class TestDuplicateIds:
         reg = PluginRegistry(plugins_dir)
         assert _errors(reg) == [{"id": "dup", "error": "duplicate plugin id"}]
         assert reg.workflow("dup") is None
+
+    def test_duplicate_importer_id_is_rejected(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "aaa",
+            manifest=_manifest("dup", kind="importer"), entry=_importer_entry("dup"),
+        )
+        _write_plugin(
+            plugins_dir, "zzz",
+            manifest=_manifest("dup", kind="importer"), entry=_importer_entry("dup"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg) == [{"id": "dup", "error": "duplicate plugin id"}]
+        assert reg.importer("dup") is not None
 
 
 # -- path traversal ---------------------------------------------------------------
@@ -333,6 +377,46 @@ class TestImportFailures:
         assert _errors(reg, "empty") == [
             {"id": "empty", "error": "plugin.py must export PROVIDER or WORKFLOW"}
         ]
+
+    def test_importer_entry_must_export_importer(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "empty-import",
+            manifest=_manifest("empty-import", kind="importer"),
+            entry="# nothing exported\n",
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg, "empty-import") == [
+            {
+                "id": "empty-import",
+                "error": "plugin.py must export IMPORTER for an importer plugin",
+            }
+        ]
+
+    def test_importer_is_not_registered_when_descriptor_build_fails(self, plugins_dir):
+        entry = (
+            "class I:\n"
+            "    id = 'broken-schema'\n"
+            '    name = "I"\n'
+            '    version = "1.0.0"\n'
+            '    description = ""\n'
+            "    config_schema = 5\n"
+            "\n"
+            "    def validate(self, options):\n"
+            "        return None\n"
+            "\n"
+            "    def parse(self, text, *, filename, options):\n"
+            "        return []\n"
+            "\n"
+            "IMPORTER = I()\n"
+        )
+        _write_plugin(
+            plugins_dir, "broken-schema",
+            manifest=_manifest("broken-schema", kind="importer"),
+            entry=entry,
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg, "broken-schema")
+        assert reg.importer("broken-schema") is None
 
     def test_bad_plugin_does_not_block_good_plugins(self, plugins_dir):
         _write_plugin(

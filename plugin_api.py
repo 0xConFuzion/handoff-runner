@@ -22,6 +22,20 @@ class WorkflowResult:
     error: str | None = None
 
 
+@dataclass
+class ParsedTask:
+    """One task discovered in a source document by an importer plugin."""
+
+    index: int
+    title: str
+    body: str
+    start_line: int
+    end_line: int
+    kind: str = "task"
+    completed: bool = False
+    section: str = ""
+
+
 class ProviderContext:
     """Everything a provider is allowed to know about one handoff execution."""
 
@@ -166,6 +180,24 @@ class Workflow(Protocol):
     ) -> WorkflowResult | None: ...
 
 
+class Importer(Protocol):
+    id: str
+    name: str
+    version: str
+    description: str
+    config_schema: list[dict[str, Any]]
+
+    def validate(self, options: dict[str, Any]) -> None: ...
+
+    def parse(
+        self,
+        text: str,
+        *,
+        filename: str,
+        options: dict[str, Any],
+    ) -> list[ParsedTask]: ...
+
+
 class BaseProvider:
     id = "base"
     name = "Base"
@@ -214,3 +246,30 @@ class BaseWorkflow:
         config: dict[str, Any],
     ) -> WorkflowResult | None:
         return None
+
+
+class BaseImporter:
+    """Parse a document into queue tasks.
+
+    Importers are intentionally pure: they only return :class:`ParsedTask`
+    objects. The core renders the handoff files, chooses safe filenames, writes
+    them, and updates the queue.
+    """
+
+    id = "base-importer"
+    name = "Base importer"
+    version = "1.0.0"
+    description = ""
+    config_schema: list[dict[str, Any]] = []
+
+    def validate(self, options: dict[str, Any]) -> None:
+        return
+
+    def parse(
+        self,
+        text: str,
+        *,
+        filename: str,
+        options: dict[str, Any],
+    ) -> list[ParsedTask]:
+        raise NotImplementedError

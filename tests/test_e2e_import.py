@@ -1,0 +1,92 @@
+"""End-to-end test for the task import preview and add flow."""
+from __future__ import annotations
+
+import sys
+import threading
+
+import pytest
+
+pytest.importorskip("playwright")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+pytestmark = pytest.mark.e2e
+
+SOURCE = """# Plan
+
+- [ ] First imported task
+  Details for the first task.
+- [ ] Second imported task
+  Details for the second task.
+"""
+
+
+@pytest.fixture()
+def app_server(tmp_path):
+    import config
+
+    config.DATA_DIR = tmp_path / "data"
+    config.DB_PATH = config.DATA_DIR / "app.db"
+    config.HANDOFFS_DIR = tmp_path / "handoffs"
+    config.MODELS_DIR = tmp_path / "models"
+    config.BACKUPS_DIR = config.DATA_DIR / "backups"
+    config.TOOLS_DIR = config.DATA_DIR / "tools"
+
+    sys.modules.pop("app", None)
+    import app as app_module  # noqa: E402
+
+    handoffs = config.HANDOFFS_DIR
+    handoffs.mkdir(parents=True, exist_ok=True)
+    app_module.store.set_settings(
+        {
+            "handoff_dir": str(handoffs),
+            "workdir": str(tmp_path),
+            "engine": "preview",
+        }
+    )
+
+    from werkzeug.serving import make_server
+
+    server = make_server("127.0.0.1", 0, app_module.app, threaded=True)
+    thread = threading.Thread(
+        target=server.serve_forever, daemon=True, name="hr-e2e-import-server"
+    )
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", handoffs
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        app_module.manager.shutdown()
+        sys.modules.pop("app", None)
+
+
+def test_import_preview_adds_selected_tasks(app_server):
+    base_url, handoffs = app_server
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        console_errors = []
+        page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+        page.goto(base_url, wait_until="networkidle")
+        page.locator("#importTasksBtn").click()
+        page.locator("#importContent").fill(SOURCE)
+        page.locator("#importSourceName").fill("plan.md")
+        page.locator("#importPreviewBtn").click()
+        page.locator(".import-task").first.wait_for(state="visible")
+        assert page.locator(".import-task").count() == 2
+        assert page.locator(".import-task-title").first.inner_text().startswith("First imported task")
+
+        # Add the first task on its own; the preview stays open and marks it.
+        page.locator('[data-import-add="0"]').click()
+        page.locator('.queue-item[data-filename="plan-01-First-imported-task.md"]').wait_for(state="visible")
+        assert page.locator(".import-task.is-added").count() == 1
+        assert page.locator('[data-import-add="0"]').is_disabled()
+
+        # Then add the remaining selection and close the modal.
+        page.locator("#importAddSelected").click()
+        page.locator('.queue-item[data-filename="plan-02-Second-imported-task.md"]').wait_for(state="visible")
+        assert (handoffs / "plan-01-First-imported-task.md").is_file()
+        assert (handoffs / "plan-02-Second-imported-task.md").is_file()
+        assert console_errors == []
+        browser.close()

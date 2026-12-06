@@ -79,6 +79,7 @@
           <p class="hero-sub" id="heroSub">Add markdown handoffs, arrange the queue, and watch every run stream live.</p>
         </div>
         <div class="hero-actions">
+          <button class="btn btn-secondary" id="importTasksBtn" data-icon="file">Import tasks</button>
           <button class="btn btn-secondary" id="newBtn" data-icon="plus">New handoff</button>
         </div>
       </section>
@@ -96,6 +97,7 @@
                 <input id="queueFilter" type="search" placeholder="Filter handoffs" aria-label="Filter handoffs" autocomplete="off">
               </label>
               <button class="icon-btn" id="rescanBtn" data-icon="refresh" title="Rescan folder" aria-label="Rescan folder"></button>
+              <button class="icon-btn" id="queueImportBtn" data-icon="file" title="Import tasks" aria-label="Import tasks"></button>
               <button class="icon-btn" id="queueUploadBtn" data-icon="plus" title="Add handoffs" aria-label="Add handoffs"></button>
             </div>
           </div>
@@ -108,6 +110,7 @@
             <p>Drop markdown files here, or compose one right in the app.</p>
             <div class="empty-actions">
               <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button">Choose files</button>
+              <button class="btn btn-secondary" id="emptyImportBtn" data-action="import" type="button">Import tasks</button>
               <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button">New handoff</button>
             </div>
           </div>
@@ -616,7 +619,7 @@
         <div>
           <p class="eyebrow">Extensions</p>
           <h1>Plugins</h1>
-          <p class="page-sub" id="pluginsSummary">Providers and workflows installed in this app.</p>
+          <p class="page-sub" id="pluginsSummary">Providers, importers, and workflows installed in this app.</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-small btn-secondary" id="pluginsFolderBtn" data-icon="folder" type="button">Plugins folder</button>
@@ -637,6 +640,16 @@
           </div>
         </div>
         <div class="plugin-list" id="pluginProviders"></div>
+      </section>
+
+      <section class="card plugins-card">
+        <div class="card-head">
+          <div>
+            <h2>Importers</h2>
+            <p class="muted">Turn documents into individual queue items. File writes and queue order stay core-owned.</p>
+          </div>
+        </div>
+        <div class="plugin-list" id="pluginImporters"></div>
       </section>
 
       <section class="card plugins-card">

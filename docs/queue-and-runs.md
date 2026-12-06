@@ -13,10 +13,24 @@ folder.
   dragging.
 - Use **Choose files** or the **+** button in the queue card.
 - Press **New handoff** to write one in the app.
+- Press **Import tasks** to turn a plan or checklist into individual handoffs.
 - Add files directly on disk and press **Rescan folder**.
 
 Uploaded files are copied into the handoff folder. If a name already exists, the
 server creates a unique `name (2).md` and reports the final name.
+
+### Importing tasks
+
+**Import tasks** previews the tasks in a markdown document before anything is
+written. Choose a file, paste markdown, load an existing handoff, or fetch a
+public URL. Checkboxes are detected first, then top-level numbered items, then
+`##` sections; the preview also lets you switch detection mode.
+
+Each selected task is written as its own handoff, in source order, and appended
+to the queue. The generated file includes its title, source document, task
+number, and source line range. Completed `[x]` tasks are skipped by default.
+Remote URL loading blocks private/local addresses unless **Allow private-network
+URLs** is enabled in the importer settings.
 
 ### Reordering
 

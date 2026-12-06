@@ -5,7 +5,6 @@ import argparse
 import atexit
 import json
 import queue
-import re
 import threading
 import time
 import webbrowser
@@ -14,10 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from werkzeug.exceptions import RequestEntityTooLarge
 
 import config
 import huggingface
+import task_import
 from downloads import DownloadCancelled
+from file_names import sanitize_filename, write_text_unique
 import llama_installer
 import opencode
 import openai_api
@@ -27,8 +29,10 @@ from llamacpp import LlamaError, scan_models
 from runner import RunManager, RunnerError
 from store import Store, iso_from_mtime
 
+MAX_REQUEST_BYTES = 32 * 1024 * 1024
 app = Flask(__name__)
 app.json.sort_keys = False
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 
 store = Store(config.DB_PATH)
 store.ensure_settings(config.default_settings())
@@ -153,31 +157,6 @@ def resolve_dir(value: str, *, create: bool = True) -> Path:
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def sanitize_filename(name: str) -> str:
-    name = Path(str(name or "")).name.strip()
-    name = re.sub(r"[^A-Za-z0-9 ._()-]+", "-", name)
-    name = re.sub(r"-{2,}", "-", name).strip(" .-")
-    if not name:
-        name = "handoff"
-    if not name.lower().endswith(".md"):
-        name += ".md"
-    stem = Path(name).stem[:80]
-    return stem + ".md"
-
-
-def unique_path(directory: Path, filename: str) -> Path:
-    candidate = directory / filename
-    if not candidate.exists():
-        return candidate
-    stem = Path(filename).stem
-    suffix = Path(filename).suffix or ".md"
-    for index in range(2, 1000):
-        candidate = directory / f"{stem} ({index}){suffix}"
-        if not candidate.exists():
-            return candidate
-    raise RuntimeError("Could not find a free filename.")
 
 
 def file_title(path: Path) -> str:
@@ -312,6 +291,11 @@ def error(message: str, status: int = 400):
     return jsonify({"error": message}), status
 
 
+@app.errorhandler(413)
+def request_too_large(_exc):
+    return error("Request body is too large.", 413)
+
+
 # -- pages ----------------------------------------------------------------
 @app.get("/")
 def index():
@@ -377,14 +361,9 @@ def api_create_file():
         return error("Handoffs are limited to 5 MB.")
 
     directory = resolve_dir(raw_settings()["handoff_dir"])
-    path = unique_path(directory, filename)
     try:
-        sandbox.ensure_inside(path, directory, label="Handoff")
-    except sandbox.AccessError as exc:
-        return error(str(exc))
-    try:
-        path.write_text(content, encoding="utf-8")
-    except OSError as exc:
+        path = write_text_unique(directory, filename, content)
+    except (OSError, RuntimeError) as exc:
         return error(f"Could not save the file: {exc}")
 
     return jsonify(
@@ -997,6 +976,165 @@ def api_plugin_action(plugin_id: str):
     except Exception as exc:  # noqa: BLE001
         return error(str(exc))
     return jsonify({"result": result})
+
+
+# -- task importers --------------------------------------------------------
+def _enabled_importer(plugin_id: str):
+    descriptor = next(
+        (
+            item
+            for item in registry.descriptors
+            if item.get("id") == plugin_id and item.get("kind") == "importer"
+        ),
+        None,
+    )
+    if descriptor is None or not descriptor.get("healthy"):
+        return None, error("Importer plugin not found.", 404)
+    importer = registry.importer(plugin_id)
+    if importer is None:
+        return None, error("Importer plugin not found.", 404)
+    if not registry.is_enabled(plugin_id, raw_settings()):
+        return None, error("Importer plugin is disabled.", 403)
+    return importer, None
+
+
+def _importer_config(plugin_id: str) -> dict[str, Any]:
+    return registry.config_for(plugin_id, raw_settings())
+
+
+def _importer_json() -> dict[str, Any]:
+    if (
+        request.content_length is not None
+        and request.content_length > MAX_REQUEST_BYTES
+    ):
+        raise task_import.TaskImportTooLarge("Request body is too large.")
+    try:
+        data = request.get_json(silent=True) or {}
+    except RequestEntityTooLarge as exc:
+        raise task_import.TaskImportTooLarge("Request body is too large.") from exc
+    if not isinstance(data, dict):
+        raise task_import.TaskImportError("Expected a JSON object.")
+    return data
+
+
+def _optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
+    value = data.get(key)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise task_import.TaskImportError(f"{key} must be true or false.")
+    return value
+
+
+@app.post("/api/importers/<plugin_id>/preview")
+def api_importer_preview(plugin_id: str):
+    importer, problem = _enabled_importer(plugin_id)
+    if problem:
+        return problem
+    try:
+        data = _importer_json()
+        mode = task_import.validate_mode(data.get("mode"))
+        source = task_import.source_from_payload(data)
+        result = task_import.preview(
+            importer,
+            _importer_config(plugin_id),
+            source,
+            mode=mode,
+        )
+    except task_import.TaskImportError as exc:
+        return error(str(exc), exc.status)
+    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+        app.logger.exception("Importer preview failed")
+        return error("The import preview failed. Check the server log.", 500)
+    return jsonify(result)
+
+
+@app.post("/api/importers/<plugin_id>/add")
+def api_importer_add(plugin_id: str):
+    importer, problem = _enabled_importer(plugin_id)
+    if problem:
+        return problem
+    try:
+        data = _importer_json()
+        config = _importer_config(plugin_id)
+        include_completed = _optional_bool(
+            data,
+            "include_completed",
+            task_import.truthy(config.get("include_completed")),
+        )
+        enabled = _optional_bool(
+            data,
+            "enabled",
+            not task_import.truthy(config.get("add_disabled")),
+        )
+        mode = task_import.validate_mode(data.get("mode"))
+        source_hash = data.get("source_hash")
+        preview_hash = data.get("preview_hash")
+        if source_hash is not None and not isinstance(source_hash, str):
+            raise task_import.TaskImportError("source_hash must be text.")
+        if preview_hash is not None and not isinstance(preview_hash, str):
+            raise task_import.TaskImportError("preview_hash must be text.")
+        source = task_import.source_from_payload(data)
+        added = task_import.add(
+            importer,
+            config,
+            store,
+            resolve_dir(raw_settings()["handoff_dir"]),
+            source,
+            indexes=data.get("indexes") or [],
+            source_hash=source_hash or "",
+            preview_hash=preview_hash or "",
+            mode=mode,
+            enabled=enabled,
+            include_completed=include_completed,
+        )
+    except task_import.TaskImportError as exc:
+        return error(str(exc), exc.status)
+    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+        app.logger.exception("Importer add failed")
+        return error("The import failed. Check the server log.", 500)
+    try:
+        files = queue_payload()
+    except Exception:  # noqa: BLE001 - files are committed; do not imply they are not
+        app.logger.exception("Queue refresh after import failed")
+        return jsonify(
+            {
+                "added": added,
+                "files": None,
+                "warning": "Tasks were added, but the queue could not be refreshed.",
+            }
+        )
+    return jsonify({"added": added, "files": files})
+
+
+@app.post("/api/importers/<plugin_id>/fetch")
+def api_importer_fetch(plugin_id: str):
+    importer, problem = _enabled_importer(plugin_id)
+    if problem:
+        return problem
+    try:
+        data = _importer_json()
+        config = _importer_config(plugin_id)
+        url = data.get("url")
+        if not isinstance(url, str):
+            raise task_import.TaskImportError("URL must be text.")
+        source = task_import.fetch_url(
+            url,
+            allow_private=task_import.truthy(config.get("allow_private_urls")),
+        )
+    except task_import.TaskImportError as exc:
+        return error(str(exc), exc.status)
+    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+        app.logger.exception("Importer URL fetch failed")
+        return error("The URL could not be loaded. Check the server log.", 500)
+    return jsonify(
+        {
+            "content": source.text,
+            "source_name": source.name,
+            "hash": source.hash,
+            "bytes": source.bytes,
+        }
+    )
 
 
 # -- llama.cpp installer ---------------------------------------------------

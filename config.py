@@ -14,7 +14,7 @@ TOOLS_DIR = DATA_DIR / "tools"
 DB_PATH = DATA_DIR / "app.db"
 
 APP_NAME = "Handoff Runner"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 # Known autonomous coding CLIs, in order of preference.
 CLI_PRESETS = [
