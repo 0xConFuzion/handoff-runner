@@ -467,7 +467,10 @@ class RunManager:
         """Persist and broadcast one structured tool line."""
         text = str(event.get("text") or "")
         if text:
-            self._log(item_id, text, "tool")
+            stream = str(event.get("stream") or "tool")
+            if stream == "system":
+                stream = "tool"
+            self._log(item_id, text, stream)
         payload = dict(event)
         payload["item_id"] = item_id
         self._broadcast("tool", payload)

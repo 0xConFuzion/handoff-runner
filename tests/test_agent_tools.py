@@ -355,3 +355,53 @@ def test_execute_accepts_dict_and_parsed_call(workdir: Path) -> None:
     parsed = tool.validate(ToolCall("c", "read_file", '{"path":"a.txt"}'))
     assert tool.execute(parsed).ok
     assert tool.run_tool("read_file", {"path": "a.txt"}).ok
+
+
+def test_execute_emits_start_and_result(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("one\ntwo\n", encoding="utf-8")
+    events = []
+    executor = ToolExecutor(
+        tmp_path,
+        options={"live_output_detail": "normal", "sandbox_runs": False},
+        on_tool_event=events.append,
+    )
+    result = executor.execute(
+        ToolCall(id="c1", name="read_file", arguments=json.dumps({"path": "a.txt"}))
+    )
+    assert result.ok
+    assert [e["kind"] for e in events] == ["tool_start", "tool_result"]
+    assert events[0]["text"].startswith("→ read_file")
+    assert events[1]["text"].startswith("← read · 2 lines")
+
+
+def test_quiet_hides_read_only_tools(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x\n", encoding="utf-8")
+    events = []
+    executor = ToolExecutor(
+        tmp_path,
+        options={"live_output_detail": "quiet", "sandbox_runs": False},
+        on_tool_event=events.append,
+    )
+    executor.execute(
+        ToolCall(id="c1", name="read_file", arguments=json.dumps({"path": "a.txt"}))
+    )
+    assert events == []
+
+
+def test_write_emits_single_start_and_result(tmp_path: Path) -> None:
+    events = []
+    executor = ToolExecutor(
+        tmp_path,
+        options={"live_output_detail": "normal", "sandbox_runs": False},
+        on_tool_event=events.append,
+    )
+    executor.execute(
+        ToolCall(
+            id="c1",
+            name="write_file",
+            arguments=json.dumps({"path": "out.txt", "content": "hi"}),
+        )
+    )
+    kinds = [e["kind"] for e in events]
+    assert kinds == ["tool_start", "tool_result"]
+    assert (tmp_path / "out.txt").read_text(encoding="utf-8") == "hi"

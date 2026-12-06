@@ -38,6 +38,22 @@ def _final_turn(text: str) -> list[dict]:
     return [delta(content=text)]
 
 
+def _read_turn(path: str) -> list[dict]:
+    return [
+        delta(
+            tool_calls=[
+                fragment(
+                    0,
+                    call_id="call_1",
+                    name="read_file",
+                    arguments=json.dumps({"path": path}),
+                )
+            ],
+            finish_reason="tool_calls",
+        )
+    ]
+
+
 def _context(
     server: MockOpenAIServer,
     workdir: Path,
@@ -133,6 +149,33 @@ def test_read_only_pass_denies_writes(workspace) -> None:
     assert not (workdir / "out.txt").exists()
     assert result.status == "failed"
     assert "unknown tools" in (result.note or "")
+
+
+def test_read_only_read_emits_tool_events(workspace) -> None:
+    workdir, handoff = workspace
+    with MockOpenAIServer(
+        [
+            _read_turn("task.md"),
+            _final_turn("Read the handoff."),
+        ],
+        mode="sse",
+    ) as server:
+        events: list[dict] = []
+        ctx = _context(server, workdir, handoff, read_only=True, events=events)
+        result = LocalApiProvider().run(ctx)
+
+    assert result.status == "success"
+    starts = [
+        event
+        for event in events
+        if event["kind"] == "tool_start" and event.get("name") == "read_file"
+    ]
+    results = [
+        event
+        for event in events
+        if event["kind"] == "tool_result" and event.get("name") == "read_file"
+    ]
+    assert starts and results
 
 
 def test_auto_safe_approval_asks_for_run_command_even_when_read_only(workspace) -> None:

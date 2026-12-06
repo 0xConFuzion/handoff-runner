@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable
 
 from handoff_runner import sandbox
 from handoff_runner.agent.chat import ToolCall
+from handoff_runner.visibility import detail_level
 
 MAX_READ_BYTES = 200 * 1024
 MAX_WRITE_BYTES = 1_000_000
@@ -470,6 +471,14 @@ class ToolExecutor:
     sandbox helper with a process-group kill and a hard timeout.
     """
 
+    _RESULT_VERBS = {
+        "read_file": "read",
+        "list_dir": "listed",
+        "search_files": "searched",
+        "write_file": "wrote",
+        "edit_file": "edited",
+    }
+
     def __init__(
         self,
         workdir: str | Path,
@@ -492,6 +501,7 @@ class ToolExecutor:
         self.handoff_dir = Path(handoff_dir).expanduser() if handoff_dir else None
         self.read_only = bool(read_only)
         self.options = dict(options or {})
+        self.detail = detail_level(self.options)
         self._process_runner = process_runner
         self.stop_event = stop_event
         self._log = log or (lambda _text, _stream="stdout": None)
@@ -573,9 +583,21 @@ class ToolExecutor:
             parsed = call
             if self.read_only and parsed.name in {"write_file", "edit_file"}:
                 text = f"{parsed.name} is not available in read-only mode."
+                self._emit(
+                    "tool_result",
+                    f"← denied · {parsed.name} · read-only pass",
+                    stream="tool",
+                    name=parsed.name,
+                )
                 return ToolResult(False, text, metadata={"error": text})
 
         if self._stopped():
+            self._emit(
+                "tool_result",
+                f"← cancelled · {parsed.name}",
+                stream="tool",
+                name=parsed.name,
+            )
             return ToolResult(
                 False,
                 "Stopped by user",
@@ -592,24 +614,41 @@ class ToolExecutor:
         }.get(parsed.name)
         if handler is None:  # pragma: no cover - validate() prevents this
             return ToolResult(False, f"Unknown tool: {parsed.name}")
+        show = self.detail != "quiet" or parsed.mutating
+        if show:
+            self._emit(
+                "tool_start",
+                f"→ {parsed.name} · {self._call_summary(parsed)}",
+                name=parsed.name,
+            )
+        started = time.monotonic()
         try:
-            return handler(**parsed.arguments)
+            result = handler(**parsed.arguments)
         except ToolCallError as exc:
-            return ToolResult(False, str(exc), metadata={"error": str(exc)})
+            result = ToolResult(False, str(exc), metadata={"error": str(exc)})
         except sandbox.AccessError as exc:
-            return ToolResult(False, str(exc), metadata={"error": str(exc)})
+            result = ToolResult(False, str(exc), metadata={"error": str(exc)})
         except OSError as exc:
-            return ToolResult(
+            result = ToolResult(
                 False,
                 f"{parsed.name} failed: {exc}",
                 metadata={"error": str(exc)},
             )
         except Exception as exc:  # noqa: BLE001 - a tool must never kill the loop
-            return ToolResult(
+            result = ToolResult(
                 False,
                 f"{parsed.name} failed: {exc}",
                 metadata={"error": str(exc)},
             )
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        if show:
+            self._emit(
+                "tool_result",
+                f"← {self._result_summary(parsed, result, elapsed_ms)}",
+                stream="tool" if result.ok else "error",
+                name=parsed.name,
+            )
+        return result
 
     # Convenience aliases for callers that think in tool names.
     def run_tool(
@@ -640,6 +679,57 @@ class ToolExecutor:
             self.on_tool_event(event)
         else:
             self._log(text, stream)
+
+    @staticmethod
+    def _call_summary(parsed: ParsedToolCall) -> str:
+        args = parsed.arguments
+        if parsed.name == "run_command":
+            return _short(str(args.get("command") or ""), 160)
+        if parsed.name == "read_file":
+            path = str(args.get("path") or "")
+            start, end = args.get("start_line"), args.get("end_line")
+            if start is not None or end is not None:
+                return f"{path}:{start if start is not None else 1}-{end if end is not None else '…'}"
+            return path
+        if parsed.name == "search_files":
+            query = json.dumps(str(args.get("query") or ""), ensure_ascii=False)
+            glob = str(args.get("glob") or "")
+            return f"{query} · {glob}" if glob else query
+        if parsed.name == "list_dir":
+            return str(args.get("path") or ".")
+        return str(args.get("path") or "")
+
+    @classmethod
+    def _result_summary(
+        cls, parsed: ParsedToolCall, result: ToolResult, elapsed_ms: int
+    ) -> str:
+        meta = result.metadata or {}
+        if result.cancelled:
+            return "cancelled"
+        if not result.ok:
+            detail = str(meta.get("error") or _first_line(result.text) or "failed")
+            return f"error · {_short(detail, 140)}"
+        parts: list[str] = []
+        verb = cls._RESULT_VERBS.get(parsed.name)
+        if verb:
+            parts.append(verb)
+        if meta.get("exit_code") is not None:
+            parts.append(f"exit {meta['exit_code']}")
+        if meta.get("lines") is not None:
+            parts.append(f"{meta['lines']} lines")
+        if meta.get("entries") is not None:
+            parts.append(f"{meta['entries']} entries")
+        if meta.get("matches") is not None:
+            parts.append(f"{meta['matches']} matches")
+        if meta.get("scanned"):
+            parts.append(f"{meta['scanned']} files scanned")
+        byte_count = meta.get("bytes", result.bytes)
+        if byte_count is not None:
+            parts.append(_format_bytes(int(byte_count)))
+        if meta.get("truncated"):
+            parts.append("truncated")
+        parts.append(_format_duration(elapsed_ms))
+        return " · ".join(part for part in parts if part)
 
     def _raw_path(self, raw: Any) -> Path:
         if not isinstance(raw, str):
@@ -751,7 +841,11 @@ class ToolExecutor:
             True,
             result,
             bytes=size,
-            metadata={"path": str(target), "truncated": truncated},
+            metadata={
+                "path": str(target),
+                "lines": len(lines),
+                "truncated": truncated,
+            },
         )
 
     def _list_dir(self, path: str) -> ToolResult:
@@ -789,7 +883,11 @@ class ToolExecutor:
             True,
             text,
             bytes=sum(size for _name, size, _kind in entries),
-            metadata={"path": str(target), "truncated": truncated},
+            metadata={
+                "path": str(target),
+                "entries": len(entries),
+                "truncated": truncated,
+            },
         )
 
     def _search_files(self, query: str, glob: str | None = None) -> ToolResult:
@@ -872,19 +970,6 @@ class ToolExecutor:
         existed = target.exists()
         self._atomic_write(target, content)
         relative = _relative_label(target, self.workdir)
-        self._emit(
-            "tool_start",
-            f"→ write_file · {relative}",
-            name="write_file",
-            path=relative,
-        )
-        self._emit(
-            "tool_result",
-            f"← wrote {_format_bytes(len(data))}",
-            name="write_file",
-            path=relative,
-            bytes=len(data),
-        )
         return ToolResult(
             True,
             f"Wrote {len(data)} bytes to {relative}.",
@@ -929,19 +1014,14 @@ class ToolExecutor:
         self._atomic_write(target, updated)
         relative = _relative_label(target, self.workdir)
         diff = _unified_diff(text, updated, relative)
-        self._emit(
-            "tool_start",
-            f"→ edit_file · {relative}",
-            name="edit_file",
-            path=relative,
-        )
-        for line in diff.splitlines():
-            self._emit(
-                "tool_diff",
-                line,
-                name="edit_file",
-                path=relative,
-            )
+        if self.detail != "quiet":
+            for line in diff.splitlines():
+                self._emit(
+                    "tool_diff",
+                    line,
+                    name="edit_file",
+                    path=relative,
+                )
         return ToolResult(
             True,
             f"Edited {relative} ({len(old_text)} → {len(new_text)} chars).",
@@ -1005,12 +1085,6 @@ class ToolExecutor:
 
         capture: list[str] = []
         started = time.monotonic()
-        self._emit(
-            "tool_start",
-            f"→ run_command · {command}",
-            name="run_command",
-            command=command,
-        )
         try:
             outcome = self._call_process_runner(
                 command=command,
@@ -1019,13 +1093,6 @@ class ToolExecutor:
             )
         except Exception as exc:  # noqa: BLE001 - report, never crash the loop
             elapsed = int((time.monotonic() - started) * 1000)
-            self._emit(
-                "tool_result",
-                f"← error · {exc}",
-                stream="error",
-                name="run_command",
-                command=command,
-            )
             return ToolResult(
                 False,
                 f"Could not run command: {exc}",
@@ -1055,12 +1122,6 @@ class ToolExecutor:
         cancelled = status == "cancelled" or self._stopped()
         if cancelled:
             text = note or "Stopped by user"
-            self._emit(
-                "tool_result",
-                f"← cancelled · {elapsed / 1000:.1f} s",
-                name="run_command",
-                command=command,
-            )
             return ToolResult(
                 False,
                 text,
@@ -1077,25 +1138,8 @@ class ToolExecutor:
         ok = status == "success"
         if ok:
             text = output or "(no output)"
-            self._emit(
-                "tool_result",
-                f"← exit {exit_code if exit_code is not None else 0} · "
-                f"{elapsed / 1000:.1f} s",
-                name="run_command",
-                command=command,
-                exit_code=exit_code,
-            )
         else:
             text = _join_note_and_output(note, output, exit_code)
-            self._emit(
-                "tool_result",
-                f"← exit {exit_code if exit_code is not None else '?'} · "
-                f"{elapsed / 1000:.1f} s",
-                stream="error",
-                name="run_command",
-                command=command,
-                exit_code=exit_code,
-            )
         return ToolResult(
             ok,
             text,
@@ -1330,6 +1374,19 @@ def _join_note_and_output(
     if output:
         parts.append(output)
     return "\n".join(parts) if parts else "Command failed."
+
+
+def _short(text: str, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _first_line(text: str) -> str:
+    return str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+
+
+def _format_duration(ms: int) -> str:
+    return f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
 
 
 def _format_bytes(value: int) -> str:
