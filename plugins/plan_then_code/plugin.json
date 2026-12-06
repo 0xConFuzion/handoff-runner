@@ -6,6 +6,6 @@
   "kind": "workflow",
   "entry": "plugin.py",
   "description": "Run a read-only planning pass, save the generated handoff, then execute it.",
-  "enabled_by_default": true,
+  "enabled_by_default": false,
   "hooks": ["before_item"]
 }

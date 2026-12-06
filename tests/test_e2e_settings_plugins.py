@@ -2,12 +2,16 @@
 the Plugins tab (workflow toggle, plugin settings modal), and the Hugging
 Face model browser with the network layer fully mocked.
 
-(a) Dirty guard — the real settings form on the stock app:
+(a) Dirty guard — the unsaved-settings dialogs:
     * starting a run with unsaved changes offers "Run with saved"; the run
-      proceeds with the saved configuration and the dirty values stay on
+      proceeds with the saved configuration, switches straight to the
+      runner tab without a second dialog, and the dirty values stay on
       screen, unpersisted;
     * leaving the tab offers save/discard, each persisted (or reverted)
-      correctly.
+      correctly;
+    * a provider's "Configure in Plugins" button (temp app variant, which
+      has an external provider) raises the guard instead of silently
+      opening its modal on top of it.
 (b) Plugins — the temp app variant whose plugin dir adds an echo-tool
     provider with a ``config_schema`` (no bundled plugin has one, so the
     Configure modal needs it):
@@ -25,28 +29,12 @@ from __future__ import annotations
 import pytest
 
 import huggingface as hf
+from conftest import wait_for_terminal
 
 pytestmark = pytest.mark.e2e
 
 DIRTY_TIMEOUT = "900"
 GREETING = "hello e2e"
-
-
-def _wait_text(page, selector: str, text: str, timeout: int = 30_000) -> None:
-    """Wait until ``selector``'s textContent contains ``text``.
-
-    Unlike ``innerText``, ``textContent`` is populated even for elements in
-    ``display: none`` panels, so this can wait on the runner terminal while
-    the page stays on another tab.
-    """
-    page.wait_for_function(
-        "(text) => {"
-        f" const el = document.querySelector('{selector}');"
-        " return !!el && el.textContent.includes(text);"
-        "}",
-        arg=text,
-        timeout=timeout,
-    )
 
 
 # -- (a) unsaved-settings guard ----------------------------------------------
@@ -77,19 +65,14 @@ def test_dirty_run_dialog_runs_with_saved(e2e_page):
     assert page.locator("#modalTitle").inner_text() == "Unsaved settings"
     page.click("#runWithSavedBtn")
 
-    # The run starts with the saved settings, then startRun() wants to move
-    # to the runner tab; the dirty-tab guard reopens the dialog for the tab
-    # switch, so dismiss it and stay on Settings.
-    page.wait_for_selector("#saveAndLeaveBtn")
-    page.click("#modalRoot button[data-close]")
-
-    # The runner panel is display:none here, so wait on textContent, not the
-    # innerText-based terminal helper.
-    page.wait_for_selector("#runPill.is-success", state="attached")
-    _wait_text(page, "#terminal", "▶ d.md")
-    page.wait_for_function(
-        "document.querySelector('#runEngine').textContent === 'Preview'"
-    )
+    # The run starts with the saved settings and switches straight to the
+    # runner tab — startRun() knows the dirty dialog was already answered,
+    # so no second "Unsaved settings" dialog may appear.
+    page.wait_for_selector("#modalRoot .modal", state="detached")
+    page.wait_for_selector("#tabRunner.is-active")
+    page.wait_for_selector("#runPill.is-success")
+    wait_for_terminal(page, "▶ d.md")
+    assert page.locator("#runEngine").inner_text() == "Preview"
 
     # The dirty value is still on screen and was never persisted.
     assert page.locator("[name=per_file_timeout]").input_value() == DIRTY_TIMEOUT
@@ -97,6 +80,18 @@ def test_dirty_run_dialog_runs_with_saved(e2e_page):
     last = app.store.last_run()
     assert last["status"] == "success"
     assert last["engine"] == "preview"
+
+    # The dirty state was preserved, not consumed by the tab switch: back in
+    # Settings the unsaved value is still on screen, and leaving Settings
+    # again raises the guard.
+    page.click("#tabSettings")
+    page.wait_for_selector("#tabSettings.is-active")
+    assert page.locator("[name=per_file_timeout]").input_value() == DIRTY_TIMEOUT
+    page.click("#tabQueue")
+    page.wait_for_selector("#saveAndLeaveBtn")
+    assert page.locator("#modalTitle").inner_text() == "Unsaved settings"
+    page.click("#modalRoot .modal-close")
+    page.wait_for_selector("#modalRoot .modal", state="detached")
 
 
 def test_dirty_tab_switch_save_and_discard(e2e_page):
@@ -138,6 +133,46 @@ def test_dirty_tab_switch_save_and_discard(e2e_page):
     page.wait_for_function(
         "document.querySelector('[name=llama_port]').value === '9999'"
     )
+
+
+def test_configure_button_keeps_dirty_guard(e2e_page_temp):
+    page, app = e2e_page_temp.page, e2e_page_temp.app
+
+    # "Configure in Plugins" lives on the external provider's engine panel;
+    # the temp app's echo-tool is the only non-bundled provider, so seed its
+    # engine to make the panel visible.
+    app.store.set_settings({"engine": "echo-tool"})
+    page.goto(e2e_page_temp.base)
+    page.click("#tabSettings")
+    page.wait_for_function(
+        "document.querySelector('[name=llama_port]') !== null &&"
+        " document.querySelector('[name=llama_port]').value === '8090'"
+    )
+    page.fill("[name=per_file_timeout]", DIRTY_TIMEOUT)
+    assert page.locator("#discardBtn").is_enabled()  # form is dirty
+
+    # While dirty, Configure must raise the guard dialog and must NOT open
+    # the plugin config modal on top of it (the modal would replace the
+    # dialog and silently defeat the guard).
+    page.click('[data-plugin-configure="echo-tool"]')
+    page.wait_for_selector("#saveAndLeaveBtn")
+    assert page.locator("#modalTitle").inner_text() == "Unsaved settings"
+    page.wait_for_timeout(250)  # longer than the 100 ms config-modal delay
+    assert page.locator("#pluginConfigSave").count() == 0
+    page.click("#modalRoot .modal-close")
+    page.wait_for_selector("#modalRoot .modal", state="detached")
+    assert page.locator("#tabSettings").evaluate(
+        "el => el.classList.contains('is-active')"
+    )
+
+    # After saving, the same click switches tabs and opens the config modal.
+    page.click("#saveBtn")
+    page.wait_for_function(
+        "document.querySelector('#saveState').textContent === 'All changes saved'"
+    )
+    page.click('[data-plugin-configure="echo-tool"]')
+    page.wait_for_selector("#tabPlugins.is-active")
+    page.wait_for_selector("#pluginConfigSave")
 
 
 # -- (b) plugins --------------------------------------------------------------

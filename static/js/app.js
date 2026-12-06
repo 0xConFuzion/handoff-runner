@@ -854,7 +854,14 @@ async function startRun(filenames, options = {}) {
         rebuildTerminal(snapshot.logs);
       }
     }
-    setTab('runner');
+    // skipDirty means the user already answered the unsaved-settings dialog
+    // ("Run with saved" or "Save & run"), so the tab switch must not raise a
+    // second one. applyTab is the guard-free implementation.
+    if (options.skipDirty) {
+      applyTab('runner');
+    } else {
+      setTab('runner');
+    }
     announce('Run started.');
   } catch (error) {
     toast(error.message, 'error');
@@ -3745,8 +3752,14 @@ function bindStaticEvents() {
   $('.engine-panels').addEventListener('click', (event) => {
     const button = event.target.closest('[data-plugin-configure]');
     if (button) {
+      // If the unsaved-settings guard cancels the tab switch, do not open the
+      // config modal: it would replace the guard dialog and silently defeat
+      // it. The user can click Configure again after saving or discarding.
+      const willSwitch = !(S.settingsDirty && S.tab === 'settings');
       setTab('plugins');
-      setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+      if (willSwitch) {
+        setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+      }
     }
   });
   $('#cliPresets').addEventListener('click', (event) => {
