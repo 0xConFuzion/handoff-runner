@@ -105,11 +105,48 @@ and existing llama.cpp servers.
 | Per-file timeout | Seconds before a stuck process is killed; `0` disables |
 | Stop on failure | Stop the queue after a failed item |
 | Plan first, then code | Run a read-only planning pass first |
+| Max tool steps | Local engines: tool-call steps per handoff (1–200, default 25) |
+| Tool approval | Local engines: `auto_safe` (default), `always`, or `never` |
 | Back up before each handoff | Snapshot the workdir before every item |
 | Confine agents to the working directory | Use bubblewrap |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
+
+### Local tool loop
+
+The Local API and Local llama.cpp engines execute the handoff through a bounded
+agent loop. The model can call these tools:
+
+- `read_file`, `list_dir`, `search_files` — read-only access inside the working
+  directory (and the handoff folder).
+- `write_file`, `edit_file` — atomic writes confined to the working directory.
+  The handoff folder is read-only.
+- `run_command` — a shell command in the working directory, using the same
+  sandbox and per-file timeout as the queue.
+
+`tool_approval_mode` controls prompts:
+
+| Mode | Behaviour |
+| --- | --- |
+| `auto_safe` (default) | Reads run automatically; writes and commands ask first |
+| `always` | Every tool call asks first |
+| `never` | No prompts — the model can write and run commands unattended |
+
+When a tool needs approval, the Runner shows a banner with the tool name, the
+pretty-printed arguments or command, and three actions: **Allow**, **Allow for
+this run**, and **Deny**. **Allow for this run** switches the active run to
+no-prompt mode in memory only; it never changes the saved setting. A denial is
+returned to the model as `Denied by user.`; if no later tool succeeds, the item
+fails with `tool call denied`.
+
+The plan-then-code planning pass runs with `read_only=True`: `write_file` and
+`edit_file` are rejected, and commands run under the sandbox's read-only mode.
+`run_command` still honours `auto_safe`, so a planning model that asks to run a
+command prompts before anything executes.
+
+`never` is the highest-risk setting. It gets the same amber warning treatment as
+OpenCode auto-approve, and should only be used on handoffs you trust.
 
 ### Sandbox status
 

@@ -5,7 +5,8 @@ from pathlib import Path
 
 from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
 from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
-from handoff_runner.providers.common import LineEmitter
+from handoff_runner.providers.agent_runner import run_agent_loop
+from handoff_runner.providers.chat_clients import LlamaChatClient
 
 
 class LocalLlamaProvider(BaseProvider):
@@ -63,31 +64,17 @@ class LocalLlamaProvider(BaseProvider):
             return ProviderResult("failed", None, str(exc))
         if ctx.stop_event.is_set():
             return ProviderResult("cancelled", None, "Stopped by user")
-        try:
-            content = ctx.read_handoff()
-        except OSError as exc:
-            return ProviderResult("failed", None, f"Could not read handoff: {exc}")
         ctx.log("Model ready — sending handoff.", "system")
-        emitter = LineEmitter(ctx.log, capture)
-        try:
-            ctx.llama.chat_stream(
-                content,
-                system_prompt=system_prompt or str(ctx.options.get("local_system_prompt") or ""),
-                temperature=float(ctx.options.get("local_temperature") or 0.3),
-                max_tokens=int(ctx.options.get("local_max_tokens") or 0),
-                stop_event=ctx.stop_event,
-                on_chunk=emitter.feed,
-            )
-        except LlamaCancelled:
-            emitter.finish()
-            return ProviderResult("cancelled", None, "Stopped by user")
-        except LlamaError as exc:
-            emitter.finish()
-            ctx.log(str(exc), "error")
-            return ProviderResult("failed", None, str(exc))
-        except Exception as exc:  # noqa: BLE001
-            emitter.finish()
-            ctx.log(f"Local model error: {exc}", "error")
-            return ProviderResult("failed", None, f"Local model error: {exc}")
-        emitter.finish()
-        return ProviderResult("success", 0)
+        client = LlamaChatClient(
+            ctx.llama,
+            temperature=float(ctx.options.get("local_temperature") or 0.3),
+            max_tokens=int(ctx.options.get("local_max_tokens") or 0),
+        )
+        return run_agent_loop(
+            ctx,
+            client,
+            system_prompt=system_prompt
+            or str(ctx.options.get("local_system_prompt") or ""),
+            capture=capture,
+            read_only=read_only or ctx.read_only,
+        )

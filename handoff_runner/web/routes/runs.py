@@ -64,6 +64,26 @@ def api_run_stop():
     return jsonify(deps.manager.snapshot())
 
 
+@bp.post("/api/run/approval")
+def api_run_approval():
+    if not request.is_json:
+        return helpers.error("Expected Content-Type: application/json.", 415)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return helpers.error("Expected a JSON object.")
+    approval_id = data.get("id")
+    decision = data.get("decision")
+    if not isinstance(approval_id, str) or not approval_id.strip():
+        return helpers.error("id is required.")
+    if decision not in {"allow", "allow_all_run", "deny"}:
+        return helpers.error(
+            "decision must be one of: allow, allow_all_run, deny."
+        )
+    if not deps.manager.decide_approval(approval_id, decision):
+        return helpers.error("No matching approval request.", 409)
+    return jsonify(deps.manager.snapshot())
+
+
 @bp.get("/api/run/stream")
 def api_run_stream():
     subscription = deps.manager.subscribe()

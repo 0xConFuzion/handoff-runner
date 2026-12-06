@@ -69,6 +69,15 @@ def api_settings_save():
     if "engine" in updated and not deps.registry.provider(updated["engine"]):
         return helpers.error("Unknown engine.")
 
+    if "tool_approval_mode" in updated and updated["tool_approval_mode"] not in {
+        "auto_safe",
+        "always",
+        "never",
+    }:
+        return helpers.error(
+            "tool_approval_mode must be one of: auto_safe, always, never."
+        )
+
     if "handoff_dir" in updated:
         try:
             updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))

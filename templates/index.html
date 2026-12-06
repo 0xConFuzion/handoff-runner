@@ -164,6 +164,22 @@
         </div>
       </div>
 
+      <section class="card approval-banner" id="approvalBanner" hidden aria-live="assertive">
+        <div class="approval-head">
+          <span class="status-dot is-warning" aria-hidden="true"></span>
+          <div>
+            <strong id="approvalTitle">Approval needed</strong>
+            <p class="muted" id="approvalSub">The local model wants to use a tool.</p>
+          </div>
+        </div>
+        <pre class="approval-args" id="approvalArgs"></pre>
+        <div class="approval-actions">
+          <button class="btn btn-danger btn-small" id="approvalDenyBtn" type="button">Deny</button>
+          <button class="btn btn-secondary btn-small" id="approvalRunBtn" type="button">Allow for this run</button>
+          <button class="btn btn-primary btn-small" id="approvalAllowBtn" type="button">Allow</button>
+        </div>
+      </section>
+
       <div class="grid runner-grid">
         <section class="card run-card">
           <div class="run-head">
@@ -557,6 +573,26 @@
               <p class="muted">Run a read-only planning session, save the result as a new handoff, then execute that handoff.</p>
             </div>
             <label class="switch"><input type="checkbox" name="plan_then_code" aria-label="Plan first, then code"><span></span></label>
+          </div>
+
+          <div class="field-grid two">
+            <label class="field">
+              <span>Max tool steps <em>local engines</em></span>
+              <input name="local_max_steps" type="number" min="1" max="200" step="1">
+              <small class="field-hint">1–200 steps per handoff.</small>
+            </label>
+            <label class="field">
+              <span>Tool approval <em>local engines</em></span>
+              <select name="tool_approval_mode">
+                <option value="auto_safe">Ask before writes &amp; commands</option>
+                <option value="always">Ask before every tool</option>
+                <option value="never">Never ask (unsafe)</option>
+              </select>
+            </label>
+          </div>
+          <div class="safety-note is-warning" id="approvalSafetyNote" hidden>
+            <span data-icon="alert" aria-hidden="true"></span>
+            <span>Tool approval is off. The local model can write files and run commands without asking.</span>
           </div>
 
           <div class="switch-row">

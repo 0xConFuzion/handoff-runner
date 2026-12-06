@@ -204,10 +204,31 @@ The server is managed by the app:
 
 Advanced fields are folded under **Advanced model options** in Settings.
 
+### Tool loop
+
+Local models execute handoffs through the bounded agent loop. The default tool
+set is `read_file`, `list_dir`, `search_files`, `write_file`, `edit_file`, and
+`run_command`. Paths are confined to the working directory, writes are atomic,
+and commands use the same process supervisor and sandbox as queue runs.
+
+- `local_max_steps` (default 25, range 1–200) caps tool-call steps.
+- `tool_approval_mode` is `auto_safe` by default (reads automatic, writes and
+  commands ask), `always` (every tool asks), or `never` (unattended).
+- Approvals appear in the Runner as **Allow**, **Allow for this run**, and
+  **Deny**. **Allow for this run** is in-memory only.
+- Tool activity is logged with `→ tool · target` / `← result` lines.
+
+Servers that support native OpenAI tool calls stream `delta.tool_calls`.
+Servers that reject `tools` are retried once without them, and common textual
+formats (Qwen, Hermes, Mistral, Llama) are parsed. See
+[Settings and safety](settings.md#local-tool-loop).
+
 ### Plan-then-code
 
 The local engine uses the same planning prompt. The model is asked to work
-read-only and to return a complete markdown handoff. Bubblewrap confinement, if
+read-only and to return a complete markdown handoff. The planning pass uses a
+read-only tool executor: `write_file` and `edit_file` are rejected, and
+`run_command` still honours the approval mode. Bubblewrap confinement, if
 enabled and available, provides the hard read-only guarantee; otherwise the
 prompt is advisory.
 
@@ -228,3 +249,12 @@ an OpenAI-compatible API.
 
 The runner posts to `{base}/v1/chat/completions`, streams SSE or NDJSON output,
 and cancels through the same Stop control as the other engines.
+
+### Tool loop
+
+This engine uses the same bounded tool loop, tool set, limits, and approval
+banner as the managed llama.cpp engine. See
+[Tool loop](engines.md#tool-loop) above and
+[Settings and safety](settings.md#local-tool-loop). Native tool calls work best
+with LM Studio, vLLM, Ollama `/v1`, and llama.cpp servers that run with
+`--jinja` and a tool-capable chat template.

@@ -49,7 +49,7 @@ put shared context under a heading above the list. Return only the markdown.
 
 const S = {
   files: [],
-  runner: { state: 'idle', run: null, current_item_id: null },
+  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null },
   settings: {},
   detected: [],
   llama: {},
@@ -847,7 +847,11 @@ async function startRun(filenames, options = {}) {
     // terminal from it: live log events are newer than this snapshot.
     const stale = current && snapshot.run && (
       current.id > snapshot.run.id ||
-      (current.id === snapshot.run.id && S.runner.state === 'idle' && snapshot.state === 'running')
+      (current.id === snapshot.run.id && S.runner.state === 'idle' && snapshot.state === 'running') ||
+      // SSE already delivered live state for this run (including a pending
+      // approval); the POST response was captured before the worker started
+      // and must not regress it.
+      (current.id === snapshot.run.id && (S.runner.state === 'running' || S.runner.state === 'stopping'))
     );
     if (!stale) {
       applyRunnerSnapshot(snapshot, false);
@@ -974,10 +978,71 @@ function renderRunner() {
   }
 
   renderRunItems(run);
+  renderApproval();
   renderLlama();
   renderHero();
   updateElapsed();
   updateDocumentTitle();
+}
+
+function renderApproval() {
+  const banner = $('#approvalBanner');
+  if (!banner) return;
+  const pending = S.runner.pending_approval;
+  if (!pending) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  const tool = pending.tool_name || 'tool';
+  const title = $('#approvalTitle');
+  const sub = $('#approvalSub');
+  const args = pending.arguments && typeof pending.arguments === 'object' ? pending.arguments : {};
+  if (title) title.textContent = 'Approval needed · ' + tool;
+  if (sub) {
+    sub.textContent = pending.summary
+      ? 'Requested: ' + pending.summary
+      : 'The local model wants to use a tool that can change the workspace.';
+  }
+  let detail = '';
+  if (tool === 'run_command') {
+    detail = String(args.command || pending.summary || '');
+  } else if (tool === 'write_file') {
+    detail = 'Path: ' + String(args.path || '') + '\n\n' + String(args.content || '');
+  } else if (tool === 'edit_file') {
+    detail = 'Path: ' + String(args.path || '') +
+      '\n\n--- old ---\n' + String(args.old_text || '') +
+      '\n\n+++ new +++\n' + String(args.new_text || '');
+  } else {
+    try { detail = JSON.stringify(args, null, 2); } catch (error) { detail = String(args); }
+  }
+  if (detail.length > 8000) detail = detail.slice(0, 8000) + '\n…';
+  const pre = $('#approvalArgs');
+  if (pre) pre.textContent = detail;
+  ['#approvalAllowBtn', '#approvalRunBtn', '#approvalDenyBtn'].forEach((selector) => {
+    const button = $(selector);
+    if (button) button.disabled = false;
+  });
+}
+
+async function decideApproval(decision) {
+  const pending = S.runner.pending_approval;
+  if (!pending) return;
+  const buttons = ['#approvalAllowBtn', '#approvalRunBtn', '#approvalDenyBtn']
+    .map((selector) => $(selector))
+    .filter(Boolean);
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    const data = await api('/api/run/approval', {
+      method: 'POST',
+      body: { id: pending.id, decision },
+    });
+    S.runner.pending_approval = data.pending_approval || null;
+    renderApproval();
+  } catch (error) {
+    toast(error.message, 'error');
+    buttons.forEach((button) => { button.disabled = false; });
+  }
 }
 
 function renderRunItems(run) {
@@ -1048,7 +1113,13 @@ function updateElapsed() {
 /* -- terminal ------------------------------------------------------------ */
 function makeLogLine(entry) {
   const line = document.createElement('div');
-  line.className = 'log-line log-' + (entry.stream || 'stdout');
+  const stream = entry.stream || 'stdout';
+  line.className = 'log-line log-' + stream;
+  if (stream === 'tool') {
+    const text = String(entry.text || '');
+    if (text.startsWith('→')) line.classList.add('log-tool-start');
+    else if (text.startsWith('←')) line.classList.add('log-tool-result');
+  }
   const timestamp = document.createElement('span');
   timestamp.className = 'log-time';
   timestamp.textContent = clock(entry.ts);
@@ -1256,7 +1327,12 @@ function connectEvents() {
     const data = JSON.parse(event.data);
     const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
     const previousRunId = S.runner.run ? S.runner.run.id : null;
-    S.runner = { state: data.state, run: data.run, current_item_id: data.current_item_id };
+    S.runner = {
+      state: data.state,
+      run: data.run,
+      current_item_id: data.current_item_id,
+      pending_approval: data.pending_approval || null,
+    };
     if (data.state === 'running' && data.run && data.run.id !== previousRunId) {
       rebuildTerminal([]);
       S.lastActiveItemId = null;
@@ -1289,6 +1365,17 @@ function connectEvents() {
 
   source.addEventListener('log', (event) => appendLog(JSON.parse(event.data)));
 
+  source.addEventListener('approval', (event) => {
+    const data = JSON.parse(event.data);
+    S.runner.pending_approval = data || null;
+    renderApproval();
+  });
+
+  source.addEventListener('tool', (event) => {
+    const data = JSON.parse(event.data);
+    if (data && data.item_id != null) S.runner.tool_item_id = data.item_id;
+  });
+
   source.addEventListener('run', (event) => {
     const data = JSON.parse(event.data);
     applyRunFinished(data.run);
@@ -1317,7 +1404,12 @@ function connectEvents() {
 
 function applyRunnerSnapshot(data, rebuild) {
   const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
-  S.runner = { state: data.state, run: data.run, current_item_id: data.current_item_id };
+  S.runner = {
+    state: data.state,
+    run: data.run,
+    current_item_id: data.current_item_id,
+    pending_approval: data.pending_approval || null,
+  };
   if (rebuild) rebuildTerminal(data.logs || []);
   renderRunner();
   renderHero();
@@ -1335,6 +1427,7 @@ function applyRunFinished(run) {
   S.runner.run = run;
   S.runner.state = 'idle';
   S.runner.current_item_id = null;
+  S.runner.pending_approval = null;
   renderRunner();
   renderHero();
   renderQueue();
@@ -1731,6 +1824,10 @@ function renderSettingsSafety() {
   const plan = form.elements.plan_then_code;
   const planField = $('#planAgentField');
   if (planField) planField.hidden = !(plan && plan.checked);
+
+  const approval = form.elements.tool_approval_mode;
+  const approvalNote = $('#approvalSafetyNote');
+  if (approvalNote) approvalNote.hidden = !(approval && approval.value === 'never');
 
   const sandboxNote = $('#sandboxNote');
   if (sandboxNote) {
@@ -3797,6 +3894,9 @@ function bindStaticEvents() {
   $('#queueImportBtn').addEventListener('click', openTaskImport);
   $('#emptyImportBtn').addEventListener('click', openTaskImport);
   $('#stopBtn').addEventListener('click', stopRun);
+  $('#approvalAllowBtn').addEventListener('click', () => decideApproval('allow'));
+  $('#approvalRunBtn').addEventListener('click', () => decideApproval('allow_all_run'));
+  $('#approvalDenyBtn').addEventListener('click', () => decideApproval('deny'));
   $('#rerunBtn').addEventListener('click', rerunLast);
   $('#runnerRetryBtn').addEventListener('click', retryFailed);
   $('#runnerHistoryBtn').addEventListener('click', () => setTab('history'));
@@ -4394,7 +4494,7 @@ async function refreshState() {
   try {
     const data = await api('/api/state');
     S.files = data.files || [];
-    S.runner = data.runner || { state: 'idle', run: null, current_item_id: null };
+    S.runner = data.runner || { state: 'idle', run: null, current_item_id: null, pending_approval: null };
     S.settings = data.settings || {};
     S.detected = data.detected || [];
     S.llama = data.llama || {};

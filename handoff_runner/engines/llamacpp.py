@@ -16,6 +16,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
+from handoff_runner.agent.chat import ChatResult, StreamAssembler
 from handoff_runner.store import now_iso
 
 ANSI_RE = re.compile(
@@ -345,68 +346,136 @@ class LlamaServer:
     # -- inference --------------------------------------------------------
     def chat_stream(
         self,
-        content: str,
+        content: str = "",
         *,
         system_prompt: str = "",
         temperature: float = 0.3,
         max_tokens: int = 4096,
         stop_event: threading.Event | None = None,
-        on_chunk: Callable[[str], None],
-    ) -> None:
+        on_chunk: Callable[[str], None] | None = None,
+        messages: list[dict[str, Any]] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+        timeout: float = 3600,
+    ) -> ChatResult:
         with self._lock:
             if self._state != "running" or not self._port:
                 raise LlamaError("The local model is not running.")
             port = self._port
 
-        messages = []
-        if system_prompt.strip():
-            messages.append({"role": "system", "content": system_prompt.strip()})
-        messages.append({"role": "user", "content": content})
+        if messages is None:
+            payload_messages: list[dict[str, Any]] = []
+            if system_prompt.strip():
+                payload_messages.append(
+                    {"role": "system", "content": system_prompt.strip()}
+                )
+            payload_messages.append({"role": "user", "content": content})
+        else:
+            payload_messages = [dict(message) for message in messages]
 
         payload: dict[str, Any] = {
             "model": "handoff-local",
-            "messages": messages,
+            "messages": payload_messages,
             "stream": True,
             "temperature": float(temperature),
         }
         if max_tokens and max_tokens > 0:
             payload["max_tokens"] = int(max_tokens)
+        tools_sent = bool(tools)
+        if tools_sent:
+            payload["tools"] = list(tools or [])
+            payload["tool_choice"] = tool_choice or "auto"
 
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{port}/v1/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream",
-            },
-            method="POST",
-        )
+        def send() -> Any:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream",
+                },
+                method="POST",
+            )
+            return urllib.request.urlopen(request, timeout=timeout)
 
+        tools_unsupported = False
         try:
-            with urllib.request.urlopen(request, timeout=3600) as response:
-                for raw in response:
+            response = send()
+        except urllib.error.HTTPError as exc:
+            if tools_sent and exc.code == 400:
+                try:
+                    exc.read()
+                except Exception:  # noqa: BLE001 - retry is the point
+                    pass
+                payload.pop("tools", None)
+                payload.pop("tool_choice", None)
+                tools_unsupported = True
+                try:
+                    response = send()
+                except urllib.error.HTTPError as retry_exc:
+                    body = retry_exc.read().decode("utf-8", "replace")[:600]
+                    raise LlamaError(
+                        f"llama-server returned HTTP {retry_exc.code}: {body}"
+                    ) from retry_exc
+                except (urllib.error.URLError, TimeoutError, OSError) as retry_exc:
+                    raise LlamaError(
+                        f"Lost connection to llama-server: {retry_exc}"
+                    ) from retry_exc
+            else:
+                body = exc.read().decode("utf-8", "replace")[:600]
+                raise LlamaError(
+                    f"llama-server returned HTTP {exc.code}: {body}"
+                ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if stop_event is not None and stop_event.is_set():
+                raise LlamaCancelled("Stopped by user") from exc
+            raise LlamaError(f"Lost connection to llama-server: {exc}") from exc
+
+        assembler = StreamAssembler()
+        try:
+            with response:
+                content_type = ""
+                headers = getattr(response, "headers", None)
+                if headers is not None:
+                    content_type = str(headers.get("Content-Type") or "")
+                json_body = (
+                    "application/json" in content_type
+                    and "event-stream" not in content_type
+                    and "ndjson" not in content_type
+                )
+                if json_body:
+                    body = response.read().decode("utf-8", "replace")
                     if stop_event is not None and stop_event.is_set():
                         raise LlamaCancelled("Stopped by user")
-                    line = raw.decode("utf-8", "replace").strip()
-                    if not line or line.startswith(":"):
-                        continue
-                    if not line.startswith("data:"):
-                        continue
-                    chunk = line[5:].strip()
-                    if chunk == "[DONE]":
-                        break
                     try:
-                        event = json.loads(chunk)
+                        event = json.loads(body)
                     except json.JSONDecodeError:
-                        continue
-                    choices = event.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    text = delta.get("content") or ""
-                    if text:
-                        on_chunk(text)
+                        for line in body.splitlines():
+                            self._consume_stream_line(
+                                assembler, line, stop_event, on_chunk
+                            )
+                    else:
+                        piece = assembler.consume(event)
+                        if piece and on_chunk is not None:
+                            on_chunk(piece)
+                else:
+                    for raw in response:
+                        if stop_event is not None and stop_event.is_set():
+                            raise LlamaCancelled("Stopped by user")
+                        self._consume_stream_line(
+                            assembler,
+                            raw.decode("utf-8", "replace"),
+                            stop_event,
+                            on_chunk,
+                        )
+            if stop_event is not None and stop_event.is_set():
+                raise LlamaCancelled("Stopped by user")
+            result = assembler.result()
+            result.tools_unsupported = tools_unsupported
+            return result
         except LlamaCancelled:
+            raise
+        except LlamaError:
             raise
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:600]
@@ -415,6 +484,32 @@ class LlamaServer:
             if stop_event is not None and stop_event.is_set():
                 raise LlamaCancelled("Stopped by user") from exc
             raise LlamaError(f"Lost connection to llama-server: {exc}") from exc
+
+    @staticmethod
+    def _consume_stream_line(
+        assembler: StreamAssembler,
+        line: str,
+        stop_event: threading.Event | None,
+        on_chunk: Callable[[str], None] | None,
+    ) -> None:
+        if stop_event is not None and stop_event.is_set():
+            raise LlamaCancelled("Stopped by user")
+        line = line.strip()
+        if not line or line.startswith(":"):
+            return
+        if line.startswith("data:"):
+            chunk = line[5:].strip()
+        else:
+            chunk = line
+        if chunk == "[DONE]":
+            return
+        try:
+            event = json.loads(chunk)
+        except json.JSONDecodeError:
+            return
+        piece = assembler.consume(event)
+        if piece and on_chunk is not None:
+            on_chunk(piece)
 
     @staticmethod
     def _health(url: str) -> bool:

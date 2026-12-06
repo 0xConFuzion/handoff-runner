@@ -122,6 +122,12 @@ class RunManager:
         self._log_lock = threading.Lock()
         self._log_buffer: list[tuple[int, int | None, str, str, str]] = []
         self._last_log_flush = time.monotonic()
+        self._approval_lock = threading.Lock()
+        self._approval_counter = 0
+        self._pending_approval: dict | None = None
+        self._approval_event: threading.Event | None = None
+        self._approval_decision: str | None = None
+        self._effective_approval_mode = "auto_safe"
         self.llama = LlamaServer(self._broadcast)
         self._load_last_run()
 
@@ -191,6 +197,7 @@ class RunManager:
                 "run": copy.deepcopy(self._run),
                 "logs": list(self._logs),
                 "current_item_id": self._current_item_id,
+                "pending_approval": copy.deepcopy(self._pending_approval),
             }
 
     @property
@@ -236,6 +243,12 @@ class RunManager:
             )
             self._state = "running"
             self._stop_event.clear()
+            self._effective_approval_mode = str(
+                options.get("tool_approval_mode") or "auto_safe"
+            )
+            self._pending_approval = None
+            self._approval_event = None
+            self._approval_decision = None
             self._logs.clear()
             self._log_buffer.clear()
             self._last_log_flush = time.monotonic()
@@ -285,6 +298,7 @@ class RunManager:
             self._state = "stopping"
             self._stop_event.set()
             proc = self._proc
+        self._deny_pending_approval()
         self._broadcast("status", self._status_payload())
         if proc is not None:
             self._terminate(proc)
@@ -305,7 +319,158 @@ class RunManager:
                 "state": self._state,
                 "run": copy.deepcopy(self._run),
                 "current_item_id": self._current_item_id,
+                "pending_approval": copy.deepcopy(self._pending_approval),
             }
+
+    # -- tool approvals ---------------------------------------------------
+    def _pending_approval_snapshot(self) -> dict | None:
+        with self._approval_lock:
+            return copy.deepcopy(self._pending_approval)
+
+    @staticmethod
+    def _call_attribute(call: Any, key: str, default: Any = None) -> Any:
+        if isinstance(call, dict):
+            return call.get(key, default)
+        return getattr(call, key, default)
+
+    @classmethod
+    def _approval_summary(cls, call: Any) -> str:
+        name = str(cls._call_attribute(call, "name", "") or "")
+        arguments = cls._call_attribute(call, "arguments", {}) or {}
+        if not isinstance(arguments, dict):
+            return name
+        if name == "run_command":
+            return str(arguments.get("command") or "")
+        if name in {"write_file", "edit_file"}:
+            return str(arguments.get("path") or "")
+        return name
+
+    def request_tool_approval(
+        self,
+        item: dict,
+        call: Any,
+        *,
+        deadline: float | None = None,
+    ) -> str:
+        """Block until the user allows or denies one mutating tool call.
+
+        Returns one of ``allow``, ``deny``, ``timeout`` or ``stop`` — the same
+        vocabulary :class:`AgentLoop` understands.
+        """
+        mode = self._effective_approval_mode
+        if mode == "never":
+            return "allow"
+        if mode == "auto_safe" and not bool(
+            self._call_attribute(call, "mutating", False)
+        ):
+            return "allow"
+        if self._stop_event.is_set():
+            return "stop"
+
+        approval_deadline = time.monotonic() + 300.0
+        if deadline is not None:
+            approval_deadline = min(approval_deadline, deadline)
+        with self._approval_lock:
+            self._approval_counter += 1
+            approval_id = f"approval-{self._approval_counter}"
+            event = threading.Event()
+            self._pending_approval = {
+                "id": approval_id,
+                "item_id": item.get("id"),
+                "tool_name": str(self._call_attribute(call, "name", "") or ""),
+                "summary": self._approval_summary(call),
+                "arguments": copy.deepcopy(
+                    self._call_attribute(call, "arguments", {}) or {}
+                ),
+                "deadline": approval_deadline,
+                "decision": None,
+            }
+            self._approval_event = event
+            self._approval_decision = None
+
+        self._broadcast("approval", self._pending_approval_snapshot())
+        self._broadcast("status", self._status_payload())
+
+        decision: str | None = None
+        while True:
+            if self._stop_event.is_set():
+                decision = "stop"
+                break
+            if event.wait(0.1):
+                with self._approval_lock:
+                    decision = self._approval_decision
+                break
+            if time.monotonic() >= approval_deadline:
+                decision = "timeout"
+                break
+
+        with self._approval_lock:
+            self._pending_approval = None
+            self._approval_event = None
+            self._approval_decision = None
+
+        self._broadcast("approval", None)
+        self._broadcast("status", self._status_payload())
+
+        if decision == "allow_all_run":
+            with self._approval_lock:
+                self._effective_approval_mode = "never"
+            return "allow"
+        if decision == "allow":
+            return "allow"
+        if decision == "stop":
+            return "stop"
+        if decision == "timeout":
+            return "timeout"
+        return "deny"
+
+    def decide_approval(self, approval_id: str, decision: str) -> bool:
+        """Resolve a pending approval.  Returns False for stale ids."""
+        if decision not in {"allow", "allow_all_run", "deny"}:
+            return False
+        with self._approval_lock:
+            pending = self._pending_approval
+            if (
+                not pending
+                or pending.get("id") != approval_id
+                or pending.get("decision") is not None
+            ):
+                return False
+            pending["decision"] = decision
+            event = self._approval_event
+            self._approval_decision = decision
+        if event is not None:
+            event.set()
+        return True
+
+    def _deny_pending_approval(self) -> None:
+        with self._approval_lock:
+            if self._pending_approval is None:
+                return
+            event = self._approval_event
+            self._approval_decision = "deny"
+            # Hide the prompt immediately; the waiting worker still reads the
+            # decision from the lock and then finishes its cleanup.
+            self._pending_approval = None
+            self._approval_event = None
+        if event is not None:
+            event.set()
+        self._broadcast("approval", None)
+
+    def _clear_pending_approval(self) -> None:
+        with self._approval_lock:
+            self._pending_approval = None
+            self._approval_event = None
+            self._approval_decision = None
+
+    def _emit_tool_event(self, item_id: int | None, event: dict) -> None:
+        """Persist and broadcast one structured tool line."""
+        text = str(event.get("text") or "")
+        if text:
+            self._log(item_id, text, "tool")
+        payload = dict(event)
+        payload["item_id"] = item_id
+        self._broadcast("tool", payload)
 
     def _flush_logs(self) -> None:
         with self._log_lock:
@@ -624,6 +789,7 @@ class RunManager:
                 )
             finally:
                 # Always persist buffered lines before terminal run events.
+                self._clear_pending_approval()
                 try:
                     self._flush_logs()
                 finally:
@@ -660,6 +826,9 @@ class RunManager:
                 options.get("opencode_plan_agent") or "plan"
             )
             provider_options["_plan_pass"] = True
+        timeout = int(provider_options.get("per_file_timeout", 0) or 0)
+        deadline = time.monotonic() + timeout if timeout > 0 else None
+        max_steps = int(provider_options.get("local_max_steps", 25) or 25)
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,
@@ -670,6 +839,13 @@ class RunManager:
             llama=self.llama,
             log=lambda text, stream="stdout": self._log(item["id"], text, stream),
             process_runner=self._execute_process,
+            max_steps=max_steps,
+            deadline=deadline,
+            read_only=read_only,
+            request_approval=lambda call: self.request_tool_approval(
+                item, call, deadline=deadline
+            ),
+            emit_tool_event=lambda event: self._emit_tool_event(item["id"], event),
         )
         return provider.run(
             ctx,

@@ -162,6 +162,9 @@ def default_settings() -> dict[str, str]:
         "api_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
         "api_temperature": "0.3",
         "api_max_tokens": "4096",
+        # Local agent tool loop
+        "local_max_steps": "25",
+        "tool_approval_mode": "auto_safe",
         # Shared run behaviour
         "per_file_timeout": "1800",
         "stop_on_failure": "1",

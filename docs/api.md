@@ -41,7 +41,8 @@ Returns the complete initial screen state.
   "runner": {
     "state": "idle",
     "run": null,
-    "current_item_id": null
+    "current_item_id": null,
+    "pending_approval": null
   },
   "settings": {},
   "detected": [],
@@ -405,7 +406,8 @@ Response is a runner snapshot (HTTP 202):
     "items": []
   },
   "logs": [],
-  "current_item_id": null
+  "current_item_id": null,
+  "pending_approval": null
 }
 ```
 
@@ -413,7 +415,29 @@ A concurrent start returns 409.
 
 ### `POST /api/run/stop`
 
-Stop the active run. Returns 409 if nothing is running.
+Stop the active run. Returns 409 if nothing is running. A pending tool approval
+is denied and removed immediately.
+
+### `POST /api/run/approval`
+
+Resolve the active tool-approval prompt. The request must use
+`Content-Type: application/json` (otherwise `415`).
+
+```json
+{ "id": "approval-1", "decision": "allow" }
+```
+
+`decision` is exactly `allow`, `allow_all_run`, or `deny`:
+
+- `allow` executes this one call.
+- `allow_all_run` executes it and upgrades the active run's effective mode to
+  `never` in memory only. The saved `tool_approval_mode` setting is unchanged.
+- `deny` returns `Denied by user.` to the model.
+
+The response is a runner snapshot. A stale or unknown `id` returns `409`; an
+invalid decision or missing id returns `400`. Only one approval can be pending
+at a time (one run at a time). Approval times out after 300 seconds (or sooner
+if the item deadline is closer) and is treated as a denial.
 
 ### `GET /api/run/stream`
 
@@ -421,10 +445,12 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 
 | Event | Payload |
 | --- | --- |
-| `snapshot` | state, run, logs, current_item_id |
-| `status` | state, run, current_item_id |
+| `snapshot` | state, run, logs, current_item_id, pending_approval |
+| `status` | state, run, current_item_id, pending_approval |
+| `approval` | the pending approval object, or `null` when resolved |
+| `tool` | structured tool event (`kind`, `text`, `name`, `item_id`, …) |
 | `item` | item, completed_items, current_item_id |
-| `log` | run log entry |
+| `log` | run log entry (tool lines use `"stream": "tool"`) |
 | `run` | final run |
 | `llama` | local model status |
 | `llama_log` | local model log line |

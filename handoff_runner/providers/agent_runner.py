@@ -1,0 +1,68 @@
+"""Shared bridge from a provider context to the bounded agent loop."""
+from __future__ import annotations
+
+from typing import Any
+
+from handoff_runner.agent.loop import AgentLoop
+from handoff_runner.agent.tools import ToolExecutor
+from handoff_runner.plugin_api import ProviderContext, ProviderResult
+from handoff_runner.providers.common import LineEmitter
+
+
+def run_agent_loop(
+    ctx: ProviderContext,
+    client: Any,
+    *,
+    system_prompt: str = "",
+    capture: list[str] | None = None,
+    read_only: bool = False,
+) -> ProviderResult:
+    """Run one handoff through the local tool loop.
+
+    The provider owns the endpoint/client; this helper owns the messages, the
+    sandboxed executor, the approval bridge, and the result mapping so both
+    local engines behave identically.
+    """
+    try:
+        content = ctx.read_handoff()
+    except OSError as exc:
+        return ProviderResult("failed", None, f"Could not read handoff: {exc}")
+
+    messages: list[dict[str, Any]] = []
+    if system_prompt.strip():
+        messages.append({"role": "system", "content": system_prompt.strip()})
+    messages.append({"role": "user", "content": content})
+
+    emitter = LineEmitter(ctx.log, capture)
+    executor = ToolExecutor(
+        ctx.workdir,
+        handoff_dir=ctx.path.parent,
+        read_only=read_only,
+        options=ctx.options,
+        process_runner=ctx.run_process,
+        stop_event=ctx.stop_event,
+        log=ctx.log,
+        deadline=ctx.deadline,
+        item=ctx.item,
+        file_path=ctx.path,
+        on_tool_event=ctx.emit_tool_event,
+    )
+    loop = AgentLoop(
+        client,
+        executor,
+        max_steps=ctx.max_steps,
+        deadline=ctx.deadline,
+        stop_event=ctx.stop_event,
+        on_text=emitter.feed,
+        approval=ctx.request_approval,
+        approve_all=ctx.approval_mode == "always",
+        approval_timeout=300.0,
+    )
+    result = loop.run(messages)
+    emitter.finish()
+
+    if result.status == "cancelled":
+        return ProviderResult("cancelled", None, result.note or "Stopped by user")
+    if result.status == "success":
+        return ProviderResult("success", 0, result.note)
+    return ProviderResult("failed", None, result.note or "Agent loop failed")

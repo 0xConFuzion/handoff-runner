@@ -111,6 +111,32 @@ opencode models
 - The Local API engine expects an OpenAI-compatible
   `/v1/chat/completions` endpoint with streaming responses.
 
+## The local model does not use tools
+
+- Native tool calls need a tool-capable model and server. For llama.cpp, run
+  `llama-server` with `--jinja` and a chat template that supports tools.
+- LM Studio, vLLM, and Ollama `/v1` usually support native tool calls.
+- Some servers reject the `tools` payload with HTTP 400. The app retries once
+  without tools and parses common textual formats (Qwen, Hermes, Mistral,
+  Llama). Prose and a tool example in the same message are treated as text, so
+  the example is never executed.
+- If the item fails with `tool step limit reached`, raise **Max tool steps** or
+  split the handoff. `no progress` means the same call repeated three times.
+- `tool call was truncated` means the response hit **Max tokens**; raise it or
+  ask for a smaller step.
+
+## No approval prompt appears
+
+- The approval prompt applies to the Local API and Local llama.cpp engines.
+- Check **Settings → Workspace → Tool approval**. `never` runs tools without
+  asking; `auto_safe` only asks for writes and commands.
+- Confirm the Live badge in the top bar is connected; the prompt arrives over
+  `/api/run/stream`.
+- Reloading the page is safe: `pending_approval` is part of `/api/state` and the
+  initial SSE snapshot, so the banner reopens if the run is still waiting.
+- A denied call is returned to the model as `Denied by user.` If no later tool
+  succeeds, the item fails with `tool call denied`.
+
 ## llama-server will not start
 
 - Confirm the binary path is an executable file.

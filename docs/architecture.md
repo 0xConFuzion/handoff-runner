@@ -15,6 +15,7 @@ handoff_runner/
   plugin_registry.py  Built-in + external extension discovery/validation/config
   task_import.py  Importer sources, rendering, safe writes, queue sync
   file_names.py Safe handoff filename helpers
+  agent/        Chat assembly, textual parsers, tool executor, bounded loop
   providers/    Preview, custom CLI, local llama.cpp, local API
   sandbox.py    Path allowlist and optional bubblewrap confinement
   backup.py     Pre-run working-directory snapshots
@@ -101,6 +102,38 @@ Built-in providers always exist; bundled and external plugins are loaded from
 
 Cancellation sets a stop event and terminates the active process. Stale running
 runs are marked failed on startup.
+
+## Local agent tool loop
+
+The Local API and Local llama.cpp providers build a chat client and run
+`handoff_runner/agent/loop.py` instead of doing a single completion. The loop:
+
+```text
+ProviderContext
+  ├─ max_steps / deadline / read_only
+  ├─ request_approval(call) ──► RunManager approval broker ──► POST /api/run/approval
+  └─ emit_tool_event(event) ──► SSE "tool" + persisted "tool" log lines
+        │
+        ▼
+AgentLoop(client, ToolExecutor)
+  │  stream messages + tools
+  │  validate tool calls against the fixed schema
+  │  approve mutating calls (auto_safe) or all calls (always)
+  │  execute confined reads, atomic writes, or sandboxed commands
+  ▼
+ProviderResult(success | failed | cancelled)
+```
+
+Every exit is one of the documented states: final text, step-limit, deadline,
+invalid tool call, no-progress, denial, stop, empty response, or HTTP error. A
+message that only looks like a tool call is never recorded as success without an
+executed call. `ProviderContext.read_only` is set for the plan-then-code planning
+pass; the executor rejects writes and passes `read_only=True` to commands.
+
+The approval broker stores a single `pending_approval` under a lock and waits on
+a `threading.Event`. Stop and item deadlines deny it, and `snapshot()` includes
+it so a reload or a second tab reopens the prompt. `allow_all_run` upgrades only
+the active run's in-memory mode.
 
 ## Task import
 
@@ -189,6 +222,13 @@ reconnect.
   only the working directory (and CLI config dirs) writable.
 - Backups snapshot the working directory before each handoff.
 - `--auto` is explicit, confirmed in the UI, and marked unsafe.
+- Local-model tool calls are schema-validated before execution. Paths are
+  confined to the working directory, writes are atomic, and commands use the
+  same sandbox and process supervisor as queue runs.
+- Mutating tools are approval-gated by default (`auto_safe`); `never` is explicit
+  and marked unsafe. The plan pass is read-only.
+- Tool arguments and output are untrusted text; the UI renders them with
+  `textContent`, never as HTML.
 
 There is no authentication. The intended deployment is `127.0.0.1`.
 
@@ -197,7 +237,13 @@ There is no authentication. The intended deployment is `127.0.0.1`.
 `GET /api/run/stream` sends an initial `snapshot`, then events from the run
 manager's subscriber queue. A 15-second timeout emits a comment ping. The client
 rebuilds its terminal from the snapshot on reconnect and clears it when a new run
-ID appears.
+ID appears. `snapshot`, `status`, and the dedicated `approval` event carry
+`pending_approval`, so a reload reopens an active prompt. `tool` events carry
+structured tool activity; the same lines are persisted with `stream: "tool"`.
+
+The start response is an older snapshot than the live stream. The client ignores
+it once SSE has reported running state for the same run, so a fast approval
+prompt cannot be cleared by the POST response.
 
 ## Frontend
 

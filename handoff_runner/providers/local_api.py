@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from handoff_runner.engines import openai_api
 from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
-from handoff_runner.providers.common import LineEmitter
+from handoff_runner.providers.agent_runner import run_agent_loop
+from handoff_runner.providers.chat_clients import OpenAIChatClient
 
 
 class LocalApiProvider(BaseProvider):
@@ -29,33 +30,19 @@ class LocalApiProvider(BaseProvider):
         return f"Local API · {options.get('api_model') or 'model'}"
 
     def run(self, ctx: ProviderContext, *, system_prompt: str = "", capture=None, read_only: bool = False) -> ProviderResult:
-        try:
-            content = ctx.read_handoff()
-        except OSError as exc:
-            return ProviderResult("failed", None, f"Could not read handoff: {exc}")
+        client = OpenAIChatClient(
+            str(ctx.options.get("api_base_url") or ""),
+            str(ctx.options.get("api_model") or ""),
+            api_key=str(ctx.options.get("api_key") or ""),
+            temperature=float(ctx.options.get("api_temperature") or 0.3),
+            max_tokens=int(ctx.options.get("api_max_tokens") or 0),
+        )
         ctx.log("Sending handoff to the local API…", "system")
-        emitter = LineEmitter(ctx.log, capture)
-        try:
-            openai_api.chat_stream(
-                str(ctx.options.get("api_base_url") or ""),
-                str(ctx.options.get("api_model") or ""),
-                content,
-                system_prompt=system_prompt or str(ctx.options.get("api_system_prompt") or ""),
-                api_key=str(ctx.options.get("api_key") or ""),
-                temperature=float(ctx.options.get("api_temperature") or 0.3),
-                max_tokens=int(ctx.options.get("api_max_tokens") or 0),
-                stop_event=ctx.stop_event,
-                on_chunk=emitter.feed,
-            )
-        except Exception as exc:
-            from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
-            emitter.finish()
-            if isinstance(exc, LlamaCancelled):
-                return ProviderResult("cancelled", None, "Stopped by user")
-            if isinstance(exc, LlamaError):
-                ctx.log(str(exc), "error")
-                return ProviderResult("failed", None, str(exc))
-            ctx.log(f"Local API error: {exc}", "error")
-            return ProviderResult("failed", None, f"Local API error: {exc}")
-        emitter.finish()
-        return ProviderResult("success", 0)
+        return run_agent_loop(
+            ctx,
+            client,
+            system_prompt=system_prompt
+            or str(ctx.options.get("api_system_prompt") or ""),
+            capture=capture,
+            read_only=read_only or ctx.read_only,
+        )

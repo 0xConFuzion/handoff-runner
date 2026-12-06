@@ -173,6 +173,8 @@ def run_options() -> dict[str, Any]:
         "api_system_prompt": settings["api_system_prompt"],
         "api_temperature": settings["api_temperature"],
         "api_max_tokens": settings["api_max_tokens"],
+        "local_max_steps": settings["local_max_steps"],
+        "tool_approval_mode": settings["tool_approval_mode"],
         "plugin_config": deps.registry.config_map(raw_settings()),
     }
 

@@ -51,6 +51,11 @@ class ProviderContext:
         llama: Any,
         log: Callable[[str, str], None],
         process_runner: Callable[..., tuple[str, int | None, str | None]],
+        max_steps: int = 25,
+        deadline: float | None = None,
+        read_only: bool = False,
+        request_approval: Callable[..., Any] | None = None,
+        emit_tool_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.run_id = run_id
         self.item = item
@@ -62,9 +67,27 @@ class ProviderContext:
         self._log = log
         self._process_runner = process_runner
         self.timeout = int(options.get("per_file_timeout", 0) or 0)
+        self.max_steps = int(max_steps)
+        self.deadline = deadline
+        self.read_only = bool(read_only)
+        self._request_approval = request_approval
+        self._emit_tool_event = emit_tool_event
 
     def log(self, text: str, stream: str = "stdout") -> None:
         self._log(text, stream)
+
+    @property
+    def approval_mode(self) -> str:
+        return str(self.options.get("tool_approval_mode") or "auto_safe")
+
+    def request_approval(self, call: Any) -> str:
+        if self._request_approval is None:
+            return "allow"
+        return self._request_approval(call)
+
+    def emit_tool_event(self, event: dict[str, Any]) -> None:
+        if self._emit_tool_event is not None:
+            self._emit_tool_event(event)
 
     def read_handoff(self) -> str:
         return self.path.read_text(encoding="utf-8", errors="replace")

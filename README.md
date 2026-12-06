@@ -252,6 +252,59 @@ In **Settings → Local API**:
 Handoffs stream from `{base}/v1/chat/completions`. The Local API engine works
 with both SSE and NDJSON streaming responses.
 
+### Local tool loop
+
+The Local API and Local llama.cpp engines can edit files and run commands
+through a bounded agent loop:
+
+- **Reads** — `read_file`, `list_dir`, `search_files`.
+- **Writes** — `write_file`, `edit_file` (atomic, confined to the working
+  directory; the handoff folder is read-only).
+- **Commands** — `run_command`, under the same sandbox and process supervisor as
+  queue runs.
+
+Configure it in **Settings → Workspace**:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| **Max tool steps** | `25` | Tool-call steps per handoff (1–200) |
+| **Tool approval** | `auto_safe` | `auto_safe` asks before writes/commands; `always` asks for every tool; `never` is unattended |
+
+When approval is needed, the Runner shows the tool name, arguments or exact
+command, and **Allow**, **Allow for this run**, and **Deny**. **Allow for this
+run** only changes the active run in memory; the saved setting is untouched. A
+denial is returned to the model as `Denied by user.`, and the item fails with
+`tool call denied` if no later tool succeeds.
+
+Tool activity appears in the live output as `→ tool · target` and
+`← result` lines. The plan-then-code planning pass runs with a read-only tool
+executor, so writes are rejected while `run_command` still obeys the approval
+mode.
+
+> **Security:** `never` lets a local model modify files and run commands without
+> asking. Use it only on handoffs and workspaces you trust. Model output is
+> untrusted input: tool names and arguments are schema-validated, paths are
+> confined, and commands are sandboxed, but the sandbox limits filesystem writes,
+> not network access.
+
+### Tool-loop troubleshooting
+
+- **The model answers without using tools.** Check that the server supports
+  native tool calls. For llama.cpp, run `llama-server` with `--jinja` and a
+  tool-capable chat template. LM Studio, vLLM, and Ollama `/v1` usually work.
+- **The server rejects `tools` with HTTP 400.** The app retries once without
+  tools and parses common textual formats (Qwen, Hermes, Mistral, Llama). If the
+  model writes prose and a tool example together, the example is not executed.
+- **`tool step limit reached`.** Raise **Max tool steps** or split the handoff.
+- **`no progress`.** The model repeated the same tool call three times. Reword
+  the handoff or raise the step limit.
+- **`tool call was truncated`.** Raise **Max tokens** or ask for a smaller step.
+- **The approval prompt never appears.** Confirm the run is using a local
+  engine, `tool_approval_mode` is not `never`, and the browser is connected to
+  `/api/run/stream` (the Live badge in the top bar).
+- **`run_command` cannot write files.** The run is in a read-only planning pass,
+  or bubblewrap is enforcing the working-directory boundary.
+
 ---
 
 ## Plan-then-code mode
@@ -273,8 +326,10 @@ Generated handoffs are added to the queue but left **disabled**, so a later
 it again, and delete ones you do not need.
 
 With the Custom CLI, Local API, or local llama.cpp engines, the same plan prompt
-drives phase one. If bubblewrap is unavailable, the prompt still asks the model not to
-edit files, but the read-only guarantee is not enforced.
+drives phase one. The local tool loop also runs the planning pass with a
+read-only executor: `write_file` and `edit_file` are rejected, and `run_command`
+uses the sandbox's read-only mode. If bubblewrap is unavailable, the prompt
+still asks the model not to edit files, but the filesystem guarantee is weaker.
 
 ---
 
@@ -494,7 +549,8 @@ GET    /api/files/<name>/content      read a handoff
 DELETE /api/files/<name>              delete a handoff
 POST   /api/queue/order|toggle|rescan reorder / enable / rescan
 POST   /api/run/start|stop            control the queue
-GET    /api/run/stream                SSE: snapshot/log/item/run/llama/install/download
+POST   /api/run/approval              allow/deny a pending local tool call
+GET    /api/run/stream                SSE: snapshot/status/approval/tool/log/item/run/…
 GET    /api/history[/<id>]            run history and detail (?lazy=1)
 GET    /api/history/<id>/items/<item>/logs  lazy item output
 DELETE /api/history/<id>              delete one run

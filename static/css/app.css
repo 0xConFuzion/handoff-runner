@@ -4702,3 +4702,65 @@ code {
     margin-left: 26px;
   }
 }
+
+/* -- tool approval banner ------------------------------------------------ */
+.approval-banner {
+  margin-bottom: 16px;
+  border: 1px solid rgba(245, 165, 36, 0.45);
+  background: rgba(245, 165, 36, 0.07);
+}
+
+.approval-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.approval-head .status-dot {
+  margin-top: 5px;
+  background: #f5a524;
+  box-shadow: 0 0 0 4px rgba(245, 165, 36, 0.15);
+}
+
+.approval-head p {
+  margin: 4px 0 0;
+}
+
+.approval-args {
+  margin: 14px 0;
+  padding: 12px 14px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* -- structured tool log lines ------------------------------------------ */
+.log-tool .log-text {
+  color: #c9a7ff;
+}
+
+.log-tool .log-time {
+  color: #4a3f5f;
+}
+
+.log-tool-start .log-text {
+  color: #8fd3ff;
+}
+
+.log-tool-result .log-text {
+  color: #7ee2a8;
+}
