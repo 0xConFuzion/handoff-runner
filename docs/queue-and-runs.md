@@ -189,20 +189,26 @@ that handoff files are untouched.
 
 ## Backups
 
-When **Back up before each handoff** is enabled, the working directory is copied
-before every item starts.
+When **Back up before each handoff** is enabled, the working directory is
+compressed into a `.tar.gz` snapshot before every item starts.
 
 ```text
 data/backups/run-000012-20261205-143000/
-  01-01-survey-repository/
-  02-02-plan-small-change/
-  03-03-implement-and-verify/
+  01-01-survey-repository.tar.gz
+  02-02-plan-small-change.tar.gz
+  03-03-implement-and-verify.tar.gz
 ```
 
-The Settings → System card shows the number of snapshots and total size.
-Backups are never pruned automatically.
+Snapshots preserve executable permissions and symlinks. Legacy uncompressed
+snapshot folders remain supported. The Settings → System card shows the number
+of snapshots and total size. Backups are never pruned automatically.
 
-To restore, copy a snapshot's contents back over the working directory.
+To restore, extract a snapshot into the working directory:
+
+```bash
+tar -xzf data/backups/run-000012-20261205-143000/01-01-survey-repository.tar.gz \
+  -C /path/to/workdir
+```
 
 ## Data recovery
 

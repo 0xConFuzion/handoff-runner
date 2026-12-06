@@ -168,6 +168,7 @@ def default_settings() -> dict[str, str]:
         "backup_before_run": "1",
         "sandbox_runs": "1",
         "plan_then_code": "0",
+        "history_retention_runs": "0",
     }
 
 

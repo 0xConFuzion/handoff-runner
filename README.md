@@ -398,24 +398,31 @@ clearly if confinement cannot be enforced.
 
 When **Back up before each handoff** is on, the working directory is snapshotted
 before every file in the queue starts. A run creates one folder per run and one
-snapshot per handoff inside it:
+compressed snapshot per handoff inside it:
 
 ```text
 data/backups/run-000012-20261205-143000/
-  01-01-survey-repository/
-  02-02-plan-small-change/
-  03-03-implement-and-verify/
+  01-01-survey-repository.tar.gz
+  02-02-plan-small-change.tar.gz
+  03-03-implement-and-verify.tar.gz
 ```
 
 That way you can restore the exact state from just before the handoff that
 misbehaved instead of losing the work of the earlier steps. Each snapshot
-preserves symlinks, skips reproducible folders such as `node_modules`, `.venv`,
-and `__pycache__`, and writes a `.handoff-backup.json` manifest with the file
-count, size, and any errors. To restore, copy the snapshot's contents back over
-the working directory. The Settings → System card shows the current backup
-count and size. Backups are never pruned automatically, so remove old folders
-under `data/backups/` when you no longer need them. They live under `data/`,
-which is already git-ignored.
+preserves executable permissions and symlinks, skips reproducible folders such
+as `node_modules`, `.venv`, and `__pycache__`, and writes a
+`.handoff-backup.json` manifest with the file count, size, and any errors. To
+restore, extract the archive into the working directory:
+
+```bash
+tar -xzf data/backups/run-000012-20261205-143000/01-01-survey-repository.tar.gz \
+  -C /path/to/workdir
+```
+
+Legacy uncompressed snapshot folders are still recognised. The Settings →
+System card shows the current backup count and size. Backups are never pruned
+automatically, so remove old archives under `data/backups/` when you no longer
+need them. They live under `data/`, which is already git-ignored.
 
 ---
 

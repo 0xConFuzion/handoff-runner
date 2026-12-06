@@ -545,6 +545,12 @@
             </div>
           </div>
 
+          <label class="field">
+            <span>Keep history <em>runs</em></span>
+            <input name="history_retention_runs" type="number" min="0" step="1">
+            <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
+          </label>
+
           <div class="switch-row">
             <div>
               <strong>Plan first, then code</strong>

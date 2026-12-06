@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from handoff_runner import sandbox
+from handoff_runner import config, sandbox
 from handoff_runner.backup import create_backup, timestamp_slug
 from handoff_runner.engines.llamacpp import LlamaServer
 from handoff_runner.plugin_api import ProviderContext, ProviderResult, WorkflowContext
@@ -33,7 +33,8 @@ ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
 )
 MAX_LINE_LENGTH = 4000
-LOG_FLUSH_EVERY = 1
+LOG_FLUSH_EVERY = 50
+LOG_FLUSH_INTERVAL = 0.25
 
 ENGINE_LABELS = {
     "preview": "Preview",
@@ -114,8 +115,9 @@ class RunManager:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._proc: Any = None
-        self._log_conn = None
-        self._log_pending = 0
+        self._log_lock = threading.Lock()
+        self._log_buffer: list[tuple[int, int | None, str, str, str]] = []
+        self._last_log_flush = time.monotonic()
         self.llama = LlamaServer(self._broadcast)
         self._load_last_run()
 
@@ -231,6 +233,8 @@ class RunManager:
             self._state = "running"
             self._stop_event.clear()
             self._logs.clear()
+            self._log_buffer.clear()
+            self._last_log_flush = time.monotonic()
             self._current_item_id = None
             self._run = {
                 "id": run_id,
@@ -263,8 +267,12 @@ class RunManager:
         # Otherwise a fast worker can log first and the client's status handler
         # clears the terminal it just populated.
         self._broadcast("status", self._status_payload())
+        # Capture the response before the worker starts: live SSE log events are
+        # newer than this snapshot, so it must never contain lines the client
+        # could mistake for the complete terminal history.
+        initial_snapshot = self.snapshot()
         self._thread.start()
-        return self.snapshot()
+        return initial_snapshot
 
     def stop(self) -> bool:
         with self._lock:
@@ -295,14 +303,14 @@ class RunManager:
                 "current_item_id": self._current_item_id,
             }
 
-    def _open_log_connection(self) -> None:
-        self._log_conn = self._store.connect()
-        self._log_pending = 0
-
     def _flush_logs(self) -> None:
-        if self._log_conn is not None:
-            self._log_conn.commit()
-            self._log_pending = 0
+        with self._log_lock:
+            with self._lock:
+                rows = self._log_buffer
+                self._log_buffer = []
+                self._last_log_flush = time.monotonic()
+            if rows:
+                self._store.append_logs_batch(rows)
 
     def _log(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
         text = _clean_line(text)
@@ -315,19 +323,22 @@ class RunManager:
         with self._lock:
             self._logs.append(entry)
             run_id = self._run["id"] if self._run else None
-        self._broadcast("log", entry)
-        if run_id is None:
-            return
-        if self._log_conn is not None:
-            self._log_conn.execute(
-                "INSERT INTO run_logs(run_id, item_id, ts, stream, text) VALUES (?, ?, ?, ?, ?)",
-                (run_id, item_id, entry["ts"], stream, text),
+            if run_id is not None:
+                self._log_buffer.append(
+                    (run_id, item_id, entry["ts"], stream, text)
+                )
+            should_flush = bool(
+                run_id is not None
+                and self._log_buffer
+                and (
+                    len(self._log_buffer) >= LOG_FLUSH_EVERY
+                    or (time.monotonic() - self._last_log_flush)
+                    >= LOG_FLUSH_INTERVAL
+                )
             )
-            self._log_pending += 1
-            if self._log_pending >= LOG_FLUSH_EVERY:
-                self._flush_logs()
-        else:
-            self._store.add_logs([(run_id, item_id, entry["ts"], stream, text)])
+        self._broadcast("log", entry)
+        if should_flush:
+            self._flush_logs()
 
     def _update_item(self, item: dict, **fields: Any) -> None:
         self._store.update_run_item(item["id"], **fields)
@@ -366,7 +377,6 @@ class RunManager:
         any_failed = False
         stop_requested = False
 
-        self._open_log_connection()
         try:
             self._log(
                 None,
@@ -556,56 +566,60 @@ class RunManager:
             any_failed = True
             self._log(None, f"Runner error: {exc}", "error")
         finally:
-            for item in items:
-                if item["status"] == "queued":
-                    self._update_item(
-                        item,
-                        status="skipped",
-                        note="Run cancelled" if stop_requested else "Not reached",
-                        finished_at=now_iso(),
-                    )
-            with self._lock:
-                if self._run and self._state in {"running", "stopping"}:
-                    if stop_requested:
-                        final_status = "cancelled"
-                    elif any_failed:
-                        final_status = "failed"
-                    else:
-                        final_status = "success"
-                    self._run["status"] = final_status
-                    self._run["finished_at"] = now_iso()
-                    self._run["completed_items"] = self._run["total_items"]
-                    self._current_item_id = None
-                    self._state = "idle"
-                    run_snapshot = copy.deepcopy(self._run)
-                else:
-                    run_snapshot = copy.deepcopy(self._run)
-
+            run_snapshot = None
             try:
-                self._store.update_run(
-                    run_id,
-                    status=run_snapshot["status"] if run_snapshot else "failed",
-                    finished_at=run_snapshot["finished_at"] if run_snapshot else now_iso(),
-                    completed_items=self._run["completed_items"] if self._run else 0,
-                )
-            except Exception:
-                pass
+                for item in items:
+                    if item["status"] == "queued":
+                        self._update_item(
+                            item,
+                            status="skipped",
+                            note="Run cancelled" if stop_requested else "Not reached",
+                            finished_at=now_iso(),
+                        )
+                with self._lock:
+                    if self._run and self._state in {"running", "stopping"}:
+                        if stop_requested:
+                            final_status = "cancelled"
+                        elif any_failed:
+                            final_status = "failed"
+                        else:
+                            final_status = "success"
+                        self._run["status"] = final_status
+                        self._run["finished_at"] = now_iso()
+                        self._run["completed_items"] = self._run["total_items"]
+                        self._current_item_id = None
+                        self._state = "idle"
+                        run_snapshot = copy.deepcopy(self._run)
+                    else:
+                        run_snapshot = copy.deepcopy(self._run)
 
-            self._log(
-                None,
-                f"Run finished · {run_snapshot['status'] if run_snapshot else 'failed'}",
-                "system",
-            )
-            self._flush_logs()
-            if self._log_conn is not None:
                 try:
-                    self._log_conn.close()
+                    self._store.update_run(
+                        run_id,
+                        status=run_snapshot["status"] if run_snapshot else "failed",
+                        finished_at=(
+                            run_snapshot["finished_at"] if run_snapshot else now_iso()
+                        ),
+                        completed_items=(
+                            self._run["completed_items"] if self._run else 0
+                        ),
+                    )
                 except Exception:
                     pass
-                self._log_conn = None
-            self._broadcast("status", self._status_payload())
-            if run_snapshot:
-                self._broadcast("run", {"run": run_snapshot})
+
+                self._log(
+                    None,
+                    f"Run finished · {run_snapshot['status'] if run_snapshot else 'failed'}",
+                    "system",
+                )
+            finally:
+                # Always persist buffered lines before terminal run events.
+                try:
+                    self._flush_logs()
+                finally:
+                    self._broadcast("status", self._status_payload())
+                    if run_snapshot:
+                        self._broadcast("run", {"run": run_snapshot})
 
     # -- provider execution ----------------------------------------------
     def _run_provider(
@@ -668,6 +682,7 @@ class RunManager:
                 run_id=run_id,
                 timestamp=stamp,
                 label=label,
+                exclude_paths=(config.DATA_DIR, config.MODELS_DIR),
             )
         except Exception as exc:  # noqa: BLE001 - a backup must not abort the run
             self._log(item["id"], f"Backup failed: {exc}", "error")

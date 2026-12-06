@@ -142,7 +142,7 @@ without confinement, even when this is on.” The app does not fail the run.
 Backups capture the working directory before every handoff and are never pruned
 automatically. Settings → System shows the snapshot count and size.
 
-- Delete old folders under `data/backups/` manually.
+- Delete old `.tar.gz` archives (or legacy snapshot folders) under `data/backups/` manually.
 - Turn off **Back up before each handoff** for low-risk queues.
 - Add reproducible folders such as `node_modules` to the backup ignore logic if
   your project needs it.

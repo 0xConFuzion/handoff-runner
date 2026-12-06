@@ -34,6 +34,7 @@ def initialize() -> None:
     store = Store(config.DB_PATH)
     store.ensure_settings(config.default_settings())
     store.migrate_settings(config.migrate_settings)
+    store.enforce_history_retention()
     registry = PluginRegistry()
     manager = RunManager(store, registry)
     model_downloads = huggingface.ModelDownloadManager(manager.publish)

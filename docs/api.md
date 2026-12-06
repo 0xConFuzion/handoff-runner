@@ -73,7 +73,9 @@ latest item's `finished_at`; it is `null` when not computable.
   "backups": {
     "files": 243,
     "bytes": 5062371,
-    "runs": 1
+    "runs": 1,
+    "archives": 1,
+    "legacy": 0
   }
 }
 ```

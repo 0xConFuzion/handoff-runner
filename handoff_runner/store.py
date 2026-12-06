@@ -81,7 +81,6 @@ class Store:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=15000")
         return conn
@@ -89,11 +88,22 @@ class Store:
     def _init_schema(self) -> None:
         conn = self.connect()
         try:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
             if "engine" not in columns:
                 conn.execute("ALTER TABLE runs ADD COLUMN engine TEXT NOT NULL DEFAULT ''")
             conn.commit()
+        finally:
+            conn.close()
+
+    def _vacuum(self) -> None:
+        """Reclaim disk space after history rows have been deleted."""
+        conn = self.connect()
+        try:
+            # VACUUM cannot run inside an implicit transaction.
+            conn.isolation_level = None
+            conn.execute("VACUUM")
         finally:
             conn.close()
 
@@ -345,8 +355,10 @@ class Store:
         finally:
             conn.close()
 
-    def add_logs(self, rows: list[tuple[int, int | None, str, str, str]]) -> None:
-        """rows: (run_id, item_id, ts, stream, text)."""
+    def append_logs_batch(
+        self, rows: list[tuple[int, int | None, str, str, str]]
+    ) -> None:
+        """Insert (run_id, item_id, ts, stream, text) rows in one transaction."""
         if not rows:
             return
         conn = self.connect()
@@ -359,6 +371,10 @@ class Store:
             conn.commit()
         finally:
             conn.close()
+
+    def add_logs(self, rows: list[tuple[int, int | None, str, str, str]]) -> None:
+        """rows: (run_id, item_id, ts, stream, text)."""
+        self.append_logs_batch(rows)
 
     def list_runs(self, limit: int = 100) -> list[dict]:
         conn = self.connect()
@@ -488,10 +504,46 @@ class Store:
     def clear_history(self) -> None:
         conn = self.connect()
         try:
-            conn.execute("DELETE FROM runs")
-            conn.commit()
+            with conn:
+                conn.execute("DELETE FROM runs")
         finally:
             conn.close()
+        self._vacuum()
+
+    def prune_history(self, keep_runs: int) -> int:
+        """Delete all but the newest *keep_runs* runs and reclaim space."""
+        keep = max(int(keep_runs), 0)
+        if keep <= 0:
+            return 0
+        conn = self.connect()
+        try:
+            with conn:
+                cutoff = conn.execute(
+                    "SELECT id FROM runs ORDER BY id DESC LIMIT 1 OFFSET ?",
+                    (keep,),
+                ).fetchone()
+                if cutoff is None:
+                    return 0
+                cursor = conn.execute(
+                    "DELETE FROM runs WHERE id <= ?", (cutoff["id"],)
+                )
+                deleted = max(cursor.rowcount, 0)
+        finally:
+            conn.close()
+        if deleted:
+            self._vacuum()
+        return deleted
+
+    def enforce_history_retention(self) -> int:
+        """Apply the stored ``history_retention_runs`` setting, if any.
+
+        ``0`` (the default) keeps every run, preserving the existing behaviour.
+        """
+        try:
+            keep = int(str(self.get_settings().get("history_retention_runs") or "0"))
+        except (TypeError, ValueError):
+            keep = 0
+        return self.prune_history(keep)
 
     def fail_stale_runs(self) -> int:
         """Mark runs left in 'running' by a crash/restart as failed."""

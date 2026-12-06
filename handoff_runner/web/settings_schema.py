@@ -36,6 +36,7 @@ ALLOWED_SETTINGS = {
     "backup_before_run",
     "sandbox_runs",
     "plan_then_code",
+    "history_retention_runs",
 }
 
 BOOLEAN_SETTINGS = {
@@ -55,4 +56,5 @@ NUMERIC_SETTINGS = {
     "api_temperature": (0.0, 2.0),
     "api_max_tokens": (-1, 4_000_000),
     "per_file_timeout": (0, 86_400),
+    "history_retention_runs": (0, 1_000_000),
 }
