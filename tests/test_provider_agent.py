@@ -342,3 +342,13 @@ def test_approval_deadline_denies(tmp_path: Path) -> None:
     thread.join(timeout=2)
     assert box == ["timeout"]
     assert manager.snapshot()["pending_approval"] is None
+
+
+def test_log_partial_is_broadcast_but_not_persisted(tmp_path: Path) -> None:
+    manager = RunManager(Store(tmp_path / "app.db"), None)
+    subscription = manager.subscribe()
+    manager._log_partial(1, "half a line")
+    message = subscription.get(timeout=1)
+    assert message["event"] == "log_partial"
+    assert message["data"]["text"] == "half a line"
+    assert manager.snapshot()["logs"] == []

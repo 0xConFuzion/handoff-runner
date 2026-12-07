@@ -56,6 +56,7 @@ class ProviderContext:
         read_only: bool = False,
         request_approval: Callable[..., Any] | None = None,
         emit_tool_event: Callable[[dict[str, Any]], None] | None = None,
+        log_partial: Callable[[str, str], None] | None = None,
     ) -> None:
         self.run_id = run_id
         self.item = item
@@ -72,9 +73,14 @@ class ProviderContext:
         self.read_only = bool(read_only)
         self._request_approval = request_approval
         self._emit_tool_event = emit_tool_event
+        self._log_partial = log_partial
 
     def log(self, text: str, stream: str = "stdout") -> None:
         self._log(text, stream)
+
+    def log_partial(self, text: str, stream: str = "stdout") -> None:
+        if self._log_partial is not None:
+            self._log_partial(text, stream)
 
     @property
     def approval_mode(self) -> str:

@@ -512,6 +512,20 @@ class RunManager:
         if should_flush:
             self._flush_logs()
 
+    def _log_partial(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
+        """Broadcast an in-progress line without persisting it."""
+        if not text:
+            return
+        self._broadcast(
+            "log_partial",
+            {
+                "item_id": item_id,
+                "text": text,
+                "stream": stream,
+                "ts": now_iso(),
+            },
+        )
+
     def _update_item(self, item: dict, **fields: Any) -> None:
         self._store.update_run_item(item["id"], **fields)
         with self._lock:
@@ -849,6 +863,9 @@ class RunManager:
                 item, call, deadline=deadline
             ),
             emit_tool_event=lambda event: self._emit_tool_event(item["id"], event),
+            log_partial=lambda text, stream="stdout": self._log_partial(
+                item["id"], text, stream
+            ),
         )
         return provider.run(
             ctx,

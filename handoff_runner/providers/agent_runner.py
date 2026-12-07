@@ -34,7 +34,10 @@ def run_agent_loop(
         messages.append({"role": "system", "content": system_prompt.strip()})
     messages.append({"role": "user", "content": content})
 
-    emitter = LineEmitter(ctx.log, capture)
+    partial = None
+    if detail_level(ctx.options) == "verbose":
+        partial = lambda text: ctx.log_partial(text, "stdout")
+    emitter = LineEmitter(ctx.log, capture, on_partial=partial)
     executor = ToolExecutor(
         ctx.workdir,
         handoff_dir=ctx.path.parent,
