@@ -166,6 +166,11 @@ provider plugin and can be disabled in **Plugins**.
   With **Attach file** enabled it passes `--file <path>` and a short instruction
   instead of inlining the whole document — better for long handoffs.
 
+**Live output.** Turn on **Settings → Workspace → Stream OpenCode output in a
+terminal** when the CLI's progress does not appear until the run finishes. It
+runs the CLI under a pseudo-terminal so it flushes as it works. Leave it off if
+the output looks noisy with terminal control characters.
+
 ### Custom CLI
 
 Any command that reads a handoff. Placeholders are substituted and **shell
@@ -269,6 +274,18 @@ Configure it in **Settings → Workspace**:
 | --- | --- | --- |
 | **Max tool steps** | `25` | Tool-call steps per handoff (1–200) |
 | **Tool approval** | `auto_safe` | `auto_safe` asks before writes/commands; `always` asks for every tool; `never` is unattended |
+
+The **Live output detail** setting controls what the model's working shows in
+the Runner terminal:
+
+| Detail | What appears in the Runner terminal |
+| --- | --- |
+| **Quiet** | Final answer text plus write/edit/command tool lines. |
+| **Normal** (default) | Adds read-only tool lines (`→ read_file · path`, `← read N lines`) and `· step N/M` markers. |
+| **Verbose** | Adds reasoning/thinking lines and token-level partial lines while the model writes. |
+
+Partial lines are live previews only and are never saved to history — only
+complete lines are.
 
 When approval is needed, the Runner shows the tool name, arguments or exact
 command, and **Allow**, **Allow for this run**, and **Deny**. **Allow for this
@@ -428,6 +445,8 @@ and working examples.
 | Back up before each handoff | Snapshot the working directory before every file |
 | Plan first, then code | Run a read-only planning pass and a generated handoff |
 | Confine agents      | Use bubblewrap to keep writes inside the working directory |
+| Live output detail  | How much activity the local engines show (`quiet`, `normal`, `verbose`) |
+| Stream OpenCode output in a terminal | Run the OpenCode CLI under a pseudo-terminal for live progress |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
