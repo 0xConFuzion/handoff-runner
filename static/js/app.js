@@ -83,6 +83,7 @@ const S = {
   termEntries: [],
   pendingLogs: [],
   logFrame: null,
+  partialLines: new Map(),
   autoScrollPinned: true,
   unseenLines: 0,
   settingsPopulated: false,
@@ -1111,6 +1112,21 @@ function updateElapsed() {
 }
 
 /* -- terminal ------------------------------------------------------------ */
+function clearPartialLines() {
+  S.partialLines.forEach((line) => line.remove());
+  S.partialLines.clear();
+}
+
+function dropPartial(itemId) {
+  const prefix = String(itemId) + ':';
+  S.partialLines.forEach((line, key) => {
+    if (key.startsWith(prefix)) {
+      line.remove();
+      S.partialLines.delete(key);
+    }
+  });
+}
+
 function makeLogLine(entry) {
   const line = document.createElement('div');
   const stream = entry.stream || 'stdout';
@@ -1163,6 +1179,7 @@ function rebuildTerminal(logs) {
   terminal.innerHTML = '';
   S.termLines = 0;
   S.termEntries = [];
+  clearPartialLines();
   if (!logs || !logs.length) {
     showTerminalEmpty();
     return;
@@ -1215,8 +1232,8 @@ function flushPendingLogs() {
   });
   terminal.append(fragment);
   S.termLines += entries.length;
-  while (terminal.querySelectorAll('.log-line').length > TERM_MAX) {
-    const firstLine = terminal.querySelector('.log-line');
+  while (terminal.querySelectorAll('.log-line:not(.log-partial)').length > TERM_MAX) {
+    const firstLine = terminal.querySelector('.log-line:not(.log-partial)');
     if (!firstLine) break;
     firstLine.remove();
     S.termLines -= 1;
@@ -1333,6 +1350,7 @@ function connectEvents() {
       current_item_id: data.current_item_id,
       pending_approval: data.pending_approval || null,
     };
+    if (data.state === 'idle') clearPartialLines();
     if (data.state === 'running' && data.run && data.run.id !== previousRunId) {
       rebuildTerminal([]);
       S.lastActiveItemId = null;
@@ -1363,7 +1381,32 @@ function connectEvents() {
     renderHero();
   });
 
-  source.addEventListener('log', (event) => appendLog(JSON.parse(event.data)));
+  source.addEventListener('log', (event) => {
+    const entry = JSON.parse(event.data);
+    dropPartial(entry.item_id);
+    appendLog(entry);
+  });
+
+  source.addEventListener('log_partial', (event) => {
+    const data = JSON.parse(event.data);
+    if (!data || !data.text) return;
+    const stream = data.stream || 'stdout';
+    const key = String(data.item_id) + ':' + stream;
+    const terminal = $('#terminal');
+    let line = S.partialLines.get(key);
+    if (!line || !line.isConnected) {
+      const empty = terminal.querySelector('.terminal-empty');
+      if (empty) empty.remove();
+      line = makeLogLine({ ts: data.ts, text: '', stream });
+      line.classList.add('log-partial');
+      terminal.append(line);
+      S.partialLines.set(key, line);
+    }
+    line.querySelector('.log-text').textContent = data.text;
+    if ($('#autoScroll').checked && S.autoScrollPinned) {
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+  });
 
   source.addEventListener('approval', (event) => {
     const data = JSON.parse(event.data);
@@ -1424,6 +1467,7 @@ function applyRunnerSnapshot(data, rebuild) {
 
 function applyRunFinished(run) {
   if (!run) return;
+  clearPartialLines();
   S.runner.run = run;
   S.runner.state = 'idle';
   S.runner.current_item_id = null;

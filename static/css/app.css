@@ -4774,3 +4774,18 @@ code {
 .log-thinking .log-time {
   color: #3a404c;
 }
+
+/* -- partial (in-progress) lines ------------------------------------------ */
+.log-partial .log-text {
+  color: #c9d1d9;
+}
+
+.log-partial .log-text::after {
+  content: '▍';
+  margin-left: 2px;
+  animation: partial-caret 1s steps(1) infinite;
+}
+
+@keyframes partial-caret {
+  50% { opacity: 0; }
+}
