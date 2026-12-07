@@ -46,6 +46,7 @@ class OpenAIChatClient:
         tool_choice: str | dict[str, Any] | None = None,
         stop_event: Any | None = None,
         on_chunk: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
         timeout: float | None = None,
     ) -> ChatResult:
         return openai_api.chat_stream(
@@ -59,6 +60,7 @@ class OpenAIChatClient:
             tool_choice=tool_choice,
             stop_event=stop_event,
             on_chunk=on_chunk,
+            on_reasoning=on_reasoning,
             timeout=_request_timeout(timeout),
         )
 
@@ -85,6 +87,7 @@ class LlamaChatClient:
         tool_choice: str | dict[str, Any] | None = None,
         stop_event: Any | None = None,
         on_chunk: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
         timeout: float | None = None,
     ) -> ChatResult:
         return self.server.chat_stream(
@@ -95,5 +98,6 @@ class LlamaChatClient:
             tool_choice=tool_choice,
             stop_event=stop_event,
             on_chunk=on_chunk,
+            on_reasoning=on_reasoning,
             timeout=_request_timeout(timeout),
         )

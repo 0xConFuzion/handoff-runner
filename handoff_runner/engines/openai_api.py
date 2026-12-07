@@ -82,6 +82,7 @@ def chat_stream(
     max_tokens: int = 4096,
     stop_event: Any | None = None,
     on_chunk: Callable[[str], None] | None = None,
+    on_reasoning: Callable[[str], None] | None = None,
     messages: list[dict[str, Any]] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
@@ -186,10 +187,12 @@ def chat_stream(
                     # Some servers label NDJSON as application/json.
                     for line in body.splitlines():
                         _consume_stream_line(
-                            assembler, line, stop_event, on_chunk
+                            assembler, line, stop_event, on_chunk, on_reasoning
                         )
                 else:
                     piece = assembler.consume(event)
+                    if assembler.reasoning_delta and on_reasoning is not None:
+                        on_reasoning(assembler.reasoning_delta)
                     if piece and on_chunk is not None:
                         on_chunk(piece)
             else:
@@ -197,7 +200,9 @@ def chat_stream(
                     if stop_event is not None and stop_event.is_set():
                         raise LlamaCancelled("Stopped by user")
                     line = raw.decode("utf-8", "replace")
-                    _consume_stream_line(assembler, line, stop_event, on_chunk)
+                    _consume_stream_line(
+                        assembler, line, stop_event, on_chunk, on_reasoning
+                    )
         if stop_event is not None and stop_event.is_set():
             raise LlamaCancelled("Stopped by user")
         result = assembler.result()
@@ -221,6 +226,7 @@ def _consume_stream_line(
     line: str,
     stop_event: Any | None,
     on_chunk: Callable[[str], None] | None,
+    on_reasoning: Callable[[str], None] | None = None,
 ) -> None:
     if stop_event is not None and stop_event.is_set():
         raise LlamaCancelled("Stopped by user")
@@ -239,5 +245,7 @@ def _consume_stream_line(
     except json.JSONDecodeError:
         return
     piece = assembler.consume(event)
+    if assembler.reasoning_delta and on_reasoning is not None:
+        on_reasoning(assembler.reasoning_delta)
     if piece and on_chunk is not None:
         on_chunk(piece)

@@ -140,6 +140,7 @@ def delta(
     content: str | None = None,
     tool_calls: list[dict[str, Any]] | None = None,
     finish_reason: str | None = None,
+    reasoning_content: str | None = None,
 ) -> dict[str, Any]:
     choice: dict[str, Any] = {"delta": {}}
     if content is not None:
@@ -148,6 +149,8 @@ def delta(
         choice["delta"]["tool_calls"] = tool_calls
     if finish_reason is not None:
         choice["finish_reason"] = finish_reason
+    if reasoning_content is not None:
+        choice["delta"]["reasoning_content"] = reasoning_content
     return {"choices": [choice]}
 
 

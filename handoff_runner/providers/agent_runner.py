@@ -52,6 +52,9 @@ def run_agent_loop(
     on_step = None
     if level in {"normal", "verbose"}:
         on_step = lambda step, total: ctx.log(f"· step {step}/{total}", "system")
+    reasoning = None
+    if level == "verbose":
+        reasoning = LineEmitter(lambda text: ctx.log(text, "thinking"), None)
     loop = AgentLoop(
         client,
         executor,
@@ -60,11 +63,14 @@ def run_agent_loop(
         stop_event=ctx.stop_event,
         on_text=emitter.feed,
         on_step=on_step,
+        on_reasoning=reasoning.feed if reasoning else None,
         approval=ctx.request_approval,
         approve_all=ctx.approval_mode == "always",
         approval_timeout=300.0,
     )
     result = loop.run(messages)
+    if reasoning is not None:
+        reasoning.finish()
     emitter.finish()
 
     if result.status == "cancelled":

@@ -353,6 +353,7 @@ class LlamaServer:
         max_tokens: int = 4096,
         stop_event: threading.Event | None = None,
         on_chunk: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
         messages: list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | dict[str, Any] | None = None,
@@ -452,10 +453,12 @@ class LlamaServer:
                     except json.JSONDecodeError:
                         for line in body.splitlines():
                             self._consume_stream_line(
-                                assembler, line, stop_event, on_chunk
+                                assembler, line, stop_event, on_chunk, on_reasoning
                             )
                     else:
                         piece = assembler.consume(event)
+                        if assembler.reasoning_delta and on_reasoning is not None:
+                            on_reasoning(assembler.reasoning_delta)
                         if piece and on_chunk is not None:
                             on_chunk(piece)
                 else:
@@ -467,6 +470,7 @@ class LlamaServer:
                             raw.decode("utf-8", "replace"),
                             stop_event,
                             on_chunk,
+                            on_reasoning,
                         )
             if stop_event is not None and stop_event.is_set():
                 raise LlamaCancelled("Stopped by user")
@@ -491,6 +495,7 @@ class LlamaServer:
         line: str,
         stop_event: threading.Event | None,
         on_chunk: Callable[[str], None] | None,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> None:
         if stop_event is not None and stop_event.is_set():
             raise LlamaCancelled("Stopped by user")
@@ -508,6 +513,8 @@ class LlamaServer:
         except json.JSONDecodeError:
             return
         piece = assembler.consume(event)
+        if assembler.reasoning_delta and on_reasoning is not None:
+            on_reasoning(assembler.reasoning_delta)
         if piece and on_chunk is not None:
             on_chunk(piece)
 

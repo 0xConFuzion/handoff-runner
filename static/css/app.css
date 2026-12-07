@@ -4764,3 +4764,13 @@ code {
 .log-tool-result .log-text {
   color: #7ee2a8;
 }
+
+/* -- reasoning lines ----------------------------------------------------- */
+.log-thinking .log-text {
+  color: #8b92a0;
+  font-style: italic;
+}
+
+.log-thinking .log-time {
+  color: #3a404c;
+}

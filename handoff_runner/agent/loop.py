@@ -54,6 +54,7 @@ class AgentLoop:
         stop_event: Any | None = None,
         on_text: Callable[[str], None] | None = None,
         on_step: Callable[[int, int], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
         approval: Callable[[ParsedToolCall], Any] | Any | None = None,
         approve_all: bool = False,
         context_budget: int | None = None,
@@ -71,6 +72,7 @@ class AgentLoop:
         self.stop_event = stop_event
         self.on_text = on_text
         self.on_step = on_step
+        self.on_reasoning = on_reasoning
         self.approval = approval
         self.approve_all = bool(approve_all)
         self.context_budget = int(
@@ -101,6 +103,7 @@ class AgentLoop:
             "stop_event",
             "on_text",
             "on_step",
+            "on_reasoning",
             "approval",
             "approve_all",
             "context_budget",
@@ -341,6 +344,7 @@ class AgentLoop:
         kwargs: dict[str, Any] = {
             "stop_event": self.stop_event,
             "on_chunk": self._on_chunk,
+            "on_reasoning": self._on_reasoning,
             "timeout": remaining,
         }
         if not self._tools_unsupported:
@@ -365,6 +369,10 @@ class AgentLoop:
             return
         self._chunk_text += text
         self._emit_text(text)
+
+    def _on_reasoning(self, text: str) -> None:
+        if self.on_reasoning is not None and text:
+            self.on_reasoning(text)
 
     def _emit_text(self, text: str) -> None:
         if self.on_text is not None and text:

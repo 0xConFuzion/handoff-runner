@@ -135,6 +135,68 @@ def test_openai_api_retries_once_without_tools_on_400() -> None:
     assert "tool_choice" not in server.requests[1]
 
 
+def test_openai_api_sse_streams_reasoning_deltas() -> None:
+    events = [
+        delta(reasoning_content="let me "),
+        delta(reasoning_content="think first."),
+        delta(content="Hi"),
+        delta(finish_reason="stop"),
+    ]
+    with MockOpenAIServer([events], mode="sse") as server:
+        reasoning = []
+        chunks = []
+        result = openai_api.chat_stream(
+            server.base_url,
+            "test-model",
+            "do it",
+            on_chunk=chunks.append,
+            on_reasoning=reasoning.append,
+        )
+
+    assert reasoning == ["let me ", "think first."]
+    assert "".join(chunks) == "Hi"
+    assert result.reasoning == "let me think first."
+    assert result.content == "Hi"
+    assert result.assistant_message["content"] == "Hi"
+
+
+def test_openai_api_reasoning_in_ndjson_and_json_bodies() -> None:
+    events = [
+        delta(reasoning_content="ndjson thinking"),
+        delta(content="ok"),
+        delta(finish_reason="stop"),
+    ]
+    with MockOpenAIServer([events], mode="ndjson") as server:
+        reasoning = []
+        result = openai_api.chat_stream(
+            server.base_url, "test-model", "do it", on_reasoning=reasoning.append
+        )
+    assert reasoning == ["ndjson thinking"]
+    assert result.reasoning == "ndjson thinking"
+    assert result.content == "ok"
+
+    single = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "json",
+                    "reasoning_content": "json thinking",
+                },
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    with MockOpenAIServer([[single]], mode="json") as server:
+        reasoning = []
+        result = openai_api.chat_stream(
+            server.base_url, "test-model", "do it", on_reasoning=reasoning.append
+        )
+    assert reasoning == ["json thinking"]
+    assert result.reasoning == "json thinking"
+    assert result.content == "json"
+
+
 def test_openai_api_truncated_stream_keeps_partial_arguments() -> None:
     events = [
         delta(

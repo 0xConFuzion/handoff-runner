@@ -247,3 +247,61 @@ def test_default_finish_reason() -> None:
     assembler.consume({"choices": [{"delta": {"content": "hello"}}]})
     assert assembler.result().finish_reason == "stop"
     assert isinstance(assembler.result(), ChatResult)
+
+
+def test_stream_assembler_extracts_reasoning() -> None:
+    assembler = StreamAssembler()
+    event = {
+        "choices": [{"delta": {"reasoning_content": "let me think", "content": "Hi"}}]
+    }
+    piece = assembler.consume(event)
+    assert assembler.reasoning_delta == "let me think"
+    assert piece == "Hi"
+    result = assembler.result()
+    assert result.reasoning == "let me think"
+    assert result.content == "Hi"
+    assert "let me think" not in result.assistant_message["content"]
+
+
+def test_stream_assembler_reasoning_alias_keys() -> None:
+    assembler = StreamAssembler()
+    assembler.consume({"choices": [{"delta": {"reasoning": "step one"}}]})
+    assert assembler.reasoning_delta == "step one"
+    assembler.consume({"choices": [{"delta": {"thinking": "step two"}}]})
+    assert assembler.reasoning_delta == "step two"
+    result = assembler.result()
+    assert result.reasoning == "step onestep two"
+    assert result.content == ""
+    assert "step one" not in result.assistant_message["content"]
+
+
+def test_stream_assembler_reasoning_content_parts() -> None:
+    assembler = StreamAssembler()
+    assembler.consume(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_content": [
+                            {"type": "text", "text": "a "},
+                            {"type": "text", "text": "b"},
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    assert assembler.reasoning_delta == "a b"
+    assembler.consume({"choices": [{"delta": {"content": "x"}}]})
+    assert assembler.reasoning_delta == ""
+    result = assembler.result()
+    assert result.reasoning == "a b"
+    assert result.content == "x"
+
+
+def test_stream_assembler_no_reasoning_field() -> None:
+    assembler = StreamAssembler()
+    piece = assembler.consume({"choices": [{"delta": {"content": "plain"}}]})
+    assert piece == "plain"
+    assert assembler.reasoning_delta == ""
+    assert assembler.result().reasoning == ""

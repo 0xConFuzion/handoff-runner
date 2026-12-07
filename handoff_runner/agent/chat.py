@@ -63,6 +63,7 @@ class ChatResult:
     #: the request was retried without them.  The loop then uses the textual
     #: parser instead of expecting native calls.
     tools_unsupported: bool = False
+    reasoning: str = ""
 
     @property
     def has_tool_calls(self) -> bool:
@@ -132,10 +133,13 @@ class StreamAssembler:
         self._finish_reason = ""
         self._usage: dict[str, Any] | None = None
         self._saw_message_tool_calls = False
+        self._reasoning: list[str] = []
+        self.reasoning_delta = ""
 
     # -- ingestion --------------------------------------------------------
     def consume(self, event: dict[str, Any]) -> str:
         """Consume one decoded event and return the text delta it contained."""
+        self.reasoning_delta = ""
         if not isinstance(event, dict):
             return ""
         usage = event.get("usage")
@@ -165,6 +169,15 @@ class StreamAssembler:
             piece = content_to_text(source.get("content"))
             if piece:
                 self._content.append(piece)
+            reasoning = source.get("reasoning_content")
+            if reasoning is None:
+                reasoning = source.get("reasoning")
+            if reasoning is None:
+                reasoning = source.get("thinking")
+            reasoning_piece = content_to_text(reasoning)
+            if reasoning_piece:
+                self._reasoning.append(reasoning_piece)
+                self.reasoning_delta = reasoning_piece
             calls = source.get("tool_calls")
             if isinstance(calls, list) and calls:
                 self._consume_calls(calls, complete=source is message)
@@ -240,4 +253,5 @@ class StreamAssembler:
             finish_reason=finish,
             usage=self._usage,
             assistant_message=assistant,
+            reasoning="".join(self._reasoning),
         )
