@@ -9,7 +9,9 @@ Supports four execution engines:
 from __future__ import annotations
 
 import copy
+import errno
 import os
+import pty
 import queue
 import re
 import shlex
@@ -56,6 +58,14 @@ def _clean_line(text: str) -> str:
     text = ANSI_RE.sub("", text).replace("\x00", "")
     if len(text) > MAX_LINE_LENGTH:
         text = text[:MAX_LINE_LENGTH] + " …"
+    return text
+
+
+def _clean_pty_line(text: str) -> str:
+    """Collapse PTY CRLF endings and carriage-return redraws."""
+    text = text.rstrip("\r")
+    if "\r" in text:
+        text = text.rsplit("\r", 1)[-1]
     return text
 
 
@@ -964,6 +974,15 @@ class RunManager:
             "PYTHONUNBUFFERED": "1",
         }
 
+        use_pty = (
+            engine == "opencode"
+            and bool(options.get("opencode_live_output"))
+            and hasattr(pty, "openpty")
+        )
+        if use_pty:
+            env["TERM"] = "dumb"
+            env["NO_COLOR"] = "1"
+
         shell = "/bin/bash" if Path("/bin/bash").exists() else (
             shutil.which("sh") or "/bin/sh"
         )
@@ -996,22 +1015,41 @@ class RunManager:
                 "executable": shell if Path(shell).exists() else None,
             }
 
+        master_fd: int | None = None
         try:
-            proc = subprocess.Popen(
-                launch,
-                cwd=str(workdir),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                start_new_session=True,
-                env=env,
-                **launch_options,
-            )
+            if use_pty:
+                master_fd, slave_fd = pty.openpty()
+                try:
+                    proc = subprocess.Popen(
+                        launch,
+                        cwd=str(workdir),
+                        stdout=slave_fd,
+                        stderr=slave_fd,
+                        stdin=subprocess.DEVNULL,
+                        start_new_session=True,
+                        env=env,
+                        **launch_options,
+                    )
+                finally:
+                    os.close(slave_fd)
+            else:
+                proc = subprocess.Popen(
+                    launch,
+                    cwd=str(workdir),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    start_new_session=True,
+                    env=env,
+                    **launch_options,
+                )
         except Exception as exc:  # noqa: BLE001
+            if master_fd is not None:
+                os.close(master_fd)
             self._log(item["id"], f"Could not launch command: {exc}", "error")
             return "failed", None, f"Could not launch command: {exc}"
 
@@ -1019,11 +1057,14 @@ class RunManager:
             self._proc = proc
 
         line_queue: queue.Queue = queue.Queue()
-        reader = threading.Thread(
-            target=self._pump_output,
-            args=(proc.stdout, line_queue),
-            daemon=True,
-        )
+        if use_pty:
+            reader = threading.Thread(
+                target=self._pump_pty, args=(master_fd, line_queue), daemon=True
+            )
+        else:
+            reader = threading.Thread(
+                target=self._pump_output, args=(proc.stdout, line_queue), daemon=True
+            )
         reader.start()
 
         deadline = time.monotonic() + timeout if timeout > 0 else None
@@ -1122,6 +1163,35 @@ class RunManager:
             try:
                 stream.close()
             except Exception:
+                pass
+            out.put(None)
+
+    @staticmethod
+    def _pump_pty(fd: int, out: queue.Queue) -> None:
+        """Read a PTY until the child closes it, emitting cleaned lines."""
+        buffer = ""
+        try:
+            while True:
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError as exc:
+                    if exc.errno == errno.EIO:  # normal EOF on Linux PTYs
+                        break
+                    raise
+                if not chunk:
+                    break
+                buffer += chunk.decode("utf-8", "replace")
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    out.put(_clean_pty_line(line))
+            if buffer:
+                out.put(_clean_pty_line(buffer))
+        except Exception as exc:  # noqa: BLE001
+            out.put(f"[stream error: {exc}]")
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
                 pass
             out.put(None)
 
