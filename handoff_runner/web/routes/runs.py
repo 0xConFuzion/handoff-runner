@@ -14,6 +14,9 @@ from handoff_runner.web import deps, helpers
 
 bp = Blueprint("runs", __name__)
 
+# One run may not fan out beyond this many handoffs (queue rows, not sub-steps).
+MAX_RUN_ITEMS = 500
+
 
 @bp.post("/api/run/start")
 def api_run_start():
@@ -31,6 +34,16 @@ def api_run_start():
         return helpers.error("The queue is empty. Add or enable at least one handoff.")
     if not all(isinstance(name, str) for name in names):
         return helpers.error("Invalid file list.")
+    if isinstance(data.get("filenames"), str):
+        return helpers.error("filenames must be a list.")
+    # De-duplicate while preserving order, then cap the run size.
+    names = list(dict.fromkeys(name for name in names if name))
+    if not names:
+        return helpers.error("The queue is empty. Add or enable at least one handoff.")
+    if len(names) > MAX_RUN_ITEMS:
+        return helpers.error(
+            f"A run is limited to {MAX_RUN_ITEMS} handoffs; disable some queue rows first."
+        )
 
     valid: set[str] = set()
     for entry in directory.iterdir():
@@ -49,10 +62,14 @@ def api_run_start():
     if missing:
         return helpers.error(f"Handoff file not found: {', '.join(missing[:3])}")
 
+    if not deps.restore_lock.acquire(blocking=False):
+        return helpers.error("A backup restore is in progress.", 409)
     try:
         snapshot = deps.manager.start(names, helpers.run_options())
     except RunnerError as exc:
-        return helpers.error(str(exc))
+        return helpers.error(str(exc), 409)
+    finally:
+        deps.restore_lock.release()
     return jsonify(snapshot), 202
 
 
@@ -129,6 +146,8 @@ def api_run_approval():
 @bp.get("/api/run/stream")
 def api_run_stream():
     subscription = deps.manager.subscribe()
+    if subscription is None:
+        return helpers.error("Too many live connections. Close another tab.", 503)
 
     def events():
         try:

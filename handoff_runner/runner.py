@@ -39,6 +39,7 @@ ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
 )
 MAX_LINE_LENGTH = 4000
+MAX_SSE_SUBSCRIBERS = 64
 MAX_MODEL_LENGTH = 200
 LOG_FLUSH_EVERY = 50
 LOG_FLUSH_INTERVAL = 0.25
@@ -182,6 +183,64 @@ def _write_private_text(path: Path, text: str) -> None:
                 pass
 
 
+# Environment variables a coding agent legitimately needs. Everything else in
+# the parent environment (API keys, tokens, cloud credentials) is withheld.
+ENV_ALLOWLIST = (
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL",
+    "LC_CTYPE", "TERM", "COLORTERM", "TMPDIR", "TZ", "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+    "VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "SSL_CERT_FILE",
+    "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+)
+
+
+def allowlisted_environ() -> dict[str, str]:
+    """Return the parent environment filtered to the agent allowlist."""
+    env: dict[str, str] = {}
+    for key in ENV_ALLOWLIST:
+        value = os.environ.get(key)
+        if value is not None:
+            env[key] = value
+    # Keep anything the user explicitly exported for handoffs.
+    for key, value in os.environ.items():
+        if key.startswith(("HANDOFF_", "OPENCODE_", "LLAMA_")):
+            env[key] = value
+    return env
+
+
+REDACTED = "••••••"
+
+
+def _collect_secrets(options: dict[str, Any], registry: Any) -> tuple[str, ...]:
+    """Collect secret values that must never reach logs or history."""
+    values: set[str] = set()
+    api_key = str(options.get("api_key") or "").strip()
+    if api_key:
+        values.add(api_key)
+    plugin_config = options.get("plugin_config") or {}
+    if registry is not None and isinstance(plugin_config, dict):
+        for key in registry.secret_keys():
+            parts = str(key).split(".")
+            if len(parts) < 3 or parts[0] != "plugin":
+                continue
+            plugin_id, field = parts[1], ".".join(parts[2:])
+            raw = str((plugin_config.get(plugin_id) or {}).get(field) or "").strip()
+            if raw:
+                values.add(raw)
+    # Longest first so a secret that contains another is fully masked.
+    return tuple(sorted(values, key=len, reverse=True))
+
+
+def _redact(text: str, secrets: tuple[str, ...]) -> str:
+    if not secrets or not text:
+        return text
+    for secret in secrets:
+        if len(secret) >= 4 and secret in text:
+            text = text.replace(secret, REDACTED)
+    return text
+
+
 def _tool_name(command: str) -> str:
     """Best-effort name of the program a shell command will launch."""
     try:
@@ -203,6 +262,7 @@ class RunManager:
         self.registry = registry
         self._lock = threading.RLock()
         self._subscribers: set[queue.Queue] = set()
+        self._secrets: tuple[str, ...] = ()
         self._logs: deque[dict] = deque(maxlen=5000)
         self._state = "idle"  # idle | running | stopping
         self._run: dict | None = None
@@ -277,11 +337,14 @@ class RunManager:
         self._set_completed()
 
     # -- pub/sub ----------------------------------------------------------
-    def subscribe(self) -> queue.Queue:
-        subscription: queue.Queue = queue.Queue(maxsize=2000)
+    def subscribe(self) -> queue.Queue | None:
+        """Add one SSE subscriber, or None when the global cap is reached."""
         with self._lock:
+            if len(self._subscribers) >= MAX_SSE_SUBSCRIBERS:
+                return None
+            subscription: queue.Queue = queue.Queue(maxsize=2000)
             self._subscribers.add(subscription)
-        return subscription
+            return subscription
 
     def unsubscribe(self, subscription: queue.Queue) -> None:
         with self._lock:
@@ -507,6 +570,8 @@ class RunManager:
                 raise RunnerError("A run is already in progress.")
 
             started_at = now_iso()
+            self._secrets = _collect_secrets(options, self.registry)
+            label = _redact(label, self._secrets)
             run_id, items = self._store.create_run(
                 template=label,
                 workdir=str(workdir),
@@ -857,7 +922,7 @@ class RunManager:
                 self._store.append_logs_batch(rows)
 
     def _log(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
-        text = _clean_line(text)
+        text = _redact(_clean_line(text), self._secrets)
         entry = {
             "ts": now_iso(),
             "text": text,
@@ -1182,6 +1247,13 @@ class RunManager:
                         "running without confinement",
                         "system",
                     )
+            else:
+                self._log(
+                    None,
+                    "Filesystem sandbox is off · commands can write anywhere "
+                    "this user can",
+                    "system",
+                )
 
             backup_value = str(options.get("backups_dir") or "").strip()
             backups_root = Path(backup_value).expanduser() if backup_value else None
@@ -1530,7 +1602,7 @@ class RunManager:
     ) -> tuple[str, int | None, str | None]:
         options = options or {}
         env = {
-            **os.environ,
+            **allowlisted_environ(),
             "HANDOFF_FILE": str(file_path),
             "HANDOFF_FILENAME": str(item.get("filename", "")),
             "HANDOFF_DIR": str(file_path.parent),
@@ -1560,6 +1632,7 @@ class RunManager:
             shutil.which("sh") or "/bin/sh"
         )
         wrapped: list[str] | None = None
+        sandbox_error = ""
         if bool(options.get("sandbox_runs", True)) and not sandbox.in_container():
             protected = [file_path.parent]
             for key in ("data_dir", "backups_dir"):
@@ -1575,8 +1648,18 @@ class RunManager:
                     read_only=read_only,
                     protected_paths=protected,
                 )
-            except Exception:  # noqa: BLE001 - fall back to an unwrapped run
+            except Exception as exc:  # noqa: BLE001 - keep the reason for the log
                 wrapped = None
+                sandbox_error = str(exc) or exc.__class__.__name__
+            if wrapped is None:
+                self._log(
+                    item["id"],
+                    "Sandbox was requested but could not be built; refusing to run "
+                    "unsandboxed. Disable \"Confine agents\" to run anyway."
+                    + (f" ({sandbox_error})" if sandbox_error else ""),
+                    "error",
+                )
+                return ("failed", None, "Sandbox unavailable; run refused")
 
         if wrapped is not None:
             launch: Any = wrapped

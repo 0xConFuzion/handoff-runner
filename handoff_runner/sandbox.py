@@ -114,6 +114,8 @@ def safe_join(root: str | Path, name: str, *, label: str = "Filename") -> Path:
     text = str(name or "")
     if not text or text in {".", ".."} or Path(text).name != text:
         raise AccessError(f"Invalid {label.lower()}.")
+    if "\x00" in text:
+        raise AccessError(f"Invalid {label.lower()}.")
     root_path = Path(root)
     target = root_path / text
     ensure_inside(target, root_path, label=label)

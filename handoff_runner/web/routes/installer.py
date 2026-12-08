@@ -93,21 +93,23 @@ def api_llama_install():
             "verifying",
         }:
             return helpers.error("A llama.cpp install is already in progress.", 409)
+        # Reserve the state atomically so two requests cannot both start.
+        deps.installer_state.update(
+            state="resolving",
+            label="llama.cpp",
+            variant=variant,
+            tag="",
+            bytes=0,
+            total=0,
+            percent=0,
+            speed=0,
+            eta=None,
+            message="Starting install…",
+            binary="",
+            started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        )
     deps.installer_cancel.clear()
-    _update_installer(
-        state="resolving",
-        label="llama.cpp",
-        variant=variant,
-        tag="",
-        bytes=0,
-        total=0,
-        percent=0,
-        speed=0,
-        eta=None,
-        message="Starting install…",
-        binary="",
-        started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
-    )
+    deps.manager.publish("llama_install", _installer_snapshot())
     threading.Thread(
         target=_run_install, args=(variant,), daemon=True, name="llama-install"
     ).start()

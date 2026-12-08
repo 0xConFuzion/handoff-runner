@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 
 _CACHE: dict[str, object] = {"at": 0.0, "models": [], "binary": ""}
+# Linux caps a single argv element at 128 KiB; stay well below it.
+MAX_ARGV_CONTENT_BYTES = 64 * 1024
 _CACHE_TTL = 60.0
 
 
@@ -143,6 +145,14 @@ def build_command(
     if auto:
         args.append("--auto")
     if attach_file and file_path:
+        args += ["--file", file_path]
+        args.append(
+            "Read and execute the handoff document in the attached file. "
+            "Follow it carefully in the current working directory."
+        )
+    elif file_path and len(content.encode("utf-8", "replace")) > MAX_ARGV_CONTENT_BYTES:
+        # Long handoffs exceed the per-argument limit (MAX_ARG_STRLEN on Linux).
+        # Attach the handoff file the runner already manages instead.
         args += ["--file", file_path]
         args.append(
             "Read and execute the handoff document in the attached file. "

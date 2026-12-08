@@ -374,3 +374,46 @@ def test_queue_payload_keeps_step_models_as_an_object(client):
     item = _file(rescan)
     assert isinstance(item["step_models"], dict)
     assert item["step_models"] == {key: {"model": "gpt-5", "engine": ""}}
+
+
+# -- run guardrails ----------------------------------------------------------
+def test_run_start_dedupes_duplicate_filenames(client, monkeypatch):
+    test_client, _app, handoffs = client
+    _write(handoffs)
+    _rescan(test_client)
+    from handoff_runner.web.routes import runs as runs_module
+
+    captured = {}
+    original = runs_module.deps.manager.start
+
+    def fake_start(names, options, **kwargs):
+        captured["names"] = list(names)
+        raise runs_module.RunnerError("stop here")
+
+    monkeypatch.setattr(runs_module.deps.manager, "start", fake_start)
+    response = test_client.post(
+        "/api/run/start", json={"filenames": ["plan.md", "plan.md", "plan.md"]}
+    )
+    assert response.status_code == 409
+    assert captured["names"] == ["plan.md"]
+
+
+def test_run_start_rejects_too_many_handoffs(client, monkeypatch):
+    test_client, _app, handoffs = client
+    _write(handoffs)
+    _rescan(test_client)
+    from handoff_runner.web.routes import runs as runs_module
+
+    monkeypatch.setattr(runs_module, "MAX_RUN_ITEMS", 1)
+    response = test_client.post(
+        "/api/run/start", json={"filenames": ["plan.md", "plan.md"]}
+    )
+    # Duplicates collapse to one name, so this is allowed.
+    assert response.status_code != 400
+    _write(handoffs, "second.md")
+    _rescan(test_client)
+    response = test_client.post(
+        "/api/run/start", json={"filenames": ["plan.md", "second.md"]}
+    )
+    assert response.status_code == 400
+    assert "limited to 1 handoffs" in response.get_json()["error"]

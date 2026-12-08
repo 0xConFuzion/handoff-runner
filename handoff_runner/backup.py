@@ -271,6 +271,10 @@ def create_backup(
             archive.writestr(_zip_info(MANIFEST_NAME, stat.S_IFREG | 0o644), manifest)
         if file_count == 0 and errors:
             raise BackupError(f"Could not back up {source}: {errors[0]}")
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
         os.replace(temporary, destination)
     except Exception:
         try:

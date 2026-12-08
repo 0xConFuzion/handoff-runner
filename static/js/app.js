@@ -1489,7 +1489,8 @@ function makeLogLine(entry) {
   }
   const timestamp = document.createElement('span');
   timestamp.className = 'log-time';
-  timestamp.textContent = clock(entry.ts);
+  timestamp.textContent = entry.ts ? clock(entry.ts) : '';
+  if (!entry.ts) timestamp.hidden = true;
   const text = document.createElement('span');
   text.className = 'log-text';
   text.textContent = entry.text;
@@ -3159,7 +3160,7 @@ function renderModelBrowser() {
     return;
   }
   if (!S.models.models.length) {
-    container.innerHTML = '<div class="hf-empty"><span data-icon="search"></span><span>Search for a GGUF model above.</span></div>';
+    container.innerHTML = '<div class="hf-empty"><span data-icon="search"></span><span>No models found.</span></div>';
     applyIcons(container);
     return;
   }
@@ -5357,7 +5358,7 @@ async function init() {
         !S.modal && !S.dragFilename) {
       refreshFilesQuiet();
     }
-  }, 20000);
+  }, 60000);
 }
 
 document.addEventListener('DOMContentLoaded', init);

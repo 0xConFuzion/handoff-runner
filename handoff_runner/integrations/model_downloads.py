@@ -198,25 +198,35 @@ class ModelDownloadManager:
         with self._lock:
             if self._state.get("state") in {"resolving", "downloading", "verifying"}:
                 raise ModelSourceError("A model download is already in progress.")
-        plan = _validated_plan(
-            source.download_plan(repo_id, filename, dict(config or {}))
-        )
+            # Reserve the state atomically before doing any network work.
+            self._state.update(
+                state="resolving",
+                source_id=str(getattr(source, "id", "")),
+                repo=repo_id,
+                file=filename,
+                files=[],
+                bytes=0,
+                total=0,
+                percent=0,
+                speed=0,
+                eta=None,
+                message="Preparing download…",
+                path="",
+                started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            )
+        try:
+            plan = _validated_plan(
+                source.download_plan(repo_id, filename, dict(config or {}))
+            )
+        except Exception:
+            self._update(state="error", message="Could not prepare the download.")
+            raise
         total = sum(entry["size"] for entry in plan)
         self._cancel.clear()
         self._update(
             state="resolving",
-            source_id=str(getattr(source, "id", "")),
-            repo=repo_id,
-            file=filename,
             files=[entry["filename"] for entry in plan],
-            bytes=0,
             total=total,
-            percent=0,
-            speed=0,
-            eta=None,
-            message="Preparing download…",
-            path="",
-            started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         )
         threading.Thread(
             target=self._run,
@@ -246,7 +256,35 @@ class ModelDownloadManager:
         total = sum(entry["size"] for entry in plan)
         completed = 0
         primary = ""
+
+        def manifest_path() -> Path | None:
+            """Where the download manifest lives (next to the primary file)."""
+            target = primary or str(
+                model_destination(models_dir, subdir, repo, plan[0]["filename"])
+            )
+            return Path(target).parent / ".handoff-download.json"
+
+        def write_manifest(state: str, **extra: Any) -> None:
+            path = manifest_path()
+            if path is None:
+                return
+            payload = {
+                "source_id": str(getattr(source, "id", "")),
+                "repo": repo,
+                "files": [entry["filename"] for entry in plan],
+                "state": state,
+                "total": total,
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                **extra,
+            }
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            except OSError:
+                pass
+
         try:
+            write_manifest("downloading", started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
             for entry in plan:
                 destination = model_destination(
                     models_dir, subdir, repo, entry["filename"]
@@ -301,16 +339,10 @@ class ModelDownloadManager:
                 primary = str(
                     model_destination(models_dir, subdir, repo, plan[0]["filename"])
                 )
-            sidecar = {
-                "source_id": str(getattr(source, "id", "")),
-                "repo": repo,
-                "files": [entry["filename"] for entry in plan],
-                "downloaded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                "primary": primary,
-            }
-            Path(primary).parent.mkdir(parents=True, exist_ok=True)
-            (Path(primary).parent / ".handoff-download.json").write_text(
-                json.dumps(sidecar, indent=2), encoding="utf-8"
+            write_manifest(
+                "done",
+                downloaded_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                primary=primary,
             )
             self._update(
                 state="done",
@@ -322,11 +354,13 @@ class ModelDownloadManager:
                 message="Model downloaded.",
             )
         except DownloadCancelled:
+            write_manifest("cancelled", primary=primary)
             self._update(
                 state="cancelled",
                 message="Download cancelled. Partial data is kept for resume.",
             )
         except (DownloadError, ModelSourceError) as exc:
+            write_manifest("error", primary=primary, error=str(exc))
             self._update(state="error", message=str(exc))
         except Exception as exc:  # noqa: BLE001 - a plugin bug must not kill the app
             self._update(state="error", message=f"Download failed: {exc}")

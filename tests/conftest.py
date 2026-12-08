@@ -211,7 +211,10 @@ def e2e_app_temp(tmp_path, monkeypatch):
 def _open_browser():
     playwright = sync_playwright().start()
     browser = playwright.chromium.launch(headless=True)
-    page = browser.new_page()
+    # The app ships a strict CSP; the harness itself uses eval-based helpers
+    # (wait_for_function with string predicates), so bypass CSP in tests.
+    context = browser.new_context(bypass_csp=True)
+    page = context.new_page()
     page.set_default_timeout(PAGE_TIMEOUT)
     return playwright, browser, page
 

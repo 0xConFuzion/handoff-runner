@@ -31,7 +31,16 @@ def api_settings_get():
 
 @bp.post("/api/settings")
 def api_settings_save():
-    data = request.get_json(silent=True) or {}
+    try:
+        data = request.get_json(silent=False)
+    except Exception:  # noqa: BLE001
+        return helpers.error("Expected a JSON object.")
+    if data is None:
+        raw = request.get_data(cache=True, as_text=True)
+        if raw.strip() == "":
+            data = {}
+        else:
+            return helpers.error("Expected a JSON object.")
     if not isinstance(data, dict):
         return helpers.error("Expected a settings object.")
 
@@ -122,6 +131,19 @@ def api_settings_save():
         if not model.is_file():
             return helpers.error(f"Model file not found: {model}")
         updated["model_path"] = str(model.resolve())
+    if "llama_extra_args" in updated and updated["llama_extra_args"]:
+        import shlex as _shlex
+        from handoff_runner.engines.llamacpp import validate_extra_args
+        try:
+            tokens = _shlex.split(updated["llama_extra_args"])
+        except ValueError as exc:
+            return helpers.error(f"Could not parse extra llama.cpp arguments: {exc}")
+        blocked = validate_extra_args(tokens)
+        if blocked:
+            return helpers.error(
+                "These extra arguments are not allowed: " + ", ".join(blocked)
+            )
+
     if "opencode_model" in updated:
         model = updated["opencode_model"]
         if model and "/" not in model:

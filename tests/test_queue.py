@@ -59,6 +59,28 @@ class TestQueueSync:
         (handoffs / "ok.md").write_text("# ok\n", encoding="utf-8")
         assert _names(store.sync_queue(handoffs)) == ["UPPER.MD", "ok.md"]
 
+    def test_sync_skips_escaping_symlinks(self, store, handoffs, tmp_path):
+        outside = tmp_path / "outside.md"
+        outside.write_text("# outside\n", encoding="utf-8")
+        (handoffs / "link.md").symlink_to(outside)
+        (handoffs / "real.md").write_text("# real\n", encoding="utf-8")
+        assert _names(store.sync_queue(handoffs)) == ["real.md"]
+
+    def test_sync_keeps_symlinks_that_stay_inside(self, store, handoffs):
+        target = handoffs / "target.md"
+        target.write_text("# target\n", encoding="utf-8")
+        (handoffs / "alias.md").symlink_to(target)
+        assert _names(store.sync_queue(handoffs)) == ["alias.md", "target.md"]
+
+    def test_sync_drops_a_previously_synced_escaping_symlink(self, store, handoffs, tmp_path):
+        outside = tmp_path / "outside.md"
+        outside.write_text("# outside\n", encoding="utf-8")
+        link = handoffs / "link.md"
+        link.symlink_to(outside)
+        # Simulate a legacy database row that was synced before the guard.
+        store.sync_queue(handoffs)
+        assert _names(store.sync_queue(handoffs)) == []
+
     def test_sync_creates_missing_directory(self, store, tmp_path):
         missing = tmp_path / "not-there" / "handoffs"
         assert store.sync_queue(missing) == []

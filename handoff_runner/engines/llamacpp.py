@@ -24,12 +24,64 @@ ANSI_RE = re.compile(
 )
 
 
+# Flags the app owns: extra args must not be able to rebind the server to a
+# public interface, change the port, set an API key, or enable a web UI.
+BLOCKED_EXTRA_FLAGS = {
+    "--host", "-h",
+    "--port", "-p",
+    "--api-key", "--api-key-file",
+    "--webui", "--no-webui", "--webui-port",
+    "--path",
+    "--log-file",
+}
+
+
+def validate_extra_args(tokens: list[str]) -> list[str]:
+    """Return the blocked flags found in *tokens* (empty when all are fine)."""
+    found: list[str] = []
+    for token in tokens:
+        flag = token.split("=", 1)[0]
+        if flag in BLOCKED_EXTRA_FLAGS and flag not in found:
+            found.append(flag)
+    return found
+
+
 class LlamaError(RuntimeError):
     """A model could not be loaded or the server failed."""
 
 
 class LlamaCancelled(LlamaError):
     """The user stopped the run while the model was starting/inferring."""
+
+
+# Bounds for the model scan: a hostile or huge tree must not hang the app.
+MAX_SCAN_DEPTH = 8
+MAX_SCAN_ENTRIES = 20000
+MAX_SCAN_MODELS = 500
+
+
+def _bounded_gguf_walk(root: Path):
+    """Yield GGUF paths under *root*, bounded by depth and entry count."""
+    visited = 0
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    while stack:
+        current, depth = stack.pop()
+        try:
+            entries = list(current.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            visited += 1
+            if visited > MAX_SCAN_ENTRIES:
+                return
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    if depth < MAX_SCAN_DEPTH:
+                        stack.append((entry, depth + 1))
+                elif entry.suffix.lower() == ".gguf" and entry.is_file():
+                    yield entry
+            except OSError:
+                continue
 
 
 def scan_models(*directories: str | Path) -> list[dict]:
@@ -42,11 +94,7 @@ def scan_models(*directories: str | Path) -> list[dict]:
         root = Path(directory).expanduser()
         if not root.is_dir():
             continue
-        try:
-            candidates = sorted(root.rglob("*.gguf"))
-        except OSError:
-            continue
-        for path in candidates:
+        for path in _bounded_gguf_walk(root):
             key = str(path.resolve())
             if key in seen or not path.is_file():
                 continue
@@ -64,7 +112,7 @@ def scan_models(*directories: str | Path) -> list[dict]:
                     "modified": stat.st_mtime,
                 }
             )
-            if len(models) >= 500:
+            if len(models) >= MAX_SCAN_MODELS:
                 break
     models.sort(key=lambda item: item["name"].lower())
     return models
@@ -208,9 +256,17 @@ class LlamaServer:
         extra = str(config.get("extra_args") or "").strip()
         if extra:
             try:
-                args += shlex.split(extra)
+                parsed = shlex.split(extra)
             except ValueError as exc:
                 raise LlamaError(f"Could not parse extra llama.cpp arguments: {exc}") from exc
+            blocked = validate_extra_args(parsed)
+            if blocked:
+                raise LlamaError(
+                    "These extra arguments are not allowed: "
+                    + ", ".join(blocked)
+                    + ". The app controls the host, port, API key, and web UI."
+                )
+            args += parsed
 
         with self._lock:
             self._logs.clear()

@@ -70,6 +70,59 @@ installer_cancel = deps.installer_cancel
 
 app = _create_app()
 
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+@app.before_request
+def _guard_request():
+    from flask import request, jsonify
+    # Host allowlist (DNS rebinding). Allow localhost/127.0.0.1 and the bound host.
+    host = (request.host or "").split(":")[0].lower()
+    allowed_hosts = {"127.0.0.1", "localhost", "::1", ""}
+    if host and host not in allowed_hosts:
+        return jsonify({"error": "Forbidden host."}), 400
+    if request.method in _MUTATING_METHODS and request.path.startswith("/api/"):
+        # Reject the CSRF-capable "simple" content types; JSON is required for
+        # bodies, while bodyless calls (rescan, stop, cancel, ...) stay allowed.
+        ct = (request.content_type or "").lower()
+        if ct.startswith(("application/x-www-form-urlencoded", "multipart/form-data", "text/plain")):
+            return jsonify({"error": "Expected Content-Type: application/json."}), 415
+        # Origin / Sec-Fetch-Site check (best-effort; allow same-origin and no Origin)
+        origin = request.headers.get("Origin")
+        if origin:
+            from urllib.parse import urlparse
+            ohost = (urlparse(origin).hostname or "").lower()
+            if ohost and ohost not in {"127.0.0.1", "localhost", "::1"}:
+                return jsonify({"error": "Forbidden origin."}), 403
+        sec = request.headers.get("Sec-Fetch-Site")
+        if sec and sec not in {"same-origin", "same-site", "none"}:
+            return jsonify({"error": "Forbidden origin."}), 403
+    return None
+
+@app.after_request
+def _security_headers(response):
+    from flask import request
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    # strip server version
+    return response
+
+@app.errorhandler(404)
+def _api_404(error):
+    from flask import request, jsonify
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Not found.'}), 404
+    return error
+
+@app.errorhandler(405)
+def _api_405(error):
+    from flask import request, jsonify
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Method not allowed.'}), 405
+    return error
+
 
 # -- entry point ----------------------------------------------------------
 def main() -> None:

@@ -29,6 +29,7 @@ registry: PluginRegistry
 manager: RunManager
 model_downloads: ModelDownloadManager
 installer_lock: threading.Lock
+restore_lock: threading.Lock
 installer_state: dict[str, Any]
 installer_cancel: threading.Event
 services: list[Any] = []
@@ -140,7 +141,7 @@ def _migrate_model_storage() -> None:
 def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
     global store, registry, manager, model_downloads, services
-    global installer_lock, installer_state, installer_cancel
+    global installer_lock, installer_state, installer_cancel, restore_lock
 
     # A re-import (the test harness does this) must not leave old service
     # threads running against the previous singletons.
@@ -162,6 +163,7 @@ def initialize() -> None:
     start_services()
 
     installer_lock = threading.Lock()
+    restore_lock = threading.Lock()
     installer_state = {
         "state": "idle",
         "label": "",

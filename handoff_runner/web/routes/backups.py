@@ -170,6 +170,8 @@ def api_backups_restore(run: str):
         return helpers.error("Restore requires explicit confirmation.")
     if deps.manager.is_running:
         return helpers.error("Stop the active run before restoring a backup.", 409)
+    if not deps.restore_lock.acquire(blocking=False):
+        return helpers.error("A restore is already in progress.", 409)
 
     try:
         group = _group(run)
@@ -193,6 +195,8 @@ def api_backups_restore(run: str):
         )
     except backup.BackupError as exc:
         return helpers.error(str(exc))
+    finally:
+        deps.restore_lock.release()
 
     return jsonify(
         {

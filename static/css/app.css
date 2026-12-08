@@ -58,11 +58,11 @@
   --surface-2: #2c2c2e;
   --surface-raised: rgba(28, 28, 30, 0.74);
   --text: #f5f5f7;
-  --text-secondary: #a1a1a6;
-  --text-tertiary: #8e8e93;
+  --text-secondary: #d1d1d6;
+  --text-tertiary: #b8b8bd;
   --border: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.2);
-  --accent: #0a84ff;
+  --accent: #2997ff;
   --accent-hover: #409cff;
   --accent-soft: rgba(10, 132, 255, 0.17);
   --green: #30d158;
@@ -693,7 +693,6 @@ code {
 .queue-item:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
 }
 
 .queue-item.is-new {
@@ -918,7 +917,7 @@ code {
 }
 
 .badge.is-steps {
-  color: var(--accent);
+  color: var(--accent-hover);
   background: var(--accent-soft);
 }
 
@@ -2399,6 +2398,7 @@ code {
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(16px);
   animation: toast-in 0.3s var(--spring) both;
+  pointer-events: auto;
 }
 
 [data-theme="dark"] .toast {
@@ -2509,7 +2509,7 @@ code {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .topbar {
     height: auto;
   }
@@ -3189,6 +3189,7 @@ code {
 /* Settings */
 .settings-grid {
   gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .settings-savebar {
@@ -3634,6 +3635,7 @@ code {
   color: #fff;
   font-size: 10.5px;
   font-weight: 650;
+  pointer-events: auto;
 }
 
 .toast-action:hover {
@@ -3928,6 +3930,7 @@ code {
     bottom: auto;
     align-items: center;
     flex-direction: row;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px 10px;
   }
@@ -3937,12 +3940,19 @@ code {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex: 1 1 auto;
+  }
+
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .settings-savebar-actions {
     width: auto;
     margin-left: auto;
     gap: 6px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
   }
 
   .settings-savebar-actions .btn {
@@ -3950,6 +3960,7 @@ code {
     height: 32px;
     padding: 0 10px;
     font-size: 11.5px;
+    white-space: nowrap;
   }
 
   .modal-foot {
@@ -5231,6 +5242,7 @@ code {
 /* The save bar sticks below the jump nav. */
 #panel-settings .settings-savebar {
   top: calc(var(--nav-height) + 62px);
+  flex-wrap: wrap;
 }
 
 #panel-settings .settings-card {
@@ -5327,7 +5339,7 @@ code {
   align-items: start;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 760px) {
   .models-grid {
     grid-template-columns: minmax(0, 1fr);
   }

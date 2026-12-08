@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -96,10 +97,35 @@ def iso_from_mtime(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds")
 
 
+def _restrict_permissions(path: Path, mode: int) -> None:
+    """Best-effort chmod; never fail the caller over permissions."""
+    try:
+        if path.exists():
+            os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def _is_handoff_file(entry: Path, root: Path) -> bool:
+    """True for a real .md file that stays inside the handoff folder.
+
+    Escaping symlinks are skipped: they would be hidden from the queue list
+    (the payload enforces confinement) yet stay enabled in the database and
+    block every run with "Handoff file not found".
+    """
+    try:
+        if not entry.is_file() or entry.suffix.lower() != ".md":
+            return False
+        return entry.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
 class Store:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        _restrict_permissions(self.db_path.parent, 0o700)
         # Concurrent HTTP requests can all reconcile the queue at once. A
         # re-entrant lock lets an importer hold it across file publication and
         # a nested sync_queue() call.
@@ -112,6 +138,9 @@ class Store:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=15000")
+        # The database and its WAL/SHM sidecars hold handoff text: owner-only.
+        for suffix in ("", "-wal", "-shm"):
+            _restrict_permissions(Path(str(self.db_path) + suffix), 0o600)
         return conn
 
     def _init_schema(self) -> None:
@@ -245,10 +274,11 @@ class Store:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         with self._queue_lock:
+            root = directory.resolve()
             on_disk = sorted(
                 entry.name
                 for entry in directory.iterdir()
-                if entry.is_file() and entry.suffix.lower() == ".md"
+                if _is_handoff_file(entry, root)
             )
             conn = self.connect()
             try:
