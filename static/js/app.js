@@ -90,6 +90,7 @@ const S = {
   unseenLines: 0,
   settingsPopulated: false,
   settingsDirty: false,
+  savedFormValues: null,
   seenSnapshot: false,
   lastActiveItemId: null,
   modal: null,
@@ -1780,6 +1781,15 @@ function connectEvents() {
     applyRunFinished(data.run);
   });
 
+  source.addEventListener('watchdog', (event) => {
+    let status;
+    try { status = JSON.parse(event.data); } catch (error) { return; }
+    const plugin = (S.plugins || []).find((entry) => entry.id === 'watchdog');
+    if (!plugin) return;
+    plugin.status = status;
+    if ($('#pluginServices')) renderPlugins();
+  });
+
   source.addEventListener('llama', (event) => {
     S.llama = JSON.parse(event.data);
     renderLlama();
@@ -2213,6 +2223,7 @@ function populateSettings(force = false) {
   updateEnginePanels();
   renderRetentionControls();
   S.settingsPopulated = true;
+  captureSettingsSnapshot();
   setDirty(false);
 }
 
@@ -2322,6 +2333,39 @@ function setDirty(dirty) {
   const discard = $('#discardBtn');
   if (discard) discard.disabled = !dirty;
 }
+
+function settingsFormValues() {
+  const form = $('#settingsForm');
+  const values = {};
+  if (!form) return values;
+  Array.from(form.elements).forEach((element) => {
+    if (!element.name) return;
+    if (element.type === 'checkbox') values[element.name] = element.checked ? '1' : '0';
+    else if (element.type === 'radio') {
+      if (element.checked) values[element.name] = element.value;
+    } else values[element.name] = element.value;
+  });
+  return values;
+}
+
+function captureSettingsSnapshot() {
+  S.savedFormValues = settingsFormValues();
+}
+
+function refreshDirty() {
+  const saved = S.savedFormValues || {};
+  const current = settingsFormValues();
+  const keys = new Set([...Object.keys(saved), ...Object.keys(current)]);
+  let dirty = false;
+  for (const key of keys) {
+    if ((saved[key] ?? '') !== (current[key] ?? '')) {
+      dirty = true;
+      break;
+    }
+  }
+  setDirty(dirty);
+}
+
 
 function renderCliPresets() {
   const container = $('#cliPresets');
@@ -2755,7 +2799,7 @@ async function loadApiModels() {
     }
     if (S.apiModels.length && !form.elements.api_model.value.trim()) {
       form.elements.api_model.value = S.apiModels[0].id;
-      setDirty(true);
+      refreshDirty();
     }
     renderApiMeta();
     toast(S.apiModels.length + ' model' + (S.apiModels.length === 1 ? '' : 's') + ' loaded.', 'success');
@@ -2958,7 +3002,7 @@ function renderModelDownload(status) {
     if (form) {
       form.elements.model_path.value = state.path;
       S.settings.model_path = state.path;
-      setDirty(true);
+      refreshDirty();
     }
     loadGgufModels(false);
     toast('Model downloaded and selected. Save settings to use it.', 'success');
@@ -3173,7 +3217,7 @@ function selectModelPath(path) {
   const form = $('#settingsForm');
   if (form) form.elements.model_path.value = path;
   S.settings.model_path = path;
-  setDirty(true);
+  refreshDirty();
   loadGgufModels(false);
   hfSetStatus('Selected ' + path.split('/').pop() + '. Save settings to use it.');
   renderHfBrowser();
@@ -3311,9 +3355,26 @@ function renderProviderCards() {
   });
 }
 
+function serviceStatusLine(status) {
+  if (!status) return '';
+  const bits = [status.running ? 'Running' : 'Stopped'];
+  if (status.sent) bits.push(status.sent + ' sent');
+  if (status.failed) bits.push(status.failed + ' failed');
+  if (status.dropped) bits.push(status.dropped + ' dropped');
+  if (status.last_alert) {
+    const alert = status.last_alert;
+    bits.push('last: ' + alert.rule + ' → ' + alert.provider + (alert.ok ? '' : ' (failed)') + ' · ' + relativeTime(alert.at));
+  }
+  if (status.stopped_runs) bits.push(status.stopped_runs + ' run' + (status.stopped_runs === 1 ? '' : 's') + ' stopped');
+  if (status.retries) bits.push(status.retries + ' retr' + (status.retries === 1 ? 'y' : 'ies'));
+  if (status.last_error) bits.push('error: ' + status.last_error);
+  return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
+}
+
 function pluginRow(descriptor) {
-  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : 'Provider';
-  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : 'server';
+  const isService = descriptor.kind === 'service';
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : 'Provider';
+  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : 'server';
   const badges = [
     descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
     kindLabel,
@@ -3322,7 +3383,7 @@ function pluginRow(descriptor) {
   if (!descriptor.healthy) badges.push('Error');
   else if (!descriptor.enabled) badges.push('Disabled');
   const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
-    descriptor.id !== 'opencode';
+    descriptor.id !== 'opencode' && (!isService || descriptor.enabled);
   return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
     '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
@@ -3330,6 +3391,7 @@ function pluginRow(descriptor) {
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
+      (isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
@@ -3343,9 +3405,11 @@ function renderPlugins() {
   const providers = (S.plugins || []).filter((plugin) => plugin.kind === 'provider');
   const importers = (S.plugins || []).filter((plugin) => plugin.kind === 'importer');
   const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
+  const services = (S.plugins || []).filter((plugin) => plugin.kind === 'service');
   const providerRoot = $('#pluginProviders');
   const importerRoot = $('#pluginImporters');
   const workflowRoot = $('#pluginWorkflows');
+  const serviceRoot = $('#pluginServices');
   if (providerRoot) {
     providerRoot.innerHTML = providers.map(pluginRow).join('') ||
       '<div class="empty compact"><p>No providers installed.</p></div>';
@@ -3382,12 +3446,24 @@ function renderPlugins() {
       input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
     });
   }
+  if (serviceRoot) {
+    serviceRoot.innerHTML = services.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No services installed.</p></div>';
+    applyIcons(serviceRoot);
+    serviceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    serviceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+  }
   const summary = $('#pluginsSummary');
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
     summary.textContent = providers.length + ' provider' + (providers.length === 1 ? '' : 's') +
       ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
       ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
+      ' · ' + services.length + ' service' + (services.length === 1 ? '' : 's') +
       (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
   }
   updateImportButtons();
@@ -3436,9 +3512,36 @@ function openPluginConfig(pluginId) {
     body: '<div class="plugin-config-form">' + fields + '</div>',
     focus: 'first',
     footer:
+      (descriptor.config_actions || []).map((action) =>
+        '<button class="btn btn-secondary" type="button" data-plugin-action="' + esc(action.id) + '">' + esc(action.label || action.id) + '</button>'
+      ).join('') +
+      '<span class="spacer"></span>' +
       '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
       '<button class="btn btn-primary" id="pluginConfigSave" type="button">Save plugin settings</button>',
     onMount(root) {
+      $$('[data-plugin-action]', root).forEach((button) => {
+        button.addEventListener('click', async () => {
+          setPending(button, true, 'Sending…');
+          try {
+            const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/action', {
+              method: 'POST',
+              body: { action: button.dataset.pluginAction },
+            });
+            const result = data.result || {};
+            if (result.ok) {
+              toast('Test notification sent.', 'success');
+            } else {
+              const failures = (result.results || []).filter((entry) => !entry.ok)
+                .map((entry) => entry.provider + ': ' + entry.error).join(' · ');
+              toast('Some notifications failed. ' + (failures || 'Unknown error'), 'error');
+            }
+          } catch (error) {
+            toast(error.message, 'error');
+          } finally {
+            setPending(button, false);
+          }
+        });
+      });
       $('#pluginConfigSave', root).addEventListener('click', async (event) => {
         const button = event.currentTarget;
         const payload = {};
@@ -4505,13 +4608,13 @@ function bindStaticEvents() {
   // Settings
   $('#settingsForm').addEventListener('input', (event) => {
     if (event.target.name) {
-      setDirty(true);
+      refreshDirty();
       renderSettingsSafety();
     }
   });
   $('#settingsForm').addEventListener('change', (event) => {
     if (event.target.name) {
-      setDirty(true);
+      refreshDirty();
       renderSettingsSafety();
     }
   });
@@ -4524,7 +4627,7 @@ function bindStaticEvents() {
     const button = event.target.closest('.engine-option[data-engine]');
     if (!button || button.disabled) return;
     setEngineUI(button.dataset.engine);
-    setDirty(true);
+    refreshDirty();
     if (button.dataset.engine === 'opencode') loadOpenCodeModels(false);
     if (button.dataset.engine === 'local') {
       loadGgufModels(false);
@@ -4572,7 +4675,7 @@ function bindStaticEvents() {
     if (!chip) return;
     const form = $('#settingsForm');
     form.elements.command_template.value = chip.dataset.preset;
-    setDirty(true);
+    refreshDirty();
   });
   $('#cliPreviewBtn').addEventListener('click', previewCliCommand);
   $('#pluginsReloadBtn').addEventListener('click', reloadPlugins);
@@ -4725,7 +4828,7 @@ function bindStaticEvents() {
           S.suppressAutoConfirm = true;
           autoInput.checked = true;
           S.suppressAutoConfirm = false;
-          setDirty(true);
+          refreshDirty();
           renderSettingsSafety();
         },
       });

@@ -1,0 +1,10 @@
+{
+  "id": "watchdog",
+  "name": "Watchdog",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "service",
+  "entry": "plugin.py",
+  "description": "Monitors runs and app health in the background and sends notifications.",
+  "enabled_by_default": false
+}

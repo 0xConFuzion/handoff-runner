@@ -15,7 +15,7 @@ def api_plugins():
 
 @bp.post("/api/plugins/reload")
 def api_plugins_reload():
-    deps.registry.reload()
+    deps.reload_plugins()
     return jsonify({"plugins": helpers._plugin_descriptors(), "errors": deps.registry.errors})
 
 
@@ -35,6 +35,7 @@ def api_plugin_enable(plugin_id: str):
         deps.store.set_settings(
             {f"plugin.{plugin_id}.enabled": "1" if enabled else "0"}
         )
+    deps.apply_service_state()
     return jsonify(
         {
             "plugins": helpers._plugin_descriptors(),
@@ -78,6 +79,15 @@ def api_plugin_config(plugin_id: str):
             updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
             continue
         updates[setting_key] = str(value or "").strip()
+    if descriptor.get("kind") == "service":
+        service = deps.registry.service(plugin_id)
+        if service is not None:
+            prospective = dict(current)
+            prospective.update(updates)
+            try:
+                service.validate(deps.registry.config_for(plugin_id, prospective))
+            except ValueError as exc:
+                return helpers.error(str(exc))
     deps.store.set_settings(updates)
     return jsonify(
         {
@@ -91,11 +101,16 @@ def api_plugin_config(plugin_id: str):
 @bp.post("/api/plugins/<plugin_id>/action")
 def api_plugin_action(plugin_id: str):
     provider = deps.registry.provider(plugin_id)
-    if provider is None:
-        return helpers.error("Plugin provider not found.", 404)
+    service = deps.registry.service(plugin_id) if provider is None else None
+    if provider is None and service is None:
+        return helpers.error("Plugin not found.", 404)
     action_id = str((request.get_json(silent=True) or {}).get("action") or "")
     try:
-        result = provider.action(action_id, helpers.raw_settings())
+        if service is not None:
+            options = deps.registry.config_for(plugin_id, helpers.raw_settings())
+            result = service.action(action_id, options)
+        else:
+            result = provider.action(action_id, helpers.raw_settings())
     except Exception as exc:  # noqa: BLE001
         return helpers.error(str(exc))
     return jsonify({"result": result})

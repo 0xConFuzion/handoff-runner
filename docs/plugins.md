@@ -1,12 +1,14 @@
 # Plugins and extension API
 
 Handoff Runner is a **modular monolith**. The core owns the queue, run lifecycle,
-history, logs, settings, backups, sandboxing, and the UI shell. Three extension
+history, logs, settings, backups, sandboxing, and the UI shell. Four extension
 points sit beside it:
 
 - **Providers** decide how a handoff reaches a model.
 - **Importers** decide how a document becomes individual queue tasks.
 - **Workflows** decide what happens around a handoff.
+- **Services** run in the background on their own thread for the life of the app
+  (for example, the bundled watchdog).
 
 The queue remains core-owned. A plugin cannot reorder the queue or write
 handoff files directly. Importers return task data; the core renders, names,
@@ -30,6 +32,7 @@ These are always enabled and cannot be removed.
 | `opencode` | Provider | Enabled |
 | `markdown-tasks` | Importer | Enabled |
 | `plan-then-code` | Workflow | Follows the Workspace toggle |
+| `watchdog` | Service | Disabled |
 
 OpenCode, Markdown Tasks, and Plan-then-code live under `plugins/` and use the
 same interface as third-party extensions.
@@ -209,6 +212,86 @@ WORKFLOW = MyWorkflow()
 A workflow may return an error via `WorkflowResult(error="...")`; the core marks
 the item failed and skips the provider run for that item.
 
+### Service manifest
+
+```json
+{
+  "id": "my-service",
+  "name": "My Service",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "service",
+  "entry": "plugin.py",
+  "description": "Runs in the background beside the app.",
+  "enabled_by_default": false
+}
+```
+
+### Service module
+
+```python
+import threading
+
+from handoff_runner.plugin_api import BaseService
+
+
+class MyService(BaseService):
+    id = "my-service"
+    name = "My Service"
+    version = "1.0.0"
+    description = "Runs in the background beside the app."
+    config_schema = [
+        {"key": "interval", "label": "Interval (seconds)", "type": "number", "default": "30"},
+    ]
+    config_actions = [{"id": "ping", "label": "Send a test ping"}]
+
+    def __init__(self):
+        self._stop = threading.Event()
+        self._thread = None
+        self._ctx = None
+
+    def validate(self, options):
+        if float(options.get("interval") or 30) <= 0:
+            raise ValueError("Interval must be positive.")
+
+    def status(self, options):
+        return {"running": self._thread is not None}
+
+    def action(self, action_id, options):
+        if action_id != "ping":
+            raise RuntimeError(f"Unknown action: {action_id}")
+        return {"ok": True}
+
+    def start(self, ctx):
+        self._ctx = ctx
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, args=(self._stop,), daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            self._thread = None
+
+    def _loop(self, stop):
+        while not stop.wait(1):
+            ctx = self._ctx
+            try:
+                ctx.store.get_settings()
+            except Exception:
+                pass
+
+
+SERVICE = MyService()
+```
+
+The context passed to `start()` exposes `store`, `manager`, `config`,
+`current_config()`, `data_dir`, `log()`, and `retry_failed()`. Services own their
+threads; the app only calls `start()` and `stop()`. Keep work out of the request
+path and catch exceptions inside your loop so a service can never take the app
+down.
+
 ## Discovery and validation
 
 At startup and on **Reload plugins**, the registry:
@@ -216,8 +299,8 @@ At startup and on **Reload plugins**, the registry:
 - scans `plugins/*/plugin.json`;
 - validates the ID, API version, kind, manifest, and entry;
 - ensures the entry stays inside the plugin folder;
-- imports the module and requires `PROVIDER`, `WORKFLOW`, or `IMPORTER`
-  according to the declared kind;
+- imports the module and requires `PROVIDER`, `WORKFLOW`, `IMPORTER`, or
+  `SERVICE` according to the declared kind;
 - matches the object ID to the manifest ID;
 - reports broken plugins in the Plugins view without crashing the app.
 
@@ -249,6 +332,13 @@ Providers may additionally implement:
 - `status(options)` — status object for UI/diagnostics.
 - `field_options(field, options)` — dynamic select/datalist values.
 - `action(action_id, options)` — provider-specific actions.
+
+Services may implement:
+
+- `validate(options)` — checked when their configuration is saved.
+- `status(options)` — shown under the service in the Plugins view.
+- `config_actions` and `action(action_id, options)` — buttons in the config
+  modal, such as sending a test notification.
 
 ## Formatting a source for the Markdown Tasks importer
 

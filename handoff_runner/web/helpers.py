@@ -229,4 +229,11 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
                     plugin_config[key] = ""
                     plugin_config[key + "__set"] = True
         descriptor["config"] = plugin_config
+        if descriptor.get("kind") == "service":
+            service = deps.registry.service(descriptor["id"])
+            if service is not None:
+                try:
+                    descriptor["status"] = service.status(plugin_config)
+                except Exception:  # noqa: BLE001 - status is diagnostics only
+                    descriptor["status"] = None
     return descriptors

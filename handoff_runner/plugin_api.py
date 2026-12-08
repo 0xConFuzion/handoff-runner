@@ -173,6 +173,45 @@ class WorkflowContext:
         return Path(self.options.get("handoff_dir") or self.path.parent)
 
 
+class ServiceContext:
+    """The narrow surface a long-lived service plugin runs against.
+
+    Services own their own thread(s); the app only starts and stops them.
+    """
+
+    def __init__(
+        self,
+        *,
+        store: Any,
+        manager: Any,
+        config: dict[str, Any],
+        data_dir: Path,
+        log: Callable[[str], None],
+        retry_failed: Callable[..., Any] | None = None,
+        current_config: Callable[[], dict[str, Any]] | None = None,
+    ) -> None:
+        self.store = store
+        self.manager = manager
+        self.config = config
+        self.data_dir = data_dir
+        self._log = log
+        self._retry_failed = retry_failed
+        self._current_config = current_config
+
+    def log(self, text: str) -> None:
+        self._log(text)
+
+    def current_config(self) -> dict[str, Any]:
+        if self._current_config is not None:
+            return self._current_config()
+        return dict(self.config)
+
+    def retry_failed(self, run_id: int, item_ids: list[int], whole: bool = False) -> Any:
+        if self._retry_failed is None:
+            raise RuntimeError("Retrying runs is not available in this context.")
+        return self._retry_failed(run_id, item_ids, whole)
+
+
 class Provider(Protocol):
     id: str
     name: str
@@ -276,6 +315,32 @@ class BaseWorkflow:
         config: dict[str, Any],
     ) -> WorkflowResult | None:
         return None
+
+
+class BaseService:
+    """Long-lived background extension started once and stopped on exit."""
+
+    id = "base-service"
+    name = "Base service"
+    version = "1.0.0"
+    description = ""
+    config_schema: list[dict[str, Any]] = []
+    config_actions: list[dict[str, Any]] = []
+
+    def validate(self, options: dict[str, Any]) -> None:
+        return
+
+    def status(self, options: dict[str, Any]) -> dict[str, Any] | None:
+        return None
+
+    def action(self, action_id: str, options: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError(f"Unknown action: {action_id}")
+
+    def start(self, ctx: ServiceContext) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        return
 
 
 class BaseImporter:

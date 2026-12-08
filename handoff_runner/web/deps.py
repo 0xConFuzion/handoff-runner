@@ -9,12 +9,14 @@ instead of caching the values themselves.
 from __future__ import annotations
 
 import threading
+import traceback
 from typing import Any
 
 from handoff_runner import backup, config
 from handoff_runner.integrations import huggingface
+from handoff_runner.plugin_api import ServiceContext
 from handoff_runner.plugin_registry import PluginRegistry
-from handoff_runner.runner import RunManager
+from handoff_runner.runner import RunManager, select_retry_items
 from handoff_runner.store import Store
 
 store: Store
@@ -24,12 +26,106 @@ model_downloads: huggingface.ModelDownloadManager
 installer_lock: threading.Lock
 installer_state: dict[str, Any]
 installer_cancel: threading.Event
+services: list[Any] = []
+_service_lock = threading.RLock()
+
+
+def _service_log(text: str) -> None:
+    print(f"[service] {text}", flush=True)
+
+
+def _service_retry_failed(run_id: int, item_ids: list[int], whole: bool = False) -> Any:
+    """Shared retry path for service plugins (the web layer owns run options)."""
+    from handoff_runner.web import helpers
+
+    run = store.get_run(run_id, include_logs=False)
+    if run is None:
+        raise RuntimeError(f"Run {run_id} not found.")
+    filenames, only_steps = select_retry_items(run, item_ids, whole)
+    if not filenames:
+        raise RuntimeError("No failed items to retry.")
+    return manager.start(
+        filenames,
+        helpers.run_options(),
+        only_steps=only_steps or None,
+    )
+
+
+def _service_context(service_id: str, settings: dict[str, Any]) -> ServiceContext:
+    return ServiceContext(
+        store=store,
+        manager=manager,
+        config=registry.config_for(service_id, settings),
+        data_dir=config.DATA_DIR,
+        log=_service_log,
+        retry_failed=_service_retry_failed,
+        current_config=lambda: registry.config_for(service_id, store.get_settings()),
+    )
+
+
+def start_services() -> None:
+    """Start enabled service plugins that are not running yet."""
+    with _service_lock:
+        settings = store.get_settings()
+        running = {service.id for service in services}
+        for service in registry.enabled_services(settings):
+            if service.id in running:
+                continue
+            try:
+                service.start(_service_context(service.id, settings))
+                services.append(service)
+            except Exception:  # noqa: BLE001 - a service must never break the app
+                traceback.print_exc()
+
+
+def stop_services() -> None:
+    """Stop every running service. Safe to call repeatedly."""
+    with _service_lock:
+        for service in list(services):
+            try:
+                service.stop()
+            except Exception:  # noqa: BLE001 - shutdown must keep going
+                traceback.print_exc()
+        services.clear()
+
+
+def apply_service_state() -> None:
+    """Reconcile running services with the saved enabled toggles."""
+    with _service_lock:
+        settings = store.get_settings()
+        enabled = {service.id for service in registry.enabled_services(settings)}
+        for service in list(services):
+            if service.id not in enabled:
+                try:
+                    service.stop()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+                services.remove(service)
+        start_services()
+
+
+def reload_plugins() -> PluginRegistry:
+    """Reload manifests without leaving old service threads behind."""
+    stop_services()
+    registry.reload()
+    start_services()
+    return registry
+
+
+def shutdown() -> None:
+    stop_services()
+    manager.shutdown()
 
 
 def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
-    global store, registry, manager, model_downloads
+    global store, registry, manager, model_downloads, services
     global installer_lock, installer_state, installer_cancel
+
+    # A re-import (the test harness does this) must not leave old service
+    # threads running against the previous singletons.
+    stop_services()
+    services = []
 
     store = Store(config.DB_PATH)
     store.ensure_settings(config.default_settings())
@@ -42,6 +138,7 @@ def initialize() -> None:
     registry = PluginRegistry()
     manager = RunManager(store, registry)
     model_downloads = huggingface.ModelDownloadManager(manager.publish)
+    start_services()
 
     installer_lock = threading.Lock()
     installer_state = {

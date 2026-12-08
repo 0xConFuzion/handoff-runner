@@ -26,8 +26,8 @@ Handoff Runner keeps that workflow in one local window:
   items, with a preview before anything is written.
 - Multiple providers: a safe preview, OpenCode Go (bundled plugin), any custom
   CLI, a managed local llama.cpp server, or an existing local OpenAI-compatible
-  API. Providers, importers, and workflows are pluggable; the queue and safety
-  model stay core.
+  API. Providers, importers, workflows, and background services are pluggable;
+  the queue and safety model stay core.
 - A **live runner** with steps, progress, a terminal, and stop/retry controls.
 - **History** with every run, per-file notes, full logs, export, and re-run.
 - Optional **backups** and **bubblewrap confinement** so agent changes are
@@ -435,6 +435,11 @@ Open **Plugins** in the top bar to see providers, importers, and workflows.
   bundled importer; file writes and queue order remain core-owned.
 - **Workflows** run before/after handoffs. Plan-then-code is a bundled workflow;
   queue order remains core-owned.
+- **Services** run in the background beside the app on their own thread. The
+  bundled **Watchdog** can monitor runs and app health, notify Slack, Discord,
+  Telegram, Pushover, Opsgenie, PagerDuty, Gotify, or a generic webhook, and
+  optionally stop a stuck run or retry a failed one. It is disabled by default;
+  its options only appear in Plugins while it is enabled.
 - External extensions live under `plugins/<id>/` with a `plugin.json` manifest.
   Drop one in, press **Reload plugins**, and configure it in the Plugins view.
 - Plugin configuration is schema-driven; secrets are stored server-side and
@@ -546,14 +551,14 @@ handoff_runner/
   backup.py     Pre-run working-directory snapshots
   store.py      SQLite: settings, queue, runs, items, logs
   runner.py     Core queue execution, streaming, cancellation, workflows
-  plugin_api.py Provider/importer/workflow interfaces and execution contexts
+  plugin_api.py Provider/importer/workflow/service interfaces and contexts
   plugin_registry.py  Built-in + external extension discovery and config
   task_import.py  Core importer service: sources, rendering, file writes, queue sync
   file_names.py Safe handoff filename helpers
   providers/    Built-in preview, CLI, local llama, and local API providers
   engines/      opencode.py, llamacpp.py, openai_api.py
   integrations/ downloads.py, llama_installer.py, huggingface.py
-plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, and extensions
+plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, extensions
 templates/      index.html
 static/         app.css, app.js
 tests/          pytest unit tests (migrations, queue, plugins, downloads, settings)
@@ -574,6 +579,7 @@ GET    /api/plugins                   providers, workflows, configs, errors
 POST   /api/plugins/reload            rescan plugins/ manifests
 POST   /api/plugins/<id>/enable       enable or disable a plugin
 POST   /api/plugins/<id>/config       save plugin schema config
+POST   /api/plugins/<id>/action       run a plugin action (e.g. test notification)
 POST   /api/importers/<id>/preview    preview tasks (read-only)
 POST   /api/importers/<id>/add        write selected tasks and sync queue
 POST   /api/importers/<id>/add-substeps  write one combined steps handoff

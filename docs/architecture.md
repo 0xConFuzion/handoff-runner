@@ -11,7 +11,7 @@ handoff_runner/
   config.py     Filesystem paths, defaults, CLI/llama detection
   store.py      SQLite access: settings, queue, runs, items, logs
   runner.py     Core queue execution, subprocess lifecycle, cancellation
-  plugin_api.py Provider/importer/workflow interfaces and result types
+  plugin_api.py Provider/importer/workflow/service interfaces and result types
   plugin_registry.py  Built-in + external extension discovery/validation/config
   task_import.py  Importer sources, rendering, safe writes, queue sync
   file_names.py Safe handoff filename helpers
@@ -21,7 +21,7 @@ handoff_runner/
   backup.py     Pre-run working-directory snapshots
   engines/      opencode.py, llamacpp.py, openai_api.py
   integrations/ downloads.py, llama_installer.py, huggingface.py
-plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, extensions
+plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, extensions
 templates/      Single-page shell
 static/         CSS design system and vanilla JS client
 ```
@@ -110,9 +110,17 @@ The worker then:
 5. Marks the leaf item and aggregates the parent; when done, marks the run.
 6. Broadcasts SSE events.
 
-Providers, importers, and workflows are resolved through `handoff_runner/plugin_registry.py`.
-Built-in providers always exist; bundled and external plugins are loaded from
-`plugins/*/plugin.json` and can be enabled or disabled in the Plugins view.
+Providers, importers, workflows, and services are resolved through
+`handoff_runner/plugin_registry.py`. Built-in providers always exist; bundled and
+external plugins are loaded from `plugins/*/plugin.json` and can be enabled or
+disabled in the Plugins view.
+
+Services are long-lived background extensions. `deps.start_services()` starts the
+enabled ones after the store and RunManager exist, and `deps.shutdown()` stops
+them before the manager shuts down. The bundled watchdog owns two daemon threads
+(monitor and notifier), subscribes to RunManager events, and never runs in the
+Flask request path. Disabling it stops both threads and hides its options; a
+failure inside a service is logged and contained.
 
 Cancellation sets a stop event and terminates the active process. Stale running
 runs are marked failed on startup.

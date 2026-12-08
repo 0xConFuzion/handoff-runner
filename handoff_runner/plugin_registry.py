@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ class PluginRegistry:
         self.providers: dict[str, Any] = {}
         self.workflows: dict[str, Any] = {}
         self.importers: dict[str, Any] = {}
+        self.services: dict[str, Any] = {}
         self.descriptors: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._manifests: dict[str, dict[str, Any]] = {}
@@ -32,6 +34,7 @@ class PluginRegistry:
         self.providers = {}
         self.workflows = {}
         self.importers = {}
+        self.services = {}
         self.descriptors = []
         self.errors = []
         self._manifests = {}
@@ -89,13 +92,14 @@ class PluginRegistry:
                     plugin_id in self.providers
                     or plugin_id in self.workflows
                     or plugin_id in self.importers
+                    or plugin_id in self.services
                 ):
                     raise ValueError("plugin id collides with a built-in")
                 if int(manifest.get("api_version") or 0) != API_VERSION:
                     raise ValueError(f"unsupported plugin api_version (expected {API_VERSION})")
                 kind = str(manifest.get("kind") or "")
-                if kind not in {"provider", "workflow", "importer"}:
-                    raise ValueError("kind must be provider, workflow, or importer")
+                if kind not in {"provider", "workflow", "importer", "service"}:
+                    raise ValueError("kind must be provider, workflow, importer, or service")
                 entry_name = str(manifest.get("entry") or "plugin.py")
                 entry = (folder / entry_name).resolve()
                 try:
@@ -109,11 +113,22 @@ class PluginRegistry:
                 if spec is None or spec.loader is None:
                     raise ValueError("could not create an import spec")
                 module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
+                # Register before exec: dataclasses (and pickling) look the
+                # owning module up in sys.modules while the class is created.
+                sys.modules[module_name] = module
+                try:
+                    spec.loader.exec_module(module)
+                except BaseException:
+                    sys.modules.pop(module_name, None)
+                    raise
                 if kind == "importer":
                     instance = getattr(module, "IMPORTER", None)
                     if instance is None:
                         raise ValueError("plugin.py must export IMPORTER for an importer plugin")
+                elif kind == "service":
+                    instance = getattr(module, "SERVICE", None)
+                    if instance is None:
+                        raise ValueError("plugin.py must export SERVICE for a service plugin")
                 else:
                     instance = getattr(module, "PROVIDER", None) or getattr(module, "WORKFLOW", None)
                     if instance is None:
@@ -138,6 +153,7 @@ class PluginRegistry:
                     "healthy": True,
                     "error": "",
                     "config_schema": config_schema,
+                    "config_actions": list(getattr(instance, "config_actions", []) or []),
                     "hooks": list(getattr(instance, "hooks", []) or []),
                     "manifest": manifest,
                     "path": str(folder),
@@ -146,6 +162,8 @@ class PluginRegistry:
                     self.providers[plugin_id] = instance
                 elif kind == "workflow":
                     self.workflows[plugin_id] = instance
+                elif kind == "service":
+                    self.services[plugin_id] = instance
                 else:
                     self.importers[plugin_id] = instance
                 self._manifests[plugin_id] = manifest
@@ -181,6 +199,9 @@ class PluginRegistry:
     def importer(self, importer_id: str) -> Any | None:
         return self.importers.get(importer_id)
 
+    def service(self, service_id: str) -> Any | None:
+        return self.services.get(service_id)
+
     def is_enabled(self, plugin_id: str, settings: dict[str, Any]) -> bool:
         if plugin_id in {"preview", "cli", "local", "api"}:
             return True
@@ -202,6 +223,14 @@ class PluginRegistry:
                 workflows.append(workflow)
         workflows.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
         return workflows
+
+    def enabled_services(self, settings: dict[str, Any]) -> list[Any]:
+        services = []
+        for service_id, service in self.services.items():
+            if self.is_enabled(service_id, settings):
+                services.append(service)
+        services.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
+        return services
 
     # -- settings/config -------------------------------------------------
     def _namespace_key(self, plugin_id: str, key: str) -> str:

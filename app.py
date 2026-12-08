@@ -54,7 +54,7 @@ def _create_app() -> Flask:
 
 
 deps.initialize()
-atexit.register(deps.manager.shutdown)
+atexit.register(deps.shutdown)
 
 # Re-export the singletons so tests, fixtures, and monkeypatches can keep
 # using ``app.store`` / ``app.manager`` exactly as before the split.
@@ -95,7 +95,7 @@ def main() -> None:
             threaded=True,
         )
     finally:
-        manager.shutdown()
+        deps.shutdown()
 
 
 if __name__ == "__main__":

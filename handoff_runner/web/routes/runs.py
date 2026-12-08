@@ -9,7 +9,7 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from handoff_runner import sandbox
-from handoff_runner.runner import RunnerError
+from handoff_runner.runner import RunnerError, select_retry_items
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("runs", __name__)
@@ -79,48 +79,11 @@ def api_run_retry():
     run = deps.store.get_run(run_id, include_logs=False)
     if run is None:
         return helpers.error("Run not found.", 404)
-    by_id = {item["id"]: item for item in run["items"]}
-    failed_children: dict[int, int] = {}
-    for item in run["items"]:
-        if item["parent_id"] is not None and item["status"] == "failed":
-            failed_children[item["parent_id"]] = failed_children.get(item["parent_id"], 0) + 1
-
-    filenames: list[str] = []
-    only_steps: dict[str, dict[str, str]] = {}
-    for item_id in dict.fromkeys(item_ids):
-        item = by_id.get(item_id)
-        if item is None:
-            return helpers.error(f"Run item {item_id} was not found.", 404)
-        if item["status"] != "failed":
-            continue
-        filename = item["filename"]
-        if whole or item["parent_id"] is None:
-            if item["parent_id"] is None and failed_children.get(item["id"]):
-                # The container failed because its children did; those are
-                # retried through their own ids.
-                continue
-            if filename not in filenames:
-                filenames.append(filename)
-            continue
-        step_key = str(item.get("step_key") or "")
-        if not step_key:
-            # Runs created before step keys existed can still retry one step by
-            # its 1-based index; the file may have changed since, hence the
-            # warning the runner logs when the index no longer matches.
-            step_index = int(item.get("step_index") or 0)
-            if step_index > 0:
-                only_steps.setdefault(filename, {})[f"#{step_index}"] = str(
-                    item.get("model") or ""
-                )
-            elif filename not in filenames:
-                filenames.append(filename)
-            continue
-        only_steps.setdefault(filename, {})[step_key] = str(item.get("model") or "")
-
-    # A whole-file retry supersedes step retries for the same file.
-    for filename in filenames:
-        only_steps.pop(filename, None)
-    filenames.extend(name for name in only_steps if name not in filenames)
+    try:
+        filenames, only_steps = select_retry_items(run, item_ids, whole)
+    except ValueError as exc:
+        status = 404 if str(exc).endswith("was not found.") else 400
+        return helpers.error(str(exc), status)
     if not filenames:
         return helpers.error("No failed items to retry.")
 

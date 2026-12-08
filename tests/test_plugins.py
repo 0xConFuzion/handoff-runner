@@ -56,6 +56,25 @@ def _workflow_entry(plugin_id: str) -> str:
     )
 
 
+def _service_entry(plugin_id: str) -> str:
+    return (
+        "class S:\n"
+        f"    id = {plugin_id!r}\n"
+        '    name = "S"\n'
+        '    version = "1.0.0"\n'
+        '    description = ""\n'
+        "    config_schema = []\n"
+        "\n"
+        "    def start(self, ctx):\n"
+        "        return None\n"
+        "\n"
+        "    def stop(self):\n"
+        "        return None\n"
+        "\n"
+        "SERVICE = S()\n"
+    )
+
+
 def _importer_entry(plugin_id: str) -> str:
     return (
         "class I:\n"
@@ -169,11 +188,11 @@ class TestManifestValidation:
             {"id": "wrong-api", "error": "unsupported plugin api_version (expected 1)"}
         ]
 
-    def test_kind_must_be_provider_workflow_or_importer(self, plugins_dir):
+    def test_kind_must_be_a_known_extension_point(self, plugins_dir):
         _write_plugin(plugins_dir, "bad-kind", manifest=_manifest("bad-kind", kind="engine"))
         reg = PluginRegistry(plugins_dir)
         assert _errors(reg, "bad-kind") == [
-            {"id": "bad-kind", "error": "kind must be provider, workflow, or importer"}
+            {"id": "bad-kind", "error": "kind must be provider, workflow, importer, or service"}
         ]
 
     def test_id_colliding_with_builtin_is_rejected(self, plugins_dir):
@@ -239,6 +258,27 @@ class TestManifestValidation:
         assert reg.errors == []
         assert reg.importer("tasks") is not None
         assert _descriptor(reg, "tasks")["kind"] == "importer"
+
+    def test_valid_service_plugin_loads(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "worker",
+            manifest=_manifest("worker", kind="service"), entry=_service_entry("worker"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert reg.errors == []
+        assert reg.service("worker") is not None
+        assert _descriptor(reg, "worker")["kind"] == "service"
+
+    def test_service_entry_must_export_service(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "empty-service",
+            manifest=_manifest("empty-service", kind="service"),
+            entry="# nothing exported\n",
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg, "empty-service") == [
+            {"id": "empty-service", "error": "plugin.py must export SERVICE for a service plugin"}
+        ]
 
 
 # -- duplicate ids --------------------------------------------------------------

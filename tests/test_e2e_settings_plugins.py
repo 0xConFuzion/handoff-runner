@@ -135,6 +135,27 @@ def test_dirty_tab_switch_save_and_discard(e2e_page):
     )
 
 
+def test_unchanged_edit_does_not_raise_the_dirty_guard(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "local"})
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_function(
+        "document.querySelector('[name=llama_port]') !== null &&"
+        " document.querySelector('[name=llama_port]').value === '8090'"
+    )
+
+    # Edit and then restore the value: the form matches the saved state again.
+    page.fill("[name=llama_port]", "9999")
+    page.fill("[name=llama_port]", "8090")
+    assert "All changes saved" in page.locator("#saveState").inner_text()
+
+    # Leaving Settings must not raise the unsaved-changes dialog.
+    page.click("#tabQueue")
+    page.wait_for_selector("#tabQueue.is-active")
+    assert page.locator("#modalTitle").count() == 0
+
+
 def test_configure_button_keeps_dirty_guard(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
