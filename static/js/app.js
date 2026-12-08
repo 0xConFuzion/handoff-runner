@@ -1781,12 +1781,13 @@ function connectEvents() {
     applyRunFinished(data.run);
   });
 
-  source.addEventListener('watchdog', (event) => {
-    let status;
-    try { status = JSON.parse(event.data); } catch (error) { return; }
-    const plugin = (S.plugins || []).find((entry) => entry.id === 'watchdog');
+  source.addEventListener('service', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    if (!data || !data.id) return;
+    const plugin = (S.plugins || []).find((entry) => entry.id === data.id);
     if (!plugin) return;
-    plugin.status = status;
+    plugin.status = data.status;
     if ($('#pluginServices')) renderPlugins();
   });
 

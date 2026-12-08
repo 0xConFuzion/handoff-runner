@@ -405,7 +405,9 @@ class WatchdogService(BaseService):
         if self._ctx is None:
             return
         try:
-            self._ctx.manager.publish("watchdog", self.status({}))
+            self._ctx.manager.publish(
+                "service", {"id": self.id, "status": self.status({})}
+            )
         except Exception:  # noqa: BLE001
             pass
 

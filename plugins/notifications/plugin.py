@@ -783,8 +783,8 @@ class NotificationsService(BaseService):
         if self._ctx is None:
             return
         try:
-            # A distinct event name keeps this status separate from the
-            # watchdog's. The UI can subscribe to ``service`` when it wants.
+            # Every service uses the same event shape so the UI can patch
+            # each row's status without knowing the plugin id.
             self._ctx.manager.publish(
                 "service", {"id": self.id, "status": self.status({})}
             )
