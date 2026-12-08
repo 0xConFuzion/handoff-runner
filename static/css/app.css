@@ -2703,6 +2703,9 @@ code {
 }
 
 :root[data-theme="dark"] {
+  /* These win over both earlier blocks, so the dark text tokens live here. */
+  --text-secondary: #d1d1d6;
+  --text-tertiary: #b8b8bd;
   --green: #30d158;
   --red: #ff6961;
   --amber: #ff9f0a;
