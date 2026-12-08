@@ -5176,3 +5176,129 @@ code {
 .engine-layout[hidden] {
   display: none;
 }
+
+/* Settings jump nav and data browser */
+
+.settings-nav {
+  position: sticky;
+  top: calc(var(--nav-height) + 8px);
+  z-index: 16;
+  display: flex;
+  gap: 5px;
+  margin-bottom: 14px;
+  padding: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  backdrop-filter: saturate(170%) blur(16px);
+  -webkit-backdrop-filter: saturate(170%) blur(16px);
+}
+
+.settings-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-nav button {
+  flex: none;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-nav button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.settings-nav button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The save bar sticks below the jump nav. */
+#panel-settings .settings-savebar {
+  top: calc(var(--nav-height) + 62px);
+}
+
+#panel-settings .settings-card {
+  scroll-margin-top: calc(var(--nav-height) + 124px);
+}
+
+.data-browser {
+  margin-top: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.data-browser-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 11px 13px;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.data-browser-toggle:hover {
+  background: var(--surface);
+}
+
+.data-browser-title {
+  font-weight: 650;
+  flex: none;
+}
+
+.data-browser-toggle .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.data-browser-chevron {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+  transition: transform 0.15s;
+}
+
+.data-browser-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.data-browser-toggle[aria-expanded="true"] .data-browser-chevron {
+  transform: rotate(180deg);
+}
+
+.data-browser-body {
+  padding: 12px 13px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.data-browser-body[hidden] {
+  display: none;
+}
+
+.backups-list {
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}

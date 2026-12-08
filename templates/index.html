@@ -287,6 +287,13 @@
         </div>
       </div>
 
+      <nav class="settings-nav" aria-label="Jump to a settings section">
+        <button type="button" data-settings-jump="settings-engine" class="is-active">Engine</button>
+        <button type="button" data-settings-jump="settings-workspace">Workspace</button>
+        <button type="button" data-settings-jump="settings-data">Data &amp; backups</button>
+        <button type="button" data-settings-jump="settings-system">System</button>
+      </nav>
+
       <form id="settingsForm" class="settings-grid" autocomplete="off" novalidate>
         <div class="settings-savebar" id="settingsSavebar">
           <span class="save-state" id="saveState">All changes saved</span>
@@ -642,49 +649,12 @@
           <div class="safety-note" id="sandboxNote">Checking bubblewrap availability…</div>
         </section>
 
-        <section class="card settings-card" id="settings-system">
+        <section class="card settings-card" id="settings-data">
           <div class="card-head">
             <div>
-              <h2>System</h2>
-              <p class="muted">Version, local paths, and backup usage.</p>
+              <h2>Data &amp; backups</h2>
+              <p class="muted">Run history, snapshots, and what gets pruned.</p>
             </div>
-            <button class="btn btn-small btn-secondary" id="systemRefreshBtn" data-icon="refresh" type="button">Refresh</button>
-          </div>
-
-          <div class="system-grid">
-            <div class="system-row">
-              <span>Version</span>
-              <strong id="systemVersion">—</strong>
-            </div>
-            <div class="system-row">
-              <span>Backups</span>
-              <strong id="systemBackups">—</strong>
-            </div>
-          </div>
-
-          <label class="field">
-            <span>Data folder</span>
-            <div class="path-field">
-              <input id="systemDataPath" readonly spellcheck="false">
-              <button class="icon-btn" type="button" data-copy-field="systemDataPath" data-icon="copy" aria-label="Copy data folder path"></button>
-            </div>
-          </label>
-          <label class="field">
-            <span>Backups folder</span>
-            <div class="path-field">
-              <input id="systemBackupsPath" readonly spellcheck="false">
-              <button class="icon-btn" type="button" data-copy-field="systemBackupsPath" data-icon="copy" aria-label="Copy backups folder path"></button>
-            </div>
-          </label>
-        </section>
-
-        <section class="card settings-card" id="settings-backup-retention">
-          <div class="card-head">
-            <div>
-              <h2>Data retention</h2>
-              <p class="muted">Keep run history and old snapshots in check.</p>
-            </div>
-            <button class="btn btn-small btn-secondary" id="backupPruneBtn" data-icon="refresh" type="button">Prune backups now</button>
           </div>
 
           <label class="field">
@@ -692,6 +662,8 @@
             <input name="history_retention_runs" type="number" min="0" step="1">
             <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
           </label>
+
+          <h3 class="settings-subhead">Backups</h3>
 
           <div class="switch-row">
             <div>
@@ -729,31 +701,73 @@
             </label>
           </div>
           <p class="hint">Backups are never pruned automatically until you choose a policy. The active run's backup folder is always protected.</p>
+          <div class="inline-actions">
+            <button class="btn btn-small btn-secondary" id="backupPruneBtn" data-icon="refresh" type="button">Prune backups now</button>
+          </div>
+
+          <div class="data-browser">
+            <button class="data-browser-toggle" id="backupsCollapseBtn" type="button" aria-expanded="false" aria-controls="backupsBody">
+              <span class="data-browser-title">Browse snapshots</span>
+              <span class="muted" id="backupsSummary">Loading snapshots…</span>
+              <span class="data-browser-chevron" data-icon="chevronDown" aria-hidden="true"></span>
+            </button>
+            <div class="data-browser-body" id="backupsBody" hidden>
+              <div class="inline-actions">
+                <button class="btn btn-small btn-secondary" id="backupsRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+              </div>
+
+              <div class="backups-error" id="backupsError" hidden></div>
+              <div class="backups-list" id="backupsList"></div>
+              <div class="empty backup-empty" id="backupsEmpty" hidden>
+                <span class="empty-icon" data-icon="folder" aria-hidden="true"></span>
+                <h3>No backups yet</h3>
+                <p>Turn on “Back up before each handoff” and run the queue to create a snapshot.</p>
+              </div>
+
+              <div class="note backup-restore-note">
+                <strong>Restoring merges files.</strong>
+                A restore writes the snapshot over your working directory. Files that exist in the
+                snapshot are overwritten; files created later and absent from the snapshot are left
+                alone. The restore action creates a pre-restore backup first.
+              </div>
+            </div>
+          </div>
         </section>
 
-        <section class="card settings-card" id="settings-backups">
+        <section class="card settings-card" id="settings-system">
           <div class="card-head">
             <div>
-              <h2>Backups</h2>
-              <p class="muted" id="backupsSummary">Loading snapshots…</p>
+              <h2>System</h2>
+              <p class="muted">Version, local paths, and backup usage.</p>
             </div>
-            <button class="btn btn-small btn-secondary" id="backupsRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+            <button class="btn btn-small btn-secondary" id="systemRefreshBtn" data-icon="refresh" type="button">Refresh</button>
           </div>
 
-          <div class="backups-error" id="backupsError" hidden></div>
-          <div class="backups-list" id="backupsList"></div>
-          <div class="empty backup-empty" id="backupsEmpty" hidden>
-            <span class="empty-icon" data-icon="folder" aria-hidden="true"></span>
-            <h3>No backups yet</h3>
-            <p>Turn on “Back up before each handoff” and run the queue to create a snapshot.</p>
+          <div class="system-grid">
+            <div class="system-row">
+              <span>Version</span>
+              <strong id="systemVersion">—</strong>
+            </div>
+            <div class="system-row">
+              <span>Backups</span>
+              <strong id="systemBackups">—</strong>
+            </div>
           </div>
 
-          <div class="note backup-restore-note">
-            <strong>Restoring merges files.</strong>
-            A restore writes the snapshot over your working directory. Files that exist in the
-            snapshot are overwritten; files created later and absent from the snapshot are left
-            alone. The restore action creates a pre-restore backup first.
-          </div>
+          <label class="field">
+            <span>Data folder</span>
+            <div class="path-field">
+              <input id="systemDataPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemDataPath" data-icon="copy" aria-label="Copy data folder path"></button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Backups folder</span>
+            <div class="path-field">
+              <input id="systemBackupsPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemBackupsPath" data-icon="copy" aria-label="Copy backups folder path"></button>
+            </div>
+          </label>
         </section>
       </form>
     </section>

@@ -39,6 +39,11 @@ def test_backups_panel_lists_runs_and_deletes_selection(e2e_page):
     page = e2e_page.page
     page.goto(e2e_page.base + "/#settings")
 
+    # The snapshot browser starts collapsed; open it to list runs.
+    assert page.locator("#backupsBody").is_hidden()
+    page.click("#backupsCollapseBtn")
+    assert page.locator("#backupsBody").is_visible()
+
     page.wait_for_selector(f'.backup-run[data-backup-run="{RUN}"]', timeout=15_000)
     assert page.locator(".backup-snapshot-row").count() == 2
     assert page.locator(f'.backup-run[data-backup-run="{RUN}"]').inner_text().find(RUN) >= 0
@@ -85,6 +90,7 @@ def test_backups_copy_path_and_restore_requires_confirmation(e2e_page):
         """
     )
     page.goto(e2e_page.base + "/#settings")
+    page.click("#backupsCollapseBtn")
     page.wait_for_selector(f'.backup-run[data-backup-run="{RUN}"]', timeout=15_000)
 
     copy_button = page.locator("[data-copy-path]").first

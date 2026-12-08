@@ -91,3 +91,28 @@ def test_engine_sidebar_collapses_and_remembers(e2e_page):
 
     page.click("#engineCollapseBtn")
     assert page.locator("#engineBody").is_visible()
+
+
+def test_settings_sections_are_ordered_and_jumpable(e2e_page):
+    page = e2e_page.page
+    page.goto(e2e_page.base + "/#settings")
+    page.wait_for_selector(".settings-nav")
+
+    order = page.evaluate(
+        "() => Array.from(document.querySelectorAll('#settingsForm .settings-card'))"
+        ".map((el) => el.id)"
+    )
+    assert order == [
+        "settings-engine",
+        "settings-workspace",
+        "settings-data",
+        "settings-system",
+    ]
+
+    button = page.locator('[data-settings-jump="settings-system"]')
+    button.click()
+    assert "is-active" in (button.get_attribute("class") or "")
+    page.wait_for_function(
+        "() => { const rect = document.querySelector('#settings-system').getBoundingClientRect();"
+        " return rect.top >= 0 && rect.top < window.innerHeight; }"
+    )

@@ -2259,6 +2259,13 @@ function applyEngineCollapsed(collapsed) {
   }
 }
 
+function applyBackupsCollapsed(collapsed) {
+  const body = $('#backupsBody');
+  const button = $('#backupsCollapseBtn');
+  if (body) body.hidden = collapsed;
+  if (button) button.setAttribute('aria-expanded', String(!collapsed));
+}
+
 function updateEnginePanels() {
   const engine = $('#engineInput') ? $('#engineInput').value : 'opencode';
   $$('[data-engine-panel]').forEach((panel) => {
@@ -4531,6 +4538,22 @@ function bindStaticEvents() {
     applyEngineCollapsed(collapsed);
     prefSet('hr-engine-open', collapsed ? '0' : '1');
   });
+  $('#backupsCollapseBtn').addEventListener('click', () => {
+    const body = $('#backupsBody');
+    const collapsed = body ? !body.hidden : false;
+    applyBackupsCollapsed(collapsed);
+    prefSet('hr-backups-open', collapsed ? '0' : '1');
+  });
+  $$('[data-settings-jump]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const target = document.getElementById(button.dataset.settingsJump);
+      if (!target) return;
+      $$('[data-settings-jump]').forEach((entry) => {
+        entry.classList.toggle('is-active', entry === button);
+      });
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
   $('.engine-panels').addEventListener('click', (event) => {
     const button = event.target.closest('[data-plugin-configure]');
     if (button) {
@@ -5067,6 +5090,7 @@ async function refreshState() {
 async function init() {
   bindStaticEvents();
   applyEngineCollapsed(prefGet('hr-engine-open', '1') !== '1');
+  applyBackupsCollapsed(prefGet('hr-backups-open', '0') !== '1');
   applyIcons();
   applyTheme(document.documentElement.dataset.themeMode || 'system', false);
   const autoScroll = prefGet('hr-auto-scroll', '1') === '1';
