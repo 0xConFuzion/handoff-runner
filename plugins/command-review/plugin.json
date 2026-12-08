@@ -1,0 +1,10 @@
+{
+  "id": "command-review",
+  "name": "Command Review",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "service",
+  "entry": "plugin.py",
+  "description": "Reviews shell commands before approval: a deterministic judge first, then the local model. Can advise or auto-decide.",
+  "enabled_by_default": false
+}
