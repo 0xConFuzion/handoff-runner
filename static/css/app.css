@@ -1669,6 +1669,28 @@ code {
   padding: 26px;
 }
 
+.settings-subhead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 26px 0 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 0.95rem;
+}
+
+.settings-subhead em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.settings-subhead + .field-grid,
+.settings-subhead + .field {
+  margin-top: 0;
+}
+
 .settings-card > .field + .field,
 .field-grid + .field,
 .field + .field-grid,
@@ -4712,6 +4734,59 @@ code {
 
 .import-empty p {
   font-size: 12.5px;
+}
+
+/* Upload preview */
+
+.upload-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.upload-row-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+.upload-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.upload-row-main strong,
+.upload-row-main .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-row-mode {
+  flex: none;
+}
+
+.upload-options {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
 }
 
 .import-summary {

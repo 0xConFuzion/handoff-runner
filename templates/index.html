@@ -97,8 +97,6 @@
                 <input id="queueFilter" type="search" placeholder="Filter handoffs" aria-label="Filter handoffs" autocomplete="off">
               </label>
               <button class="icon-btn" id="rescanBtn" data-icon="refresh" title="Rescan folder" aria-label="Rescan folder"></button>
-              <button class="icon-btn" id="queueImportBtn" data-icon="file" title="Import tasks" aria-label="Import tasks"></button>
-              <button class="icon-btn" id="queueUploadBtn" data-icon="plus" title="Add handoffs" aria-label="Add handoffs"></button>
             </div>
           </div>
 
@@ -387,6 +385,14 @@
                 <label class="switch"><input type="checkbox" name="opencode_attach_file" aria-label="Attach the handoff file instead of inlining it"><span></span></label>
               </div>
 
+              <div class="switch-row">
+                <div>
+                  <strong>Stream output in a terminal</strong>
+                  <p class="muted">Uses a pseudo-terminal so the OpenCode CLI flushes progress live.</p>
+                </div>
+                <label class="switch"><input type="checkbox" name="opencode_live_output" aria-label="Stream OpenCode output in a terminal"><span></span></label>
+              </div>
+
               <div class="note" id="opencodeAuth">Checking your OpenCode account…</div>
             </div>
 
@@ -568,12 +574,6 @@
             </div>
           </div>
 
-          <label class="field">
-            <span>Keep history <em>runs</em></span>
-            <input name="history_retention_runs" type="number" min="0" step="1">
-            <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
-          </label>
-
           <div class="switch-row">
             <div>
               <strong>Plan first, then code</strong>
@@ -590,7 +590,7 @@
             <label class="switch"><input type="checkbox" name="enable_step_models" aria-label="Per-step model overrides"><span></span></label>
           </div>
 
-          <div class="switch-row">
+          <div class="switch-row" id="stepModelsAllRow">
             <div>
               <strong>Suggest models from every engine</strong>
               <p class="muted">Include OpenCode, Local API, and llama.cpp models in the override suggestions.</p>
@@ -598,14 +598,15 @@
             <label class="switch"><input type="checkbox" name="step_models_all_engines" aria-label="Suggest models from every engine"><span></span></label>
           </div>
 
+          <h3 class="settings-subhead">Local agent loop <em>Local API &amp; llama.cpp</em></h3>
           <div class="field-grid two">
             <label class="field">
-              <span>Max tool steps <em>local engines</em></span>
+              <span>Max tool steps</span>
               <input name="local_max_steps" type="number" min="1" max="200" step="1">
               <small class="field-hint">1–200 steps per handoff.</small>
             </label>
             <label class="field">
-              <span>Tool approval <em>local engines</em></span>
+              <span>Tool approval</span>
               <select name="tool_approval_mode">
                 <option value="auto_safe">Ask before writes &amp; commands</option>
                 <option value="always">Ask before every tool</option>
@@ -613,27 +614,15 @@
               </select>
             </label>
           </div>
-          <div class="field-grid two">
-            <label class="field">
-              <span>Live output detail <em>local engines</em></span>
-              <select name="live_output_detail">
-                <option value="quiet">Quiet — final text, writes &amp; commands</option>
-                <option value="normal">Normal — text, tools, steps</option>
-                <option value="verbose">Verbose — also reasoning &amp; token streaming</option>
-              </select>
-              <small class="field-hint">How much agent activity appears in the live output.</small>
-            </label>
-            <div class="switch-row compact">
-              <div>
-                <strong>Stream OpenCode output in a terminal</strong>
-                <p class="muted">Uses a pseudo-terminal so the OpenCode CLI flushes progress live.</p>
-              </div>
-              <label class="switch">
-                <input type="checkbox" name="opencode_live_output" aria-label="Stream OpenCode output in a terminal">
-                <span></span>
-              </label>
-            </div>
-          </div>
+          <label class="field">
+            <span>Live output detail</span>
+            <select name="live_output_detail">
+              <option value="quiet">Quiet — final text, writes &amp; commands</option>
+              <option value="normal">Normal — text, tools, steps</option>
+              <option value="verbose">Verbose — also reasoning &amp; token streaming</option>
+            </select>
+            <small class="field-hint">How much agent activity appears in the live output.</small>
+          </label>
           <div class="safety-note is-warning" id="approvalSafetyNote" hidden>
             <span data-icon="alert" aria-hidden="true"></span>
             <span>Tool approval is off. The local model can write files and run commands without asking.</span>
@@ -647,7 +636,7 @@
             <label class="switch"><input type="checkbox" name="backup_before_run" aria-label="Back up before each handoff"><span></span></label>
           </div>
 
-          <div class="switch-row">
+          <div class="switch-row" id="backupPerSubstepRow">
             <div>
               <strong>Back up before each sub-step</strong>
               <p class="muted">Take a fresh snapshot before every task inside a handoff, not just once per handoff.</p>
@@ -680,10 +669,6 @@
               <strong id="systemVersion">—</strong>
             </div>
             <div class="system-row">
-              <span>Sandbox</span>
-              <strong id="systemSandbox">—</strong>
-            </div>
-            <div class="system-row">
               <span>Backups</span>
               <strong id="systemBackups">—</strong>
             </div>
@@ -708,14 +693,20 @@
         <section class="card settings-card" id="settings-backup-retention">
           <div class="card-head">
             <div>
-              <h2>Backup retention</h2>
-              <p class="muted">Choose whether old snapshots are pruned automatically.</p>
+              <h2>Data retention</h2>
+              <p class="muted">Keep run history and old snapshots in check.</p>
             </div>
-            <button class="btn btn-small btn-secondary" id="backupPruneBtn" data-icon="refresh" type="button">Apply policy now</button>
+            <button class="btn btn-small btn-secondary" id="backupPruneBtn" data-icon="refresh" type="button">Prune backups now</button>
           </div>
 
           <label class="field">
-            <span>Retention policy</span>
+            <span>Keep history <em>runs</em></span>
+            <input name="history_retention_runs" type="number" min="0" step="1">
+            <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
+          </label>
+
+          <label class="field">
+            <span>Backup retention policy</span>
             <select name="backup_retention_mode" id="backupRetentionMode">
               <option value="keep_all">Never prune</option>
               <option value="keep_last">Keep last N runs</option>

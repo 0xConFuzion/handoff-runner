@@ -61,6 +61,28 @@ def app_server(tmp_path):
         sys.modules.pop("app", None)
 
 
+def test_upload_previews_before_adding(app_server, tmp_path):
+    base_url, _handoffs = app_server
+    source = tmp_path / "uploaded.md"
+    source.write_text(SOURCE, encoding="utf-8")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(base_url, wait_until="networkidle")
+        page.set_input_files("#fileInput", source)
+
+        row = page.locator(".upload-row")
+        row.wait_for(state="visible")
+        # The modal detects two tasks before anything is written.
+        assert row.locator("[data-upload-mode]").text_content() == "Steps · 2 tasks"
+
+        page.locator("#uploadConfirmBtn").click()
+        item = page.locator('.queue-item[data-filename="uploaded.md"]')
+        item.wait_for(state="visible")
+        assert "steps" in item.inner_text().lower()
+        browser.close()
+
+
 def test_import_preview_adds_selected_tasks(app_server):
     base_url, handoffs = app_server
     with sync_playwright() as playwright:

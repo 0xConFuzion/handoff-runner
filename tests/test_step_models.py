@@ -358,6 +358,22 @@ def test_only_steps_runs_a_single_selected_step(env):
     assert children[0]["model"] == "retry-model"
 
 
+def test_only_steps_accepts_a_step_index_fallback(env):
+    _queue_file(env, "plan.md", THREE_TASKS)
+
+    snapshot = env.manager.start(
+        ["plan.md"],
+        _options(env),
+        only_steps={"plan.md": {"#2": "indexed-model"}},
+    )
+    _wait_idle(env.manager)
+
+    assert env.provider.models == ["indexed-model"]
+    persisted = env.store.get_run(snapshot["run"]["id"], include_logs=False)
+    children = [item for item in persisted["items"] if item["parent_id"] is not None]
+    assert [child["title"] for child in children] == ["Second task"]
+
+
 def test_only_steps_with_a_missing_key_fails_the_start(env):
     _queue_file(env, "plan.md", THREE_TASKS)
 

@@ -301,6 +301,7 @@ class RunManager:
         step_notes: dict[str, str] = {}
         step_warnings: list[str] = []
         expansion_errors: dict[str, str] = {}
+        resolved_forced: dict[str, dict[str, str]] = {}
 
         for filename in filenames:
             entry = queue.get(filename) or {}
@@ -332,9 +333,21 @@ class RunManager:
                 tasks = [task for task in tasks if not task.completed]
             forced = (only_steps or {}).get(filename)
             if forced is not None:
-                by_key = {task_import.step_key(task): task for task in tasks}
-                missing = [key for key in forced if key not in by_key]
-                tasks = [task for task in tasks if task_import.step_key(task) in forced]
+                selected = []
+                matched: set[str] = set()
+                models: dict[str, str] = {}
+                for index, task in enumerate(tasks, start=1):
+                    key = task_import.step_key(task)
+                    by_index = f"#{index}"
+                    requested = [name for name in (key, by_index) if name in forced]
+                    if not requested:
+                        continue
+                    selected.append(task)
+                    matched.update(requested)
+                    models[key] = str(forced.get(key) or forced.get(by_index) or "")
+                missing = [name for name in forced if name not in matched]
+                tasks = selected
+                resolved_forced[filename] = models
                 if missing:
                     step_warnings.append(
                         f"{filename}: {len(missing)} selected step(s) no longer "
@@ -408,7 +421,7 @@ class RunManager:
             parent_models[filename] = override or global_model
             if filename in tasks_by_filename:
                 stored = (entry.get("step_models") or {}) if use_models else {}
-                forced_models = (only_steps or {}).get(filename, {})
+                forced_models = resolved_forced.get(filename, {})
                 resolvable: dict[str, str] = {}
                 for task in tasks_by_filename[filename][0]:
                     key = task_import.step_key(task)

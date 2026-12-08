@@ -133,6 +133,42 @@ def test_retry_failed_step_reruns_only_that_step(e2e_page):
     assert children[0]["status"] == "success"
 
 
+def test_retry_whole_handoff_reruns_every_step(e2e_page):
+    page = e2e_page.page
+    app = e2e_page.app
+    _seed_cli(
+        app,
+        "f={workdir}/attempt-$HANDOFF_STEP_INDEX; "
+        "n=$(cat $f 2>/dev/null || echo 0); n=$((n+1)); echo $n > $f; "
+        "echo step-$HANDOFF_STEP_INDEX-attempt-$n; "
+        "test \"$HANDOFF_STEP_INDEX\" != 1 || test $n -ge 2",
+    )
+    (e2e_page.handoffs / "steps.md").write_text(
+        "# Plan\n\n- [ ] First step\n- [ ] Second step\n", encoding="utf-8"
+    )
+    app.store.sync_queue(e2e_page.handoffs)
+    app.store.set_queue_mode("steps.md", "steps")
+
+    page.goto(e2e_page.base)
+    page.wait_for_selector('.queue-item[data-filename="steps.md"]', state="visible")
+    page.click("#globalRunBtn")
+    page.wait_for_selector("#runPill.is-failed", timeout=30_000)
+
+    page.locator("#retryWholeHandoff").check()
+    # The choice survives a reload.
+    page.reload()
+    page.wait_for_selector("#retryWholeHandoff", state="visible")
+    assert page.locator("#retryWholeHandoff").is_checked()
+
+    page.locator("#runnerRetryBtn").click()
+    page.wait_for_selector("#runPill.is-success", timeout=30_000)
+
+    newest = app.store.list_runs()[0]
+    items = app.store.get_run(newest["id"], include_logs=False)["items"]
+    children = [item for item in items if item["parent_id"] is not None]
+    assert len(children) == 2
+
+
 def test_retry_failed_succeeds_on_second_attempt(e2e_page):
     page = e2e_page.page
     app = e2e_page.app

@@ -274,6 +274,33 @@ class TestQueueStepMode:
             key: {"model": "legacy-model", "engine": ""}
         }
 
+    def test_legacy_string_step_model_is_rewritten_on_open(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        key = "f" * 16
+        conn = store.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET step_models = ? WHERE filename = 'a.md'",
+                ('{"' + key + '": "legacy-model"}',),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        reopened = Store(store.db_path)
+        assert reopened.get_queue_entry("a.md")["step_models"] == {
+            key: {"model": "legacy-model", "engine": ""}
+        }
+        conn = reopened.connect()
+        try:
+            raw = conn.execute(
+                "SELECT step_models FROM queue WHERE filename = 'a.md'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        assert raw == '{"' + key + '": {"engine": "", "model": "legacy-model"}}'
+
     def test_set_queue_step_model_overwrites_existing_key(self, store, handoffs):
         _add_handoffs(handoffs, "a.md")
         store.sync_queue(handoffs)

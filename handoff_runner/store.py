@@ -138,6 +138,7 @@ class Store:
                     "step_models": "TEXT NOT NULL DEFAULT '{}'",
                 },
             )
+            self._normalise_step_models(conn)
             self._ensure_columns(
                 conn,
                 "runs",
@@ -354,6 +355,41 @@ class Store:
                     "engine": str(entry.get("engine") or ""),
                 }
         return models
+
+    @staticmethod
+    def _normalise_step_models(conn: sqlite3.Connection) -> None:
+        """Rewrite legacy string overrides to ``{model, engine}`` once.
+
+        Runs at every startup but only writes rows that still use the old
+        string form (or an invalid value), so it is idempotent and cheap.
+        """
+        rows = conn.execute("SELECT filename, step_models FROM queue").fetchall()
+        for row in rows:
+            try:
+                value = json.loads(row["step_models"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(value, dict):
+                continue
+            normalised: dict[str, dict[str, str]] = {}
+            changed = False
+            for key, entry in value.items():
+                if isinstance(entry, str):
+                    normalised[str(key)] = {"model": entry, "engine": ""}
+                    changed = True
+                elif isinstance(entry, dict):
+                    normalised[str(key)] = {
+                        "model": str(entry.get("model") or ""),
+                        "engine": str(entry.get("engine") or ""),
+                    }
+                else:
+                    changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE queue SET step_models = ? WHERE filename = ?",
+                    (json.dumps(normalised, sort_keys=True), row["filename"]),
+                )
+        conn.commit()
 
     def set_queue_mode(
         self,

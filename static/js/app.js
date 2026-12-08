@@ -547,10 +547,12 @@ function defaultModelForEngine() {
 }
 
 function modelSuggestions() {
-  const byValue = new Map();
+  const enginesByValue = new Map();
   const add = (list, key, engine) => (list || []).forEach((entry) => {
     const value = typeof entry === 'string' ? entry : entry[key];
-    if (value && !byValue.has(value)) byValue.set(value, engine);
+    if (!value) return;
+    if (!enginesByValue.has(value)) enginesByValue.set(value, new Set());
+    enginesByValue.get(value).add(engine);
   });
   if (S.settings.step_models_all_engines) {
     add(S.opencodeModels, 'id', 'opencode');
@@ -559,8 +561,21 @@ function modelSuggestions() {
   } else if (S.settings.engine === 'opencode') add(S.opencodeModels, 'id', 'opencode');
   else if (S.settings.engine === 'api') add(S.apiModels, 'id', 'api');
   else if (S.settings.engine === 'local') add(S.ggufModels, 'path', 'local');
-  return Array.from(byValue, ([value, engine]) => ({ value, engine }))
-    .sort((a, b) => a.value.localeCompare(b.value));
+  const current = S.settings.engine;
+  return Array.from(enginesByValue, ([value, engines]) => {
+    // A model that belongs to the running engine needs no restriction. A
+    // model unique to another engine is tagged so it is never misapplied;
+    // an ambiguous name (several engines) stays permissive.
+    let engine = '';
+    if (!engines.has(current) && engines.size === 1) engine = Array.from(engines)[0];
+    return { value, engine };
+  }).sort((a, b) => a.value.localeCompare(b.value));
+}
+
+function modelOptionsHtml() {
+  return modelSuggestions()
+    .map((entry) => '<option value="' + esc(entry.value) + '" data-engine="' + esc(entry.engine) + '"></option>')
+    .join('');
 }
 
 function engineForModel(value) {
@@ -586,9 +601,7 @@ function queueModelPanel(file) {
   if (!supported) {
     return '<div class="queue-model-row"><p class="muted">Model overrides are not available for this engine.</p></div>';
   }
-  const options = modelSuggestions()
-    .map((entry) => '<option value="' + esc(entry.value) + '" data-engine="' + esc(entry.engine) + '"></option>')
-    .join('');
+  const options = modelOptionsHtml();
   return '<div class="queue-model-row">' +
     '<label>Task model ' +
       '<input class="queue-model-input" data-queue-model="' + esc(file.filename) + '"' +
@@ -597,7 +610,6 @@ function queueModelPanel(file) {
         ' list="stepModelOptions">' +
       modelIgnoredBadge(file.model_engine) +
     '</label>' +
-    '<datalist id="stepModelOptions">' + options + '</datalist>' +
   '</div>';
 }
 
@@ -699,16 +711,15 @@ function renderQueue(preserveFocus = true) {
         }).join('');
       }
       const modelPanel = queueModelPanel(file);
-      let options = '';
-      if (configured && preview.tasks.length && !modelPanel.includes('stepModelOptions')) {
-        options = '<datalist id="stepModelOptions">' +
-          modelSuggestions().map((entry) => '<option value="' + esc(entry.value) + '" data-engine="' + esc(entry.engine) + '"></option>').join('') +
-          '</datalist>';
-      }
-      panel.innerHTML = modelPanel + body + options;
+      panel.innerHTML = modelPanel + body;
       list.append(panel);
     }
   });
+
+  const datalist = document.createElement('datalist');
+  datalist.id = 'stepModelOptions';
+  datalist.innerHTML = modelOptionsHtml();
+  list.append(datalist);
 
   const enabled = S.files.filter((file) => file.enabled).length;
   let summary = S.files.length
@@ -838,6 +849,117 @@ function isMarkdownFile(name) {
   return /\.md$/i.test(name);
 }
 
+function handoffTitle(content) {
+  for (const line of String(content || '').split('\n', 200)) {
+    const text = line.trim().replace(/^#+\s*/, '');
+    if (text) return text.slice(0, 120);
+  }
+  return 'Untitled handoff';
+}
+
+function uploadModeLabel(entry, asSteps) {
+  if (entry.error) return 'Preview failed';
+  const tasks = entry.tasks;
+  if (asSteps && tasks >= 2) return 'Steps · ' + tasks + ' tasks';
+  if (tasks === 1) return 'Single task';
+  if (tasks === 0) return 'No tasks';
+  return 'Single handoff';
+}
+
+function syncUploadModes(root, state) {
+  state.entries.forEach((entry, index) => {
+    const badge = $('[data-upload-mode="' + index + '"]', root);
+    if (!badge) return;
+    const label = uploadModeLabel(entry, state.asSteps);
+    badge.textContent = label;
+    badge.classList.toggle('is-steps', label.startsWith('Steps'));
+  });
+}
+
+function uploadPreviewRow(entry, index, asSteps) {
+  const label = uploadModeLabel(entry, asSteps);
+  return '<div class="upload-row">' +
+    '<span class="upload-row-icon" aria-hidden="true">' + icon('file') + '</span>' +
+    '<div class="upload-row-main">' +
+      '<strong title="' + esc(entry.name) + '">' + esc(entry.name) + '</strong>' +
+      '<span class="muted">' + esc(entry.title) + ' · ' + formatBytes(new Blob([entry.content]).size) + '</span>' +
+    '</div>' +
+    '<span class="badge upload-row-mode' + (label.startsWith('Steps') ? ' is-steps' : '') + '" data-upload-mode="' + index + '">' + esc(label) + '</span>' +
+  '</div>';
+}
+
+async function commitUploads(root, state) {
+  const button = $('#uploadConfirmBtn', root);
+  setPending(button, true, 'Adding…');
+  const saved = [];
+  const renamed = [];
+  for (const entry of state.entries) {
+    try {
+      const data = await api('/api/files', { method: 'POST', body: { filename: entry.name, content: entry.content } });
+      const filename = data.filename || entry.name;
+      if (filename !== entry.name) renamed.push(entry.name + ' → ' + filename);
+      saved.push({ filename, steps: state.asSteps && (entry.tasks || 0) >= 2 });
+    } catch (error) {
+      toast(entry.name + ': ' + error.message, 'error');
+    }
+  }
+  for (const item of saved) {
+    try {
+      if (item.steps) {
+        await api('/api/queue/mode', { method: 'POST', body: { filename: item.filename, mode: 'steps' } });
+      }
+      if (!state.enabled) {
+        await api('/api/queue/toggle', { method: 'POST', body: { filename: item.filename, enabled: false } });
+      }
+    } catch (error) {
+      toast(item.filename + ': ' + error.message, 'error');
+    }
+  }
+  closeModal(true);
+  if (!saved.length) return;
+  toast('Added ' + saved.length + ' handoff' + (saved.length === 1 ? '' : 's') +
+    (renamed.length ? ' · saved as ' + renamed.join(', ') : '') + '.', 'success');
+  await refreshFilesQuiet();
+  const data = await api('/api/queue/rescan', { method: 'POST' });
+  S.files = data.files;
+  renderQueue();
+}
+
+function openUploadPreview(entries) {
+  const state = { entries, asSteps: true, enabled: true };
+  openModal({
+    title: 'Add handoffs',
+    subtitle: 'Review what will be added before it reaches the queue.',
+    wide: true,
+    body:
+      '<div class="upload-preview">' +
+        entries.map((entry, index) => uploadPreviewRow(entry, index, state.asSteps)).join('') +
+      '</div>' +
+      '<div class="import-options upload-options">' +
+        '<div class="switch-row compact import-switch"><div><strong>Auto-detect sub-steps</strong><p>Files with 2+ tasks are added in Steps mode.</p></div>' +
+          '<label class="switch"><input type="checkbox" id="uploadAsSteps" checked><span></span></label></div>' +
+        '<div class="switch-row compact import-switch"><div><strong>Add enabled</strong><p>Uncheck to add the new handoffs paused.</p></div>' +
+          '<label class="switch"><input type="checkbox" id="uploadEnabled" checked><span></span></label></div>' +
+      '</div>',
+    footer:
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-primary" id="uploadConfirmBtn" type="button">Add ' + entries.length + ' handoff' + (entries.length === 1 ? '' : 's') + '</button>',
+    onMount(root) {
+      const asSteps = $('#uploadAsSteps', root);
+      const enabled = $('#uploadEnabled', root);
+      asSteps.addEventListener('change', () => {
+        state.asSteps = asSteps.checked;
+        syncUploadModes(root, state);
+      });
+      enabled.addEventListener('change', () => {
+        state.enabled = enabled.checked;
+      });
+      $('#uploadConfirmBtn', root).addEventListener('click', () => commitUploads(root, state));
+    },
+  });
+}
+
 async function uploadFiles(fileList) {
   const all = Array.from(fileList);
   const files = all.filter((file) => isMarkdownFile(file.name));
@@ -848,25 +970,32 @@ async function uploadFiles(fileList) {
   if (files.length < all.length) {
     toast((all.length - files.length) + ' non-markdown file(s) skipped.', 'info');
   }
-  let saved = 0;
-  const renamed = [];
-  for (const file of files) {
-    try {
-      const content = await file.text();
-      const data = await api('/api/files', { method: 'POST', body: { filename: file.name, content } });
-      saved += 1;
-      if (data.filename && data.filename !== file.name) renamed.push(file.name + ' → ' + data.filename);
-    } catch (error) {
-      toast(file.name + ': ' + error.message, 'error');
-    }
+  const entries = await Promise.all(files.map(async (file) => {
+    const content = await file.text();
+    return { file, content, name: file.name, title: handoffTitle(content), tasks: null, error: '' };
+  }));
+  // Preview each file with the first enabled importer so the modal can show
+  // whether it will run as one handoff or as sub-steps.
+  const importer = enabledImporters()[0];
+  if (importer) {
+    await Promise.all(entries.map(async (entry) => {
+      try {
+        const data = await api('/api/importers/' + encodeURIComponent(importer.id) + '/preview', {
+          method: 'POST',
+          body: {
+            content: entry.content,
+            source_name: entry.name,
+            mode: 'auto',
+            include_completed: false,
+          },
+        });
+        entry.tasks = (data.tasks || []).filter((task) => !task.completed).length;
+      } catch (error) {
+        entry.error = error.message;
+      }
+    }));
   }
-  if (saved) {
-    toast('Added ' + saved + ' handoff' + (saved === 1 ? '' : 's') + (renamed.length ? ' · saved as ' + renamed.join(', ') : '') + '.', 'success');
-    await refreshFilesQuiet();
-    const data = await api('/api/queue/rescan', { method: 'POST' });
-    S.files = data.files;
-    renderQueue();
-  }
+  openUploadPreview(entries);
 }
 
 /* -- run ----------------------------------------------------------------- */
@@ -1581,6 +1710,14 @@ function connectEvents() {
       if (previous.status !== data.item.status) {
         announce(data.item.filename + ' ' + data.item.status + '.');
       }
+    } else {
+      // A step appended to the active run (e.g. by an enqueue) has no local
+      // copy yet; add it so later updates and the progress list see it.
+      run.items.push(data.item);
+      run.items.sort((a, b) =>
+        (a.position - b.position) ||
+        ((a.step_index || 0) - (b.step_index || 0)) ||
+        (a.id - b.id));
     }
     run.completed_items = data.completed_items;
     if (data.completed_steps != null) run.completed_steps = data.completed_steps;
@@ -2112,6 +2249,14 @@ function renderSettingsSafety() {
   const planField = $('#planAgentField');
   if (planField) planField.hidden = !(plan && plan.checked);
 
+  const stepModels = form.elements.enable_step_models;
+  const stepModelsAllRow = $('#stepModelsAllRow');
+  if (stepModelsAllRow) stepModelsAllRow.hidden = !(stepModels && stepModels.checked);
+
+  const backups = form.elements.backup_before_run;
+  const backupPerSubstepRow = $('#backupPerSubstepRow');
+  if (backupPerSubstepRow) backupPerSubstepRow.hidden = !(backups && backups.checked);
+
   const approval = form.elements.tool_approval_mode;
   const approvalNote = $('#approvalSafetyNote');
   if (approvalNote) approvalNote.hidden = !(approval && approval.value === 'never');
@@ -2231,11 +2376,6 @@ async function loadSystem() {
     if (data.sandbox) S.sandbox = data.sandbox;
     const version = $('#systemVersion');
     if (version) version.textContent = data.version || S.version || '—';
-    const sandbox = $('#systemSandbox');
-    if (sandbox) {
-      sandbox.textContent = data.sandbox && data.sandbox.available ? 'bubblewrap available' : 'bubblewrap unavailable';
-      sandbox.className = data.sandbox && data.sandbox.available ? 'is-ok' : 'is-warning';
-    }
     const backups = $('#systemBackups');
     if (backups && data.backups) {
       const snapshots = (data.backups.archives || 0) + (data.backups.legacy || 0);
@@ -3558,7 +3698,7 @@ function enabledImporters() {
 
 function updateImportButtons() {
   const available = enabledImporters().length > 0;
-  ['#importTasksBtn', '#queueImportBtn', '#emptyImportBtn'].forEach((selector) => {
+  ['#importTasksBtn', '#emptyImportBtn'].forEach((selector) => {
     const button = $(selector);
     if (button) button.hidden = !available;
   });
@@ -4200,7 +4340,6 @@ function bindStaticEvents() {
   $('#globalStopBtn').addEventListener('click', stopRun);
   $('#newBtn').addEventListener('click', openNewHandoff);
   $('#importTasksBtn').addEventListener('click', openTaskImport);
-  $('#queueImportBtn').addEventListener('click', openTaskImport);
   $('#emptyImportBtn').addEventListener('click', openTaskImport);
   $('#stopBtn').addEventListener('click', stopRun);
   $('#approvalAllowBtn').addEventListener('click', () => decideApproval('allow'));
@@ -4208,6 +4347,9 @@ function bindStaticEvents() {
   $('#approvalDenyBtn').addEventListener('click', () => decideApproval('deny'));
   $('#rerunBtn').addEventListener('click', rerunLast);
   $('#runnerRetryBtn').addEventListener('click', retryFailed);
+  $('#retryWholeHandoff').addEventListener('change', (event) => {
+    prefSet('hr-retry-whole', event.target.checked ? '1' : '0');
+  });
   $('#runnerHistoryBtn').addEventListener('click', () => setTab('history'));
   $('#llamaToggle').addEventListener('click', () => {
     const state = (S.llama && S.llama.state) || 'stopped';
@@ -4230,7 +4372,6 @@ function bindStaticEvents() {
     }
   });
 
-  $('#queueUploadBtn').addEventListener('click', () => $('#fileInput').click());
   $('#chooseBtn').addEventListener('click', () => $('#fileInput').click());
   $('#emptyChooseBtn').addEventListener('click', () => $('#fileInput').click());
   $('#emptyNewBtn').addEventListener('click', openNewHandoff);
@@ -4246,7 +4387,8 @@ function bindStaticEvents() {
   });
 
   $('#fileInput').addEventListener('change', async (event) => {
-    const files = event.target.files;
+    // Snapshot before clearing: resetting the input can empty the live list.
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
     await uploadFiles(files);
   });
@@ -4878,6 +5020,7 @@ async function init() {
   const wrap = prefGet('hr-term-wrap', '1') === '1';
   $('#terminal').classList.toggle('nowrap', !wrap);
   $('#termWrapBtn').setAttribute('aria-pressed', wrap ? 'true' : 'false');
+  $('#retryWholeHandoff').checked = prefGet('hr-retry-whole', '0') === '1';
 
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');

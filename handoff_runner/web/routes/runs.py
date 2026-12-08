@@ -104,8 +104,15 @@ def api_run_retry():
             continue
         step_key = str(item.get("step_key") or "")
         if not step_key:
-            # Runs created before per-step retry: fall back to the whole file.
-            if filename not in filenames:
+            # Runs created before step keys existed can still retry one step by
+            # its 1-based index; the file may have changed since, hence the
+            # warning the runner logs when the index no longer matches.
+            step_index = int(item.get("step_index") or 0)
+            if step_index > 0:
+                only_steps.setdefault(filename, {})[f"#{step_index}"] = str(
+                    item.get("model") or ""
+                )
+            elif filename not in filenames:
                 filenames.append(filename)
             continue
         only_steps.setdefault(filename, {})[step_key] = str(item.get("model") or "")
