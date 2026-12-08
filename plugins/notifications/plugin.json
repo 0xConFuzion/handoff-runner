@@ -1,0 +1,10 @@
+{
+  "id": "notifications",
+  "name": "Notifications",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "service",
+  "entry": "plugin.py",
+  "description": "Delivers run and watchdog alerts to Slack, Discord, Telegram, Pushover, Opsgenie, PagerDuty, Gotify, or a generic webhook.",
+  "enabled_by_default": false
+}

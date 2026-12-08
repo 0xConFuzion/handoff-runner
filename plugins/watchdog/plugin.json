@@ -1,10 +1,10 @@
 {
   "id": "watchdog",
   "name": "Watchdog",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api_version": 1,
   "kind": "service",
   "entry": "plugin.py",
-  "description": "Monitors runs and app health in the background and sends notifications.",
+  "description": "Detects stuck runs, waiting approvals, and app problems, and can stop or retry runs. Alerts go to the notifications service.",
   "enabled_by_default": false
 }
