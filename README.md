@@ -62,7 +62,7 @@ Full setup for each engine: [docs/engines.md](docs/engines.md).
 
 This app executes commands on your machine. Treat handoffs as code.
 
-- **No authentication.** Keep it on `127.0.0.1` or a trusted private network (LAN, tailnet).
+- **No authentication.** Keep it on `127.0.0.1` or a trusted private network (LAN).
 - **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended.
 - **Confinement.** With bubblewrap installed, commands can only write inside the working directory.
 - **Backups.** Every handoff - and every sub-step by default - is snapshotted before it runs.

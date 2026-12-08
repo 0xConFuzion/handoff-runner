@@ -17,7 +17,6 @@ and which optional integrations work out of the box.
 | Working directory | Any host path | Must be bind-mounted; set it in Settings |
 | Data | `./data`, `./models`, `./handoffs` | The same folders as volumes |
 | Network | `127.0.0.1` or `--host` | `-p 8765:8765` or host networking |
-| Tailscale | On the host | Host Tailscale + published port, or `network_mode: host` |
 
 ## Bare metal
 
@@ -88,8 +87,8 @@ backups, logs, and edited files are not created as another user.
 - The UI, queue, steps and sub-steps, engines, approval modes, history, and
   backups - the same SQLite database and the same folders.
 - The `--host`, `--port`, and `--no-open` flags.
-- The security posture: no authentication. Keep it on `127.0.0.1`, your LAN, or a
-  tailnet in both setups.
+- The security posture: no authentication. Keep it on `127.0.0.1` or your LAN
+  in both setups.
 
 ## Moving between them
 
