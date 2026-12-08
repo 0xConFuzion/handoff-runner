@@ -124,3 +124,27 @@ def test_retention_mode_disables_unused_counter(e2e_page):
     page.select_option("#backupRetentionMode", "keep_days")
     assert page.locator("[name=max_backups]").is_disabled() is True
     assert page.locator("[name=backup_retention_days]").is_enabled() is True
+
+
+def test_backups_browser_scrolls_with_many_snapshots(e2e_page):
+    work = e2e_page.tmp / "many-work"
+    work.mkdir()
+    (work / "keep.txt").write_text("keep\n", encoding="utf-8")
+    for index in range(10):
+        backup.create_backup(
+            work,
+            e2e_page.config.BACKUPS_DIR,
+            label=f"run-{index + 1:06d}-20261205-143000/01-step",
+            run_id=index + 1,
+        )
+    page = e2e_page.page
+    page.goto(e2e_page.base + "/#settings")
+    page.click("#backupsCollapseBtn")
+    page.wait_for_selector(".backup-run")
+    metrics = page.evaluate(
+        "() => { const el = document.querySelector('#backupsList');"
+        " return { client: el.clientHeight, scroll: el.scrollHeight,"
+        " overflow: getComputedStyle(el).overflowY }; }"
+    )
+    assert metrics["overflow"] == "auto"
+    assert metrics["scroll"] > metrics["client"]

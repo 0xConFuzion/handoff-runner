@@ -5302,3 +5302,15 @@ code {
   padding-right: 4px;
   scrollbar-width: thin;
 }
+
+/* Flex children must keep their height so the list scrolls instead of
+   squashing every run group into the max-height. */
+.backups-list > * {
+  flex: none;
+}
+
+.backups-list {
+  max-height: min(55vh, 460px);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
