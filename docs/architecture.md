@@ -258,16 +258,20 @@ data/tools/llama.cpp/<tag>-<variant>/
 
 `config.find_llama_binary()` discovers these automatically.
 
-`handoff_runner/integrations/huggingface.py` validates repository ids and filenames, reads the public model
-API with `?blobs=true` for sizes/LFS hashes, and downloads to:
+`handoff_runner/integrations/model_downloads.py` is source-agnostic: model
+source plugins (bundled under `plugins/huggingface/` and `plugins/modelscope/`)
+describe *what* to fetch, and the core validates filenames, resolves the
+destination inside the models folder, and handles resume, checksums, progress,
+and cancellation. Files land under:
 
 ```text
-models/hf/<author>/<repo>/<file>.gguf
+models/<source-storage>/<author>/<repo>/<file>.gguf
 ```
 
-Both download managers publish progress over the existing SSE stream and only
-allow one download at a time. The UI can poll their status endpoints after a
-reconnect.
+Hugging Face uses `models/huggingface/`; the old `models/hf/` folder is merged
+into it at startup and a stored `model_path` is rewritten. Both download
+managers publish progress over the existing SSE stream and only allow one
+download at a time. The UI can poll their status endpoints after a reconnect.
 
 ## Safety model
 

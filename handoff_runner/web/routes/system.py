@@ -27,7 +27,10 @@ def api_system():
                 "data": str(config.DATA_DIR),
                 "backups": str(backups),
             },
-            "sandbox": {"available": sandbox.bwrap_available()},
+            "sandbox": {
+                "available": sandbox.bwrap_available(),
+                "container": sandbox.in_container(),
+            },
             "gpu": llama_installer.detect_gpu(),
             "installer": _installer_snapshot(),
             "backups": backup.backup_stats(backups),

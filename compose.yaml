@@ -1,0 +1,36 @@
+services:
+  handoff-runner:
+    build:
+      context: .
+      target: runtime
+    image: handoff-runner:latest
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./handoffs:/app/handoffs
+      # Mount the projects agents may edit here, then set it as the
+      # Working directory in Settings (for example /workspace).
+      - ./workspace:/workspace
+    restart: unless-stopped
+
+  handoff-runner-vulkan:
+    profiles: ["vulkan"]
+    build:
+      context: .
+      target: vulkan
+    image: handoff-runner:vulkan
+    ports:
+      - "8766:8765"
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./handoffs:/app/handoffs
+      - ./workspace:/workspace
+    restart: unless-stopped

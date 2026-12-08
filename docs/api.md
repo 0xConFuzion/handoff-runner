@@ -615,7 +615,7 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `llama` | local model status |
 | `llama_log` | local model log line |
 | `llama_install` | managed llama.cpp install progress |
-| `model_download` | Hugging Face model download progress |
+| `model_download` | model download progress (any model source) |
 
 A `: ping` comment is sent during idle periods.
 
@@ -908,9 +908,27 @@ Optional POST body:
 
 If `api_key` is blank, the saved server-side key is used.
 
-## Hugging Face
+## Model sources
 
-### `GET /api/huggingface/search`
+Model sources are plugins (bundled: Hugging Face, ModelScope) that the core
+drives through these routes. A source that is missing, disabled, or broken
+returns `404`/`409` for browsing routes; the app keeps working. Download
+status and cancel stay reachable even while a source is disabled.
+
+### `GET /api/model-sources`
+
+Lists enabled sources plus the current download state.
+
+```json
+{
+  "sources": [
+    {"id": "huggingface", "name": "Hugging Face", "description": "…", "storage_subdir": "huggingface", "config_schema": []}
+  ],
+  "download": {"state": "idle"}
+}
+```
+
+### `GET /api/model-sources/<source>/search`
 
 Query params: `q`, `sort=downloads|likes|recent`, `skip`, `limit`.
 
@@ -934,12 +952,15 @@ Query params: `q`, `sort=downloads|likes|recent`, `skip`, `limit`.
 }
 ```
 
-### `GET /api/huggingface/models/<author>/<model>`
+### `GET /api/model-sources/<source>/models/<author>/<model>`
 
-Returns model metadata and `.gguf` files with size, LFS SHA-256, quantization,
-split-shard information, and mmproj flags.
+Returns model metadata and downloadable files with size, checksum,
+quantization, split-shard information, and mmproj flags. The exact fields come
+from the source plugin; the browser uses `id`, `files[].name`,
+`files[].size`, `files[].quant`, `files[].split`, `files[].is_mmproj`,
+`recommended`, `license`, `url`, and `gated`.
 
-### `POST /api/models/download`
+### `POST /api/model-sources/<source>/download`
 
 ```json
 {
@@ -949,14 +970,16 @@ split-shard information, and mmproj flags.
 ```
 
 Downloads into the configured models folder under
-`hf/<author>/<repo>/<file>.gguf`. Split shards download as a group. Gated models
-require `HF_TOKEN` in the environment.
+`<storage_subdir>/<author>/<repo>/<file>.gguf` (Hugging Face models live under
+`huggingface/`). Split shards download as a group. Gated Hugging Face models
+need a token configured in Plugins (or `HF_TOKEN` in the environment).
 
-### `GET /api/models/download/status`
+### `GET /api/model-sources/<source>/download/status`
 
 ```json
 {
   "state": "downloading",
+  "source_id": "huggingface",
   "repo": "bartowski/SmolLM2-135M-Instruct-GGUF",
   "file": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
   "bytes": 55000000,
@@ -968,6 +991,6 @@ require `HF_TOKEN` in the environment.
 }
 ```
 
-### `POST /api/models/download/cancel`
+### `POST /api/model-sources/<source>/download/cancel`
 
 Cancels the active download. The `.part` file remains for resume.

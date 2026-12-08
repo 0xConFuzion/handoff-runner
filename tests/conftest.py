@@ -145,7 +145,7 @@ def _boot_app(tmp_path: Path, monkeypatch, base_dir: Path | None = None):
     if base_dir is not None:
         plugins_dir = base_dir / "plugins"
         plugins_dir.mkdir(parents=True)
-        for name in ("opencode", "plan_then_code"):
+        for name in ("opencode", "plan_then_code", "huggingface", "modelscope"):
             shutil.copytree(
                 bundled_plugins / name,
                 plugins_dir / name,

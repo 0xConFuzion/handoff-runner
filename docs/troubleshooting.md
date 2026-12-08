@@ -89,16 +89,19 @@ opencode models
 - Installed binaries live under `data/tools/llama.cpp/` and can be removed
   safely.
 
-## Hugging Face browsing or downloads fail
+## Model browsing or downloads fail
 
-- Public GGUF search requires network access to `huggingface.co`.
-- Gated models need `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) in the environment
-  running the app.
+- Public GGUF search requires network access to the source (for example
+  `huggingface.co` or `modelscope.cn`).
+- Gated Hugging Face models need a token in **Plugins → Hugging Face →
+  Configure** (or `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` in the environment).
+- If the Models tab says no source is enabled, turn the source on in Plugins.
+  A source that fails to load shows its error in the Plugins banner.
 - Split models download all shards as a group; wait for the whole group.
 - `mmproj` files are vision projectors, not standalone text models.
 - Large downloads need free disk space; the app checks before starting.
 - Cancelled downloads keep a `.part` file and can be resumed.
-- If a model does not appear in Settings, press **Scan models** or **Refresh**.
+- If a model does not appear in the Models tab, press **Refresh**.
 
 ## Local API engine cannot connect
 

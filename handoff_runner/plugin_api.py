@@ -22,6 +22,14 @@ class WorkflowResult:
     error: str | None = None
 
 
+class ModelSourceError(RuntimeError):
+    """A model source request failed (network, auth, or invalid input).
+
+    Model sources raise this so the core can map it to an HTTP error without
+    knowing anything about the source's API.
+    """
+
+
 @dataclass
 class ParsedTask:
     """One task discovered in a source document by an importer plugin."""
@@ -341,6 +349,77 @@ class BaseService:
 
     def stop(self) -> None:
         return
+
+
+class ModelSource(Protocol):
+    """A browsable source of downloadable model files."""
+
+    id: str
+    name: str
+    version: str
+    description: str
+    storage_subdir: str
+    config_schema: list[dict[str, Any]]
+
+    def search(
+        self,
+        query: str = "",
+        sort: str = "downloads",
+        skip: int = 0,
+        limit: int = 30,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    def model_detail(
+        self, repo_id: str, config: dict[str, Any] | None = None
+    ) -> dict[str, Any]: ...
+
+    def download_plan(
+        self, repo_id: str, filename: str, config: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]: ...
+
+
+class BaseModelSource:
+    """Browse and describe model files; the core performs the downloads.
+
+    A model source never writes files. It returns plain data:
+    ``search`` -> ``{"models": [...], "has_more": bool, ...}``,
+    ``model_detail`` -> a dict with at least ``id`` and ``files``, and
+    ``download_plan`` -> a list of
+    ``{"url", "filename", "size", "sha256", "primary"}`` entries.
+    The core validates every filename, resolves the destination inside the
+    models folder, and handles resume, checksums, progress, and cancellation.
+    """
+
+    id = "base-model-source"
+    name = "Base model source"
+    version = "1.0.0"
+    description = ""
+    storage_subdir = "models"
+    config_schema: list[dict[str, Any]] = []
+
+    def validate(self, options: dict[str, Any]) -> None:
+        return None
+
+    def search(
+        self,
+        query: str = "",
+        sort: str = "downloads",
+        skip: int = 0,
+        limit: int = 30,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def model_detail(
+        self, repo_id: str, config: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def download_plan(
+        self, repo_id: str, filename: str, config: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        raise NotImplementedError
 
 
 class BaseImporter:

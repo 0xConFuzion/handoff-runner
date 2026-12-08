@@ -1,0 +1,10 @@
+{
+  "id": "huggingface",
+  "name": "Hugging Face",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "model_source",
+  "entry": "plugin.py",
+  "description": "Search public GGUF repositories on Hugging Face and download models.",
+  "enabled_by_default": true
+}

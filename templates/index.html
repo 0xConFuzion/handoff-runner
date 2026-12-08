@@ -47,6 +47,7 @@
           <span class="live-dot" id="navLiveDot" aria-hidden="true"></span>Runner
         </button>
         <button class="segmented-item" id="tabHistory" data-tab="history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1">History</button>
+        <button class="segmented-item" id="tabModels" data-tab="models" role="tab" aria-selected="false" aria-controls="panel-models" tabindex="-1">Models</button>
         <button class="segmented-item" id="tabSettings" data-tab="settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
         <button class="segmented-item" id="tabPlugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1">Plugins</button>
       </nav>
@@ -277,6 +278,78 @@
       </section>
     </section>
 
+    <!-- Models -->
+    <section class="tab-panel" id="panel-models" data-panel="models" role="tabpanel" aria-labelledby="tabModels">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Models</p>
+          <h1>Model library</h1>
+          <p class="page-sub">Browse local GGUF files, download models from your sources, and pick what llama.cpp runs.</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-small btn-secondary" id="modelsRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+        </div>
+      </div>
+
+      <div class="download-card" id="modelDownloadCard" hidden>
+        <div class="download-card-head">
+          <strong id="modelDownloadTitle">Model download</strong>
+          <button class="link-btn" id="modelDownloadCancel" type="button">Cancel</button>
+        </div>
+        <p class="hint" id="modelDownloadLine">Preparing…</p>
+        <div class="download-progress"><div class="download-progress-fill" id="modelDownloadProgressFill"></div></div>
+      </div>
+
+      <div class="grid models-grid">
+        <section class="card settings-card">
+          <div class="card-head">
+            <div>
+              <h2>Local models</h2>
+              <p class="muted" id="modelsLocalSummary">Scanning for GGUF files…</p>
+            </div>
+          </div>
+          <div class="hf-files" id="modelsLocalList"></div>
+          <div class="empty compact" id="modelsLocalEmpty" hidden>
+            <span class="empty-icon" data-icon="folder" aria-hidden="true"></span>
+            <h3>No GGUF models yet</h3>
+            <p>Download one from a model source, or drop files into your models folder.</p>
+          </div>
+        </section>
+
+        <section class="card settings-card">
+          <div class="card-head">
+            <div>
+              <h2>Browse models</h2>
+              <p class="muted">Search a model source and download GGUF files.</p>
+            </div>
+            <select id="modelSourceSelect" class="hf-select" aria-label="Model source" hidden></select>
+          </div>
+
+          <div class="hf-browser" id="modelsBrowser">
+            <div class="hf-search-row">
+              <label class="search"><span data-icon="search" aria-hidden="true"></span><input id="modelSearch" type="search" placeholder="Search GGUF models" aria-label="Search models" autocomplete="off"></label>
+              <select id="modelSort" class="hf-select" aria-label="Sort models">
+                <option value="downloads">Most downloaded</option>
+                <option value="likes">Most liked</option>
+                <option value="recent">Recently updated</option>
+              </select>
+              <button class="btn btn-small btn-secondary" id="modelSearchBtn" type="button">Search</button>
+            </div>
+            <div class="hf-status" id="modelStatus"></div>
+            <div id="modelContent"></div>
+            <div class="hf-download-status" id="modelDownloadStatus"></div>
+          </div>
+
+          <div class="empty compact" id="modelsNoSources" hidden>
+            <span class="empty-icon" data-icon="server" aria-hidden="true"></span>
+            <h3>No model sources enabled</h3>
+            <p>Enable Hugging Face or another model source in Plugins to browse and download models.</p>
+            <button class="btn btn-secondary btn-small" id="modelsOpenPlugins" type="button">Open Plugins</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
     <!-- Settings -->
     <section class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tabSettings">
       <div class="page-head">
@@ -343,6 +416,7 @@
 
             <div class="engine-panels">
               <p class="engine-description" id="engineDescription"></p>
+              <div class="safety-note is-warning" id="engineUnavailableNote" hidden></div>
             <div class="engine-panel" data-engine-panel="preview" hidden>
               <div class="note">
                 Preview reads each handoff file and streams it to the Runner. No model, shell command,
@@ -487,16 +561,7 @@
                 <datalist id="ggufModels"></datalist>
               </label>
               <div class="inline-actions">
-                <button class="btn btn-secondary btn-small" id="browseModelsBtn" type="button">Browse Hugging Face models</button>
-              </div>
-
-              <div class="download-card" id="modelDownloadCard" hidden>
-                <div class="download-card-head">
-                  <strong id="modelDownloadTitle">Model download</strong>
-                  <button class="link-btn" id="modelDownloadCancel" type="button">Cancel</button>
-                </div>
-                <p class="hint" id="modelDownloadLine">Preparing…</p>
-                <div class="download-progress"><div class="download-progress-fill" id="modelDownloadProgressFill"></div></div>
+                <button class="btn btn-secondary btn-small" id="browseModelsBtn" type="button">Browse models</button>
               </div>
 
               <label class="field">
@@ -639,7 +704,7 @@
             <span>Tool approval is off. The local model can write files and run commands without asking.</span>
           </div>
 
-          <div class="switch-row">
+          <div class="switch-row" id="sandboxRow">
             <div>
               <strong>Confine agents to the working directory</strong>
               <p class="muted">Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).</p>
@@ -799,6 +864,16 @@
           </div>
         </div>
         <div class="plugin-list" id="pluginProviders"></div>
+      </section>
+
+      <section class="card plugins-card">
+        <div class="card-head">
+          <div>
+            <h2>Model sources</h2>
+            <p class="muted">Where the Models tab browses and downloads GGUF files from.</p>
+          </div>
+        </div>
+        <div class="plugin-list" id="pluginModelSources"></div>
       </section>
 
       <section class="card plugins-card">

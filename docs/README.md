@@ -10,6 +10,8 @@ This documentation is organised by what you are trying to do.
 
 - **[Getting started](getting-started.md)** — install, configure a workdir, add
   handoffs, and run the safe preview.
+- **[Running in Docker](docker.md)** — container vs bare-metal setup, GPU options,
+  and what changes inside a container.
 - **[Engines](engines.md)** — OpenCode Go, arbitrary CLI commands, and a local
   llama.cpp model.
 - **[Queue, runner, and history](queue-and-runs.md)** — the day-to-day workflow,

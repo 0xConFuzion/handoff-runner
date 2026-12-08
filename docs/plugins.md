@@ -1,7 +1,7 @@
 # Plugins and extension API
 
 Handoff Runner is a **modular monolith**. The core owns the queue, run lifecycle,
-history, logs, settings, backups, sandboxing, and the UI shell. Four extension
+history, logs, settings, backups, sandboxing, and the UI shell. Five extension
 points sit beside it:
 
 - **Providers** decide how a handoff reaches a model.
@@ -9,6 +9,8 @@ points sit beside it:
 - **Workflows** decide what happens around a handoff.
 - **Services** run in the background on their own thread for the life of the app
   (for example, the bundled watchdog).
+- **Model sources** decide where the Models tab browses and downloads GGUF
+  files from (Hugging Face and ModelScope are bundled).
 
 The queue remains core-owned. A plugin cannot reorder the queue or write
 handoff files directly. Importers return task data; the core renders, names,
@@ -33,9 +35,13 @@ These are always enabled and cannot be removed.
 | `markdown-tasks` | Importer | Enabled |
 | `plan-then-code` | Workflow | Follows the Workspace toggle |
 | `watchdog` | Service | Disabled |
+| `huggingface` | Model source | Enabled |
+| `modelscope` | Model source | Disabled |
 
-OpenCode, Markdown Tasks, and Plan-then-code live under `plugins/` and use the
-same interface as third-party extensions.
+All bundled plugins live under `plugins/` and use the same interface as
+third-party extensions. The Models tab keeps working with no model source
+enabled: it still lists local GGUF files, and the source routes answer
+`409` with a clear message.
 
 ## External plugin layout
 
@@ -389,3 +395,67 @@ put shared context under a heading above the list. Return only the markdown.
   setting **Allow private-network URLs** is an explicit opt-in for trusted local
   networks.
 - Plugin view never renders arbitrary plugin HTML; configuration is schema-driven.
+
+### Model source manifest
+
+```json
+{
+  "id": "my-source",
+  "name": "My source",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "model_source",
+  "entry": "plugin.py",
+  "description": "Browses and downloads GGUF models from my registry.",
+  "enabled_by_default": false
+}
+```
+
+### Model source module
+
+```python
+from handoff_runner.plugin_api import BaseModelSource
+
+
+class MySource(BaseModelSource):
+    id = "my-source"
+    name = "My source"
+    version = "1.0.0"
+    description = "Browses and downloads GGUF models from my registry."
+    storage_subdir = "my-source"  # models/<subdir>/<author>/<repo>/<file>
+    config_schema = [
+        {"key": "token", "label": "Access token", "type": "secret", "optional": True},
+    ]
+
+    def search(self, query="", sort="downloads", skip=0, limit=30, config=None):
+        # Return {"models": [...], "skip": skip, "limit": limit, "has_more": bool}
+        return {"models": [], "has_more": False}
+
+    def model_detail(self, repo_id, config=None):
+        # Return at least {"id": repo_id, "files": [...]} for the browser.
+        return {"id": repo_id, "files": [], "recommended": None}
+
+    def download_plan(self, repo_id, filename, config=None):
+        # The core downloads these entries; never write files yourself.
+        return [
+            {
+                "url": "https://example.com/model.gguf",
+                "filename": "model.gguf",
+                "size": 123,
+                "sha256": None,
+                "primary": True,
+            }
+        ]
+
+
+MODEL_SOURCE = MySource()
+```
+
+The core validates every plan entry (HTTP(S) URL, flat filename), resolves
+the destination inside the models folder, and owns resume, checksums,
+progress events, cancellation, and the one-download-at-a-time lock. A model
+source cannot write files. Configuration is namespaced as
+`plugin.<plugin-id>.<field-key>` and passed to each method as ``config``.
+
+Model sources also appear in the **Plugins** tab (Browse, Configure, enable
+toggle) and drive the **Models** tab's browser and download card.

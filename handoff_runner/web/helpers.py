@@ -200,7 +200,10 @@ def state_payload() -> dict[str, Any]:
         "settings": settings,
         "detected": config.detect_clis(),
         "llama": deps.manager.llama.status(),
-        "sandbox": {"available": sandbox.bwrap_available()},
+        "sandbox": {
+            "available": sandbox.bwrap_available(),
+            "container": sandbox.in_container(),
+        },
         "gpu": llama_installer.detect_gpu(),
         "installer": _installer_snapshot(),
         "model_download": deps.model_downloads.status(),

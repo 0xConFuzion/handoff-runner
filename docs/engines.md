@@ -155,9 +155,10 @@ enter an existing `llama-server` path manually.
 
 ### Automatic model download
 
-Press **Browse Hugging Face models** in the local panel:
+Open the **Models** tab (or press **Browse models** in the local panel):
 
-- Search public GGUF repositories.
+- Search any enabled model source (Hugging Face is bundled and enabled by
+  default; ModelScope can be enabled in Plugins).
 - View file sizes, quantization, license, and recommendation.
 - See an estimated “fits GPU / may exceed VRAM” label using detected VRAM and
   context size.
@@ -168,12 +169,14 @@ Press **Browse Hugging Face models** in the local panel:
 Models are saved under the configured models folder:
 
 ```text
-models/hf/<author>/<repo>/<file>.gguf
+models/<source>/<author>/<repo>/<file>.gguf
 ```
 
-Gated/private Hugging Face models require `HF_TOKEN` in the app environment.
-Vision projector (`mmproj`) files are marked separately; split models download
-all shards together.
+For Hugging Face that is `models/huggingface/...`; installs that used the old
+`models/hf/...` folder are migrated automatically at startup. Gated/private
+Hugging Face models need a token configured in the plugin (or `HF_TOKEN` in the
+environment). Vision projector (`mmproj`) files are marked separately; split
+models download all shards together.
 
 **Requires:** a `llama-server` binary and a GGUF model.
 

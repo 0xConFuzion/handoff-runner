@@ -44,6 +44,8 @@ The app opens at **http://127.0.0.1:8765**. Handoffs live in `./handoffs/`; runt
 
 Sample handoffs are included - try the whole flow safely with the **Preview (cat)** engine, which only prints each file.
 
+Prefer containers? `docker compose up --build` - see [docs/docker.md](docs/docker.md) for the bare and Vulkan images and what changes inside Docker.
+
 ## Engines at a glance
 
 | Engine | What it does | Good for |
@@ -84,7 +86,7 @@ Requirements: Python 3.10+ and Flask 3.x. Everything else is optional (OpenCode 
 ```text
 app.py          Flask app, JSON API, SSE stream, entry point
 handoff_runner/ core: config, sandbox, backups, store, runner, plugins, importers, engines
-plugins/        bundled OpenCode, Markdown Tasks, plan-then-code, Watchdog, extensions
+plugins/        bundled OpenCode, Markdown Tasks, plan-then-code, Watchdog, Hugging Face, ModelScope, extensions
 templates/      index.html
 static/         app.css, app.js
 tests/          pytest unit and Playwright end-to-end tests

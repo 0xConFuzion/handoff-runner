@@ -1,0 +1,10 @@
+{
+  "id": "modelscope",
+  "name": "ModelScope",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "model_source",
+  "entry": "plugin.py",
+  "description": "Search GGUF repositories on ModelScope and download models.",
+  "enabled_by_default": false
+}

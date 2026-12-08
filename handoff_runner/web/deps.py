@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import threading
 import traceback
+from pathlib import Path
 from typing import Any
 
 from handoff_runner import backup, config
-from handoff_runner.integrations import huggingface
+from handoff_runner.integrations.model_downloads import (
+    ModelDownloadManager,
+    migrate_model_storage,
+    rewrite_stored_path,
+)
 from handoff_runner.plugin_api import ServiceContext
 from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager, select_retry_items
@@ -22,7 +27,7 @@ from handoff_runner.store import Store
 store: Store
 registry: PluginRegistry
 manager: RunManager
-model_downloads: huggingface.ModelDownloadManager
+model_downloads: ModelDownloadManager
 installer_lock: threading.Lock
 installer_state: dict[str, Any]
 installer_cancel: threading.Event
@@ -117,6 +122,21 @@ def shutdown() -> None:
     manager.shutdown()
 
 
+def _migrate_model_storage() -> None:
+    """Rename legacy model folders and rewrite a stored model path."""
+    settings = store.get_settings()
+    models_dir = Path(str(settings.get("models_dir") or config.MODELS_DIR)).expanduser()
+    if not models_dir.is_absolute():
+        models_dir = config.BASE_DIR / models_dir
+    renamed = migrate_model_storage(models_dir.resolve())
+    if not renamed:
+        return
+    model_path = str(settings.get("model_path") or "")
+    updated = rewrite_stored_path(model_path, renamed, config.BASE_DIR)
+    if updated != model_path:
+        store.set_settings({"model_path": updated})
+
+
 def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
     global store, registry, manager, model_downloads, services
@@ -137,7 +157,8 @@ def initialize() -> None:
         pass
     registry = PluginRegistry()
     manager = RunManager(store, registry)
-    model_downloads = huggingface.ModelDownloadManager(manager.publish)
+    model_downloads = ModelDownloadManager(manager.publish)
+    _migrate_model_storage()
     start_services()
 
     installer_lock = threading.Lock()

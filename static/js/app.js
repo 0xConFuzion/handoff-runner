@@ -61,7 +61,7 @@ const S = {
   installOptions: null,
   modelDownload: {},
   plugins: [],
-  hf: { query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
+  models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
   version: '',
   paths: {},
   system: null,
@@ -337,7 +337,7 @@ function cycleTheme() {
 
 /* -- tabs / navigation --------------------------------------------------- */
 function setTab(tab, push = true) {
-  const allowed = ['queue', 'runner', 'history', 'settings', 'plugins'];
+  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'plugins'];
   if (!allowed.includes(tab)) tab = 'queue';
   if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
     openDirtySettingsDialog(tab);
@@ -385,6 +385,9 @@ function applyTab(tab, push = true) {
   }
   if (tab === 'plugins') {
     loadPlugins();
+  }
+  if (tab === 'models') {
+    loadModelsTab();
   }
   if (tab === 'queue') refreshFilesQuiet();
   if (tab === 'runner') {
@@ -2220,7 +2223,7 @@ function populateSettings(force = false) {
   renderSettingsSafety();
   renderApiMeta();
   renderLlamaInstaller();
-  renderModelDownload();
+  renderModelDownload(S.modelDownload);
   updateEnginePanels();
   renderRetentionControls();
   S.settingsPopulated = true;
@@ -2241,23 +2244,32 @@ function renderRetentionControls() {
   }
 }
 
+function displayEngine(engine) {
+  const options = $$('.engine-option[data-engine]');
+  const saved = options.find((button) => button.dataset.engine === engine);
+  if (saved && !saved.disabled) return { engine, usable: true };
+  const fallback = options.find((button) => button.dataset.engine === 'preview' && !button.disabled)
+    || options.find((button) => !button.disabled)
+    || null;
+  return { engine: fallback ? fallback.dataset.engine : engine, usable: false };
+}
+
 function setEngineUI(engine) {
   const input = $('#engineInput');
   if (input) input.value = engine;
+  const display = displayEngine(engine).engine;
   $$('.engine-option').forEach((button) => {
-    const selected = button.dataset.engine === engine;
+    const selected = button.dataset.engine === display;
     button.classList.toggle('is-selected', selected);
     button.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
-  $$('[data-engine-panel]').forEach((panel) => {
-    panel.hidden = panel.dataset.enginePanel !== engine;
-  });
   const description = $('#engineDescription');
   if (description) {
-    const selected = $$('.engine-option').find((button) => button.dataset.engine === engine);
+    const selected = $$('.engine-option').find((button) => button.dataset.engine === display);
     const small = selected ? selected.querySelector('small') : null;
     description.textContent = small ? small.textContent : '';
   }
+  updateEnginePanels();
 }
 
 function applyEngineCollapsed(collapsed) {
@@ -2280,9 +2292,17 @@ function applyBackupsCollapsed(collapsed) {
 
 function updateEnginePanels() {
   const engine = $('#engineInput') ? $('#engineInput').value : 'opencode';
+  const resolved = displayEngine(engine);
   $$('[data-engine-panel]').forEach((panel) => {
-    panel.hidden = panel.dataset.enginePanel !== engine;
+    panel.hidden = panel.dataset.enginePanel !== resolved.engine;
   });
+  const note = $('#engineUnavailableNote');
+  if (note) {
+    note.hidden = resolved.usable;
+    if (!resolved.usable) {
+      note.textContent = 'The saved engine “' + engine + '” is unavailable. Pick another engine before running.';
+    }
+  }
 }
 
 function renderSettingsSafety() {
@@ -2309,14 +2329,22 @@ function renderSettingsSafety() {
   if (approvalNote) approvalNote.hidden = !(approval && approval.value === 'never');
 
   const sandboxNote = $('#sandboxNote');
+  const sandboxRow = $('#sandboxRow');
+  const inContainer = Boolean(S.sandbox && S.sandbox.container);
+  if (sandboxRow) sandboxRow.hidden = inContainer;
   if (sandboxNote) {
-    const available = S.sandbox ? S.sandbox.available !== false : true;
-    const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
-    sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
-    if (available) {
-      sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
+    sandboxNote.hidden = inContainer;
+    if (inContainer) {
+      // The container is the boundary; bubblewrap controls are irrelevant.
     } else {
-      sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
+      const available = S.sandbox ? S.sandbox.available !== false : true;
+      const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
+      sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
+      if (available) {
+        sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
+      } else {
+        sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
+      }
     }
   }
 }
@@ -3006,34 +3034,37 @@ function renderModelDownload(status) {
       refreshDirty();
     }
     loadGgufModels(false);
+    loadLocalModels();
     toast('Model downloaded and selected. Save settings to use it.', 'success');
   }
   if (state.state === 'error' && state.message && S._modelDownloadError !== state.message) {
     S._modelDownloadError = state.message;
     toast(state.message, 'error');
   }
-  if (document.getElementById('hfStatus')) {
+  if (document.getElementById('modelStatus')) {
     if (active) {
-      hfSetStatus((state.message || 'Downloading…') +
+      modelSetStatus((state.message || 'Downloading…') +
         (state.percent != null ? ' · ' + state.percent + '%' : '') +
         (state.bytes && state.total ? ' · ' + formatBytes(state.bytes) + ' / ' + formatBytes(state.total) : ''));
     } else if (state.state === 'done') {
-      hfSetStatus('Downloaded ' + (state.file || '') + ' and selected in Settings.');
+      modelSetStatus('Downloaded ' + (state.file || '') + ' and selected in Settings.');
     } else if (state.state === 'error') {
-      hfSetStatus(state.message || 'Download failed.', true);
+      modelSetStatus(state.message || 'Download failed.', true);
     } else if (state.state === 'cancelled') {
-      hfSetStatus('Download cancelled. Partial data is kept for resume.');
+      modelSetStatus('Download cancelled. Partial data is kept for resume.');
     }
     if (!active && (state.state === 'done' || state.state === 'error' || state.state === 'cancelled')) {
-      renderHfBrowser();
+      renderModelBrowser();
     }
   }
-  renderHfDownloadState(state);
+  renderModelDownloadState(state);
 }
 
 async function cancelModelDownload() {
+  const sourceId = (S.modelDownload && S.modelDownload.source_id) || (currentModelSource() || {}).id;
+  if (!sourceId) return;
   try {
-    const data = await api('/api/models/download/cancel', { method: 'POST' });
+    const data = await api('/api/model-sources/' + encodeURIComponent(sourceId) + '/download/cancel', { method: 'POST' });
     renderModelDownload(data);
     toast('Cancelling model download…', 'info');
   } catch (error) {
@@ -3050,7 +3081,7 @@ function fitLabel(size) {
   return { text: 'May exceed VRAM', className: 'is-warn' };
 }
 
-function formatHfFile(file) {
+function formatModelFile(file) {
   const splitInfo = file.split && file.shard
     ? ' · shard ' + file.shard.index + '/' + file.shard.count
     : '';
@@ -3062,7 +3093,7 @@ function formatHfFile(file) {
   ].filter(Boolean).join(' · ');
 }
 
-function hfDisplayFiles(files) {
+function modelDisplayFiles(files) {
   const seen = new Set();
   const output = [];
   files.forEach((file) => {
@@ -3084,31 +3115,31 @@ function hfDisplayFiles(files) {
   return output;
 }
 
-function hfSetStatus(text, isError = false) {
-  const status = document.getElementById('hfStatus');
+function modelSetStatus(text, isError = false) {
+  const status = document.getElementById('modelStatus');
   if (!status) return;
   status.textContent = text || '';
   status.classList.toggle('is-error', isError);
 }
 
-function renderHfBrowser() {
-  const container = document.getElementById('hfContent');
+function renderModelBrowser() {
+  const container = document.getElementById('modelContent');
   if (!container) return;
-  if (S.hf.loading) {
+  if (S.models.loading) {
     container.innerHTML = '<div class="hf-empty"><span class="mini-spinner"></span><span>Loading…</span></div>';
     return;
   }
-  if (S.hf.detail) {
-    const detail = S.hf.detail;
-    const files = hfDisplayFiles(detail.files || []);
+  if (S.models.detail) {
+    const detail = S.models.detail;
+    const files = modelDisplayFiles(detail.files || []);
     container.innerHTML =
       '<div class="hf-model-head">' +
-        '<button class="link-btn" data-hf-back type="button">← Back to results</button>' +
+        '<button class="link-btn" data-model-back type="button">← Back to results</button>' +
         '<h3>' + esc(detail.id) + '</h3>' +
         '<p class="hint">' + esc(detail.license || 'License unknown') + ' · ' +
           esc(detail.pipeline_tag || 'GGUF model') + ' · ' +
           Number(detail.downloads || 0).toLocaleString() + ' downloads</p>' +
-        '<a class="link-btn" href="' + esc(detail.url) + '" target="_blank" rel="noreferrer">Open on Hugging Face</a>' +
+        '<a class="link-btn" href="' + esc(detail.url) + '" target="_blank" rel="noreferrer">Open on ' + esc((currentModelSource() || {}).name || 'source') + '</a>' +
       '</div>' +
       '<div class="hf-files">' + files.map((file) => {
         const fit = fitLabel(file.groupSize);
@@ -3117,24 +3148,24 @@ function renderHfBrowser() {
         return '<div class="hf-file-row' + (file.name === detail.recommended ? ' is-recommended' : '') + '">' +
           '<div class="hf-file-main">' +
             '<strong title="' + esc(file.name) + '">' + esc(file.name) + (file.name === detail.recommended ? ' <span class="hf-rec">Recommended</span>' : '') + '</strong>' +
-            '<span class="hint">' + esc(formatHfFile(file)) + (file.groupFiles.length > 1 ? ' · ' + file.groupFiles.length + ' shards · ' + formatBytes(file.groupSize) : '') + '</span>' +
+            '<span class="hint">' + esc(formatModelFile(file)) + (file.groupFiles.length > 1 ? ' · ' + file.groupFiles.length + ' shards · ' + formatBytes(file.groupSize) : '') + '</span>' +
           '</div>' +
           '<span class="hf-fit ' + fit.className + '">' + esc(fit.text) + '</span>' +
-          '<button class="btn btn-small ' + (downloaded ? 'btn-secondary' : 'btn-primary') + '" type="button" data-hf-download="' + esc(file.name) + '" data-hf-repo="' + esc(detail.id) + '"' + (downloaded ? ' data-hf-existing="1"' : '') + (downloadDisabled ? ' disabled' : '') + '>' +
+          '<button class="btn btn-small ' + (downloaded ? 'btn-secondary' : 'btn-primary') + '" type="button" data-model-download="' + esc(file.name) + '" data-model-repo="' + esc(detail.id) + '"' + (downloaded ? ' data-model-existing="1"' : '') + (downloadDisabled ? ' disabled' : '') + '>' +
             (downloaded ? 'Use existing' : file.is_mmproj ? 'Projector' : modelDownloadActive() ? 'Downloading…' : 'Download') +
           '</button>' +
         '</div>';
       }).join('') + '</div>';
     return;
   }
-  if (!S.hf.models.length) {
+  if (!S.models.models.length) {
     container.innerHTML = '<div class="hf-empty"><span data-icon="search"></span><span>Search for a GGUF model above.</span></div>';
     applyIcons(container);
     return;
   }
-  container.innerHTML = S.hf.models.map((model) => {
+  container.innerHTML = S.models.models.map((model) => {
     const gated = model.gated ? '<span class="hf-badge is-warn">Gated</span>' : '';
-    return '<button class="hf-model-row" type="button" data-hf-repo="' + esc(model.id) + '">' +
+    return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '">' +
       '<div class="hf-model-main">' +
         '<strong>' + esc(model.id) + '</strong>' +
         '<span class="hint">' + esc(model.pipeline_tag || 'GGUF') + ' · ' + Number(model.downloads || 0).toLocaleString() + ' downloads · ' + Number(model.likes || 0).toLocaleString() + ' likes</span>' +
@@ -3142,74 +3173,80 @@ function renderHfBrowser() {
       gated +
       '<span class="hf-row-arrow">' + icon('chevronRight') + '</span>' +
     '</button>';
-  }).join('') + '<div class="hf-pagination"><button class="btn btn-secondary btn-small" id="hfMoreBtn" type="button"' + (!S.hf.hasMore ? ' disabled' : '') + '>Load more</button></div>';
-  document.getElementById('hfMoreBtn').addEventListener('click', () => hfSearch(false));
+  }).join('') + '<div class="hf-pagination"><button class="btn btn-secondary btn-small" id="modelMoreBtn" type="button"' + (!S.models.hasMore ? ' disabled' : '') + '>Load more</button></div>';
+  document.getElementById('modelMoreBtn').addEventListener('click', () => modelSearch(false));
 }
 
-async function hfSearch(reset = true) {
-  if (S.hf.loading) return;
-  const input = document.getElementById('hfSearch');
-  const sort = document.getElementById('hfSort');
+async function modelSearch(reset = true) {
+  if (S.models.loading) return;
+  const source = currentModelSource();
+  if (!source) return;
+  const input = document.getElementById('modelSearch');
+  const sort = document.getElementById('modelSort');
   if (reset) {
-    S.hf.query = input ? input.value.trim() : S.hf.query;
-    S.hf.sort = sort ? sort.value : S.hf.sort;
-    S.hf.skip = 0;
-    S.hf.models = [];
-    S.hf.detail = null;
+    S.models.query = input ? input.value.trim() : S.models.query;
+    S.models.sort = sort ? sort.value : S.models.sort;
+    S.models.skip = 0;
+    S.models.models = [];
+    S.models.detail = null;
   }
-  S.hf.loading = true;
-  hfSetStatus('Searching Hugging Face…');
-  renderHfBrowser();
+  S.models.loading = true;
+  modelSetStatus('Searching ' + source.name + '…');
+  renderModelBrowser();
   try {
     const params = new URLSearchParams({
-      q: S.hf.query,
-      sort: S.hf.sort,
-      skip: String(S.hf.skip),
+      q: S.models.query,
+      sort: S.models.sort,
+      skip: String(S.models.skip),
       limit: '30',
     });
-    const data = await api('/api/huggingface/search?' + params.toString());
+    const data = await api('/api/model-sources/' + encodeURIComponent(source.id) + '/search?' + params.toString());
     const received = data.models || [];
-    S.hf.models = reset ? received : S.hf.models.concat(received);
-    S.hf.hasMore = Boolean(data.has_more);
-    S.hf.skip += received.length;
-    hfSetStatus(S.hf.models.length + ' GGUF repositories found.');
+    S.models.models = reset ? received : S.models.models.concat(received);
+    S.models.hasMore = Boolean(data.has_more);
+    S.models.skip += received.length;
+    modelSetStatus(S.models.models.length + ' GGUF repositories found.');
   } catch (error) {
-    hfSetStatus(error.message, true);
+    modelSetStatus(error.message, true);
   } finally {
-    S.hf.loading = false;
-    renderHfBrowser();
+    S.models.loading = false;
+    renderModelBrowser();
   }
 }
 
-async function hfOpenModel(repo) {
-  S.hf.loading = true;
-  S.hf.detail = null;
-  hfSetStatus('Loading model files…');
-  renderHfBrowser();
+async function modelOpenModel(repo) {
+  const source = currentModelSource();
+  if (!source) return;
+  S.models.loading = true;
+  S.models.detail = null;
+  modelSetStatus('Loading model files…');
+  renderModelBrowser();
   try {
-    S.hf.detail = await api('/api/huggingface/models/' + repo.split('/').map(encodeURIComponent).join('/'));
-    hfSetStatus('Choose a GGUF file to download.');
+    S.models.detail = await api('/api/model-sources/' + encodeURIComponent(source.id) + '/models/' + repo.split('/').map(encodeURIComponent).join('/'));
+    modelSetStatus('Choose a GGUF file to download.');
   } catch (error) {
-    S.hf.detail = null;
-    hfSetStatus(error.message, true);
+    S.models.detail = null;
+    modelSetStatus(error.message, true);
   } finally {
-    S.hf.loading = false;
-    renderHfBrowser();
+    S.models.loading = false;
+    renderModelBrowser();
   }
 }
 
-async function hfDownload(repo, filename) {
+async function modelDownloadFile(repo, filename) {
+  const source = currentModelSource();
+  if (!source) return;
   if (modelDownloadActive()) {
     toast('A model download is already in progress.', 'info');
     return;
   }
   try {
-    const data = await api('/api/models/download', { method: 'POST', body: { repo_id: repo, filename } });
+    const data = await api('/api/model-sources/' + encodeURIComponent(source.id) + '/download', { method: 'POST', body: { repo_id: repo, filename } });
     renderModelDownload(data);
     toast('Model download started.', 'info');
-    hfSetStatus('Downloading ' + filename + '…');
+    modelSetStatus('Downloading ' + filename + '…');
   } catch (error) {
-    hfSetStatus(error.message, true);
+    modelSetStatus(error.message, true);
     toast(error.message, 'error');
   }
 }
@@ -3220,13 +3257,14 @@ function selectModelPath(path) {
   S.settings.model_path = path;
   refreshDirty();
   loadGgufModels(false);
-  hfSetStatus('Selected ' + path.split('/').pop() + '. Save settings to use it.');
-  renderHfBrowser();
+  loadLocalModels();
+  modelSetStatus('Selected ' + path.split('/').pop() + '. Save settings to use it.');
+  renderModelBrowser();
   toast('Model selected. Save settings to use it.', 'success');
 }
 
-function renderHfDownloadState(state) {
-  const status = document.getElementById('hfDownloadStatus');
+function renderModelDownloadState(state) {
+  const status = document.getElementById('modelDownloadStatus');
   if (!status) return;
   if (!state || !state.repo) {
     status.textContent = '';
@@ -3236,69 +3274,143 @@ function renderHfDownloadState(state) {
     (state.percent != null ? ' · ' + state.percent + '%' : '');
 }
 
-function openHfBrowser() {
-  S.hf = { query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false };
-  openModal({
-    title: 'Hugging Face models',
-    subtitle: 'Search public GGUF repositories and download a model into your models folder.',
-    wide: true,
-    focus: 'first',
-    body:
-      '<div class="hf-browser">' +
-        '<div class="hf-search-row">' +
-          '<label class="search"><span data-icon="search" aria-hidden="true"></span><input id="hfSearch" type="search" placeholder="Search GGUF models" aria-label="Search Hugging Face models" autocomplete="off"></label>' +
-          '<select id="hfSort" class="hf-select" aria-label="Sort models">' +
-            '<option value="downloads">Most downloaded</option>' +
-            '<option value="likes">Most liked</option>' +
-            '<option value="recent">Recently updated</option>' +
-          '</select>' +
-          '<button class="btn btn-small btn-secondary" id="hfSearchBtn" type="button">Search</button>' +
-        '</div>' +
-        '<div class="hf-status" id="hfStatus"></div>' +
-        '<div id="hfContent"></div>' +
-        '<div class="hf-download-status" id="hfDownloadStatus"></div>' +
-      '</div>',
-    footer:
-      '<span class="hint hf-token-note">Gated models need HF_TOKEN in the app environment.</span>' +
-      '<span class="spacer"></span>' +
-      '<button class="btn btn-secondary" type="button" data-close>Close</button>',
-    onMount(root) {
-      const input = $('#hfSearch', root);
-      const sort = $('#hfSort', root);
-      input.addEventListener('input', () => {
-        clearTimeout(S.hf.searchTimer);
-        S.hf.searchTimer = setTimeout(() => hfSearch(true), 350);
-      });
-      input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') { event.preventDefault(); hfSearch(true); }
-      });
-      $('#hfSearchBtn', root).addEventListener('click', () => hfSearch(true));
-      sort.addEventListener('change', () => hfSearch(true));
-      $('#hfContent', root).addEventListener('click', (event) => {
-        const download = event.target.closest('[data-hf-download]');
-        if (download) {
-          if (download.dataset.hfExisting) {
-            const path = S.modelDownload && S.modelDownload.path;
-            if (path && path.endsWith(download.dataset.hfDownload)) selectModelPath(path);
-            else hfDownload(download.dataset.hfRepo, download.dataset.hfDownload);
-            return;
-          }
-          hfDownload(download.dataset.hfRepo, download.dataset.hfDownload);
-          return;
-        }
-        if (event.target.closest('[data-hf-back]')) {
-          S.hf.detail = null;
-          hfSetStatus(S.hf.models.length + ' GGUF repositories found.');
-          renderHfBrowser();
-          return;
-        }
-        const model = event.target.closest('[data-hf-repo]');
-        if (model && !event.target.closest('button[data-hf-download]')) hfOpenModel(model.dataset.hfRepo);
-      });
-      hfSearch(true);
-      renderHfDownloadState(S.modelDownload);
-    },
+function ensureModelState() {
+  if (!S.models.sources) S.models.sources = [];
+  if (!S.models.source && S.models.sources.length) S.models.source = S.models.sources[0].id;
+  return S.models;
+}
+
+function currentModelSource() {
+  ensureModelState();
+  return (S.models.sources || []).find((source) => source.id === S.models.source) || null;
+}
+
+async function loadModelSources() {
+  try {
+    const data = await api('/api/model-sources');
+    S.models.sources = data.sources || [];
+    if (data.download) S.modelDownload = data.download;
+  } catch (error) {
+    S.models.sources = [];
+  }
+  const select = $('#modelSourceSelect');
+  if (select) {
+    select.innerHTML = S.models.sources.map((source) =>
+      '<option value="' + esc(source.id) + '">' + esc(source.name) + '</option>'
+    ).join('');
+    select.hidden = S.models.sources.length < 2;
+  }
+  const signature = S.models.sources.map((source) => source.id).join(',');
+  if (signature !== S.models.sourceSignature) {
+    S.models.sourceSignature = signature;
+    S.models.loaded = false;
+  }
+  if (!S.models.sources.some((source) => source.id === S.models.source)) {
+    S.models.source = S.models.sources.length ? S.models.sources[0].id : '';
+    S.models.models = [];
+    S.models.detail = null;
+  }
+  if (select && S.models.source) select.value = S.models.source;
+  const browser = $('#modelsBrowser');
+  if (browser) browser.hidden = S.models.sources.length === 0;
+  const empty = $('#modelsNoSources');
+  if (empty) empty.hidden = S.models.sources.length > 0;
+  return S.models.sources;
+}
+
+async function loadLocalModels() {
+  try {
+    const data = await api('/api/models');
+    S.ggufModels = data.models || [];
+    const summary = $('#modelsLocalSummary');
+    const list = $('#modelsLocalList');
+    const empty = $('#modelsLocalEmpty');
+    if (summary) {
+      summary.textContent = S.ggufModels.length
+        ? S.ggufModels.length + ' GGUF file' + (S.ggufModels.length === 1 ? '' : 's') + ' · ' +
+          formatBytes(S.ggufModels.reduce((sum, model) => sum + (model.size || 0), 0)) + ' total'
+        : 'No GGUF files found in your models folders.';
+    }
+    if (list) {
+      list.innerHTML = S.ggufModels.map((model) => {
+        const quant = (model.name.match(/(IQ\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d|Q\d+_[A-Z0-9]+)/i) || [''])[0].toUpperCase() || 'GGUF';
+        const selected = S.settings.model_path === model.path;
+        return '<div class="hf-file-row' + (selected ? ' is-recommended' : '') + '">' +
+          '<div class="hf-file-main">' +
+            '<strong title="' + esc(model.path) + '">' + esc(model.name) + '</strong>' +
+            '<span class="hint">' + esc(quant) + ' · ' + formatBytes(model.size) + ' · ' + esc(model.directory) + '</span>' +
+          '</div>' +
+          '<button class="btn btn-small ' + (selected ? 'btn-secondary' : 'btn-primary') + '" type="button" data-use-model="' + esc(model.path) + '">' + (selected ? 'Selected' : 'Use') + '</button>' +
+        '</div>';
+      }).join('');
+    }
+    if (empty) empty.hidden = S.ggufModels.length > 0;
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function loadModelsTab() {
+  loadModelSources().then(() => {
+    renderModelBrowser();
+    if (S.models.sources.length && !S.models.loaded) {
+      S.models.loaded = true;
+      modelSearch(true);
+    }
   });
+  loadLocalModels();
+  renderModelDownload(S.modelDownload);
+}
+
+function bindModelsTab() {
+  if (!$('#modelSearch')) return;
+  $('#modelSearch').addEventListener('input', () => {
+    clearTimeout(S.models.searchTimer);
+    S.models.searchTimer = setTimeout(() => modelSearch(true), 350);
+  });
+  $('#modelSearch').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); modelSearch(true); }
+  });
+  $('#modelSearchBtn').addEventListener('click', () => modelSearch(true));
+  $('#modelSort').addEventListener('change', () => modelSearch(true));
+  $('#modelSourceSelect').addEventListener('change', (event) => {
+    S.models.source = event.target.value;
+    S.models.models = [];
+    S.models.detail = null;
+    S.models.skip = 0;
+    modelSearch(true);
+  });
+  $('#modelContent').addEventListener('click', (event) => {
+    const download = event.target.closest('[data-model-download]');
+    if (download) {
+      if (download.dataset.modelExisting) {
+        const path = S.modelDownload && S.modelDownload.path;
+        if (path && path.endsWith(download.dataset.modelDownload)) selectModelPath(path);
+        else modelDownloadFile(download.dataset.modelRepo, download.dataset.modelDownload);
+        return;
+      }
+      modelDownloadFile(download.dataset.modelRepo, download.dataset.modelDownload);
+      return;
+    }
+    if (event.target.closest('[data-model-back]')) {
+      S.models.detail = null;
+      modelSetStatus(S.models.models.length + ' GGUF repositories found.');
+      renderModelBrowser();
+      return;
+    }
+    const model = event.target.closest('[data-model-repo]');
+    if (model && !event.target.closest('button[data-model-download]')) modelOpenModel(model.dataset.modelRepo);
+  });
+  $('#modelsLocalList').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-use-model]');
+    if (button) selectModelPath(button.dataset.useModel);
+  });
+  $('#modelsRefreshBtn').addEventListener('click', () => {
+    loadModelsTab();
+    toast('Models refreshed.', 'info');
+  });
+  const openPlugins = $('#modelsOpenPlugins');
+  if (openPlugins) openPlugins.addEventListener('click', () => setTab('plugins'));
 }
 
 /* -- plugin registry UI -------------------------------------------------- */
@@ -3374,8 +3486,9 @@ function serviceStatusLine(status) {
 
 function pluginRow(descriptor) {
   const isService = descriptor.kind === 'service';
-  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : 'Provider';
-  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : 'server';
+  const isModelSource = descriptor.kind === 'model_source';
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : isModelSource ? 'Model source' : 'Provider';
+  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : isModelSource ? 'download' : 'server';
   const badges = [
     descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
     kindLabel,
@@ -3396,6 +3509,7 @@ function pluginRow(descriptor) {
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
+      (isModelSource ? '<button class="btn btn-small btn-secondary" type="button" data-model-browse="' + esc(descriptor.id) + '"' + (descriptor.enabled ? '' : ' disabled') + '>Browse</button>' : '') +
       (configurable ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
       (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
     '</div>' +
@@ -3407,10 +3521,12 @@ function renderPlugins() {
   const importers = (S.plugins || []).filter((plugin) => plugin.kind === 'importer');
   const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
   const services = (S.plugins || []).filter((plugin) => plugin.kind === 'service');
+  const modelSources = (S.plugins || []).filter((plugin) => plugin.kind === 'model_source');
   const providerRoot = $('#pluginProviders');
   const importerRoot = $('#pluginImporters');
   const workflowRoot = $('#pluginWorkflows');
   const serviceRoot = $('#pluginServices');
+  const modelSourceRoot = $('#pluginModelSources');
   if (providerRoot) {
     providerRoot.innerHTML = providers.map(pluginRow).join('') ||
       '<div class="empty compact"><p>No providers installed.</p></div>';
@@ -3458,10 +3574,25 @@ function renderPlugins() {
       input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
     });
   }
+  if (modelSourceRoot) {
+    modelSourceRoot.innerHTML = modelSources.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No model sources installed.</p></div>';
+    applyIcons(modelSourceRoot);
+    modelSourceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    modelSourceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+    modelSourceRoot.querySelectorAll('[data-model-browse]').forEach((button) => {
+      button.addEventListener('click', () => setTab('models'));
+    });
+  }
   const summary = $('#pluginsSummary');
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
     summary.textContent = providers.length + ' provider' + (providers.length === 1 ? '' : 's') +
+      ' · ' + modelSources.length + ' model source' + (modelSources.length === 1 ? '' : 's') +
       ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
       ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
       ' · ' + services.length + ' service' + (services.length === 1 ? '' : 's') +
@@ -4458,6 +4589,7 @@ function bindStaticEvents() {
     button.addEventListener('click', () => setTab(button.dataset.tab));
   });
   bindTabKeyboard();
+  bindModelsTab();
 
   $$('[data-goto]').forEach((button) => {
     button.addEventListener('click', () => setTab(button.dataset.goto));
@@ -4692,7 +4824,7 @@ function bindStaticEvents() {
   $('#apiRefresh').addEventListener('click', loadApiModels);
   $('#llamaInstallBtn').addEventListener('click', installLlama);
   $('#llamaInstallCancel').addEventListener('click', cancelLlamaInstall);
-  $('#browseModelsBtn').addEventListener('click', openHfBrowser);
+  $('#browseModelsBtn').addEventListener('click', () => setTab('models'));
   $('#modelDownloadCancel').addEventListener('click', cancelModelDownload);
   $('#opencodeRefresh').addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -5210,7 +5342,7 @@ async function init() {
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');
   const [requestedTab, requestedDetail] = hash.split('/');
-  const initialTab = ['queue', 'runner', 'history', 'settings', 'plugins'].includes(requestedTab) ? requestedTab : 'queue';
+  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'plugins'].includes(requestedTab) ? requestedTab : 'queue';
   applyTab(initialTab, false);
   await refreshState();
   connectEvents();

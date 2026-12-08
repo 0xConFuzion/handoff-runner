@@ -45,6 +45,37 @@ TOOL_WRITABLE_DIRS: dict[str, tuple[str, ...]] = {
 }
 
 _BWRAP: dict[str, object] = {"checked": False, "binary": "", "usable": False}
+_CONTAINER: dict[str, object] = {"checked": False, "inside": False}
+
+
+def _detect_container() -> bool:
+    """Best-effort check for Docker, Podman, Kubernetes, or LXC."""
+    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+        return True
+    try:
+        cgroup = Path("/proc/1/cgroup").read_text(
+            encoding="utf-8", errors="replace"
+        ).lower()
+    except OSError:
+        return False
+    return any(
+        marker in cgroup
+        for marker in ("docker", "podman", "kubepods", "containerd", "lxc")
+    )
+
+
+def in_container() -> bool:
+    """Return True when the app runs inside a container (cached).
+
+    In a container the container itself is the filesystem boundary, so the
+    runner skips bubblewrap and the UI hides its controls.
+    """
+    if _CONTAINER["checked"]:
+        return bool(_CONTAINER["inside"])
+    _CONTAINER["checked"] = True
+    _CONTAINER["inside"] = _detect_container()
+    return bool(_CONTAINER["inside"])
+
 
 
 class AccessError(PermissionError):

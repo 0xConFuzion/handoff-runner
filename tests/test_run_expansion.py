@@ -236,6 +236,22 @@ def test_all_malformed_steps_files_still_abort(env):
     assert env.manager.snapshot()["state"] == "idle"
 
 
+def test_container_run_uses_the_container_as_the_boundary(env, monkeypatch):
+    from handoff_runner import sandbox
+
+    _queue_file(env, "single.md", "# Single\n", mode="single")
+    monkeypatch.setattr(sandbox, "in_container", lambda: True)
+    options = _options(env)
+    options["sandbox_runs"] = True
+
+    env.manager.start(["single.md"], options)
+    _wait_idle(env.manager)
+
+    texts = _log_texts(env.manager)
+    assert any("container is the filesystem boundary" in text for text in texts)
+    assert not any("bubblewrap" in text for text in texts)
+
+
 def test_completed_tasks_are_skipped_by_default(env):
     _queue_file(
         env,

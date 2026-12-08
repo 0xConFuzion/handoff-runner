@@ -1162,7 +1162,14 @@ class RunManager:
             )
 
             if bool(options.get("sandbox_runs", True)):
-                if sandbox.bwrap_available():
+                if sandbox.in_container():
+                    self._log(
+                        None,
+                        "Running in a container · the container is the "
+                        "filesystem boundary.",
+                        "system",
+                    )
+                elif sandbox.bwrap_available():
                     self._log(
                         None,
                         f"Filesystem sandbox active · writes limited to {workdir}",
@@ -1553,7 +1560,7 @@ class RunManager:
             shutil.which("sh") or "/bin/sh"
         )
         wrapped: list[str] | None = None
-        if bool(options.get("sandbox_runs", True)):
+        if bool(options.get("sandbox_runs", True)) and not sandbox.in_container():
             protected = [file_path.parent]
             for key in ("data_dir", "backups_dir"):
                 value = str(options.get(key) or "")

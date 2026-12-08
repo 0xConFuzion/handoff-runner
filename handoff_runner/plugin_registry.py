@@ -25,6 +25,7 @@ class PluginRegistry:
         self.workflows: dict[str, Any] = {}
         self.importers: dict[str, Any] = {}
         self.services: dict[str, Any] = {}
+        self.model_sources: dict[str, Any] = {}
         self.descriptors: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._manifests: dict[str, dict[str, Any]] = {}
@@ -35,6 +36,7 @@ class PluginRegistry:
         self.workflows = {}
         self.importers = {}
         self.services = {}
+        self.model_sources = {}
         self.descriptors = []
         self.errors = []
         self._manifests = {}
@@ -93,13 +95,14 @@ class PluginRegistry:
                     or plugin_id in self.workflows
                     or plugin_id in self.importers
                     or plugin_id in self.services
+                    or plugin_id in self.model_sources
                 ):
                     raise ValueError("plugin id collides with a built-in")
                 if int(manifest.get("api_version") or 0) != API_VERSION:
                     raise ValueError(f"unsupported plugin api_version (expected {API_VERSION})")
                 kind = str(manifest.get("kind") or "")
-                if kind not in {"provider", "workflow", "importer", "service"}:
-                    raise ValueError("kind must be provider, workflow, importer, or service")
+                if kind not in {"provider", "workflow", "importer", "service", "model_source"}:
+                    raise ValueError("kind must be provider, workflow, importer, service, or model_source")
                 entry_name = str(manifest.get("entry") or "plugin.py")
                 entry = (folder / entry_name).resolve()
                 try:
@@ -129,6 +132,10 @@ class PluginRegistry:
                     instance = getattr(module, "SERVICE", None)
                     if instance is None:
                         raise ValueError("plugin.py must export SERVICE for a service plugin")
+                elif kind == "model_source":
+                    instance = getattr(module, "MODEL_SOURCE", None)
+                    if instance is None:
+                        raise ValueError("plugin.py must export MODEL_SOURCE for a model source plugin")
                 else:
                     instance = getattr(module, "PROVIDER", None) or getattr(module, "WORKFLOW", None)
                     if instance is None:
@@ -148,7 +155,7 @@ class PluginRegistry:
                     "kind": kind,
                     "description": str(manifest.get("description") or getattr(instance, "description", "")),
                     "builtin": False,
-                    "bundled": plugin_id in {"opencode", "plan-then-code", "markdown-tasks"},
+                    "bundled": plugin_id in {"opencode", "plan-then-code", "markdown-tasks", "huggingface", "modelscope"},
                     "enabled": True,
                     "healthy": True,
                     "error": "",
@@ -164,6 +171,8 @@ class PluginRegistry:
                     self.workflows[plugin_id] = instance
                 elif kind == "service":
                     self.services[plugin_id] = instance
+                elif kind == "model_source":
+                    self.model_sources[plugin_id] = instance
                 else:
                     self.importers[plugin_id] = instance
                 self._manifests[plugin_id] = manifest
@@ -201,6 +210,9 @@ class PluginRegistry:
 
     def service(self, service_id: str) -> Any | None:
         return self.services.get(service_id)
+
+    def model_source(self, source_id: str) -> Any | None:
+        return self.model_sources.get(source_id)
 
     def is_enabled(self, plugin_id: str, settings: dict[str, Any]) -> bool:
         if plugin_id in {"preview", "cli", "local", "api"}:

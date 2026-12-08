@@ -126,13 +126,14 @@ You can let the app install llama.cpp and download a model.
 1. Open **Settings → Local llama.cpp**.
 2. Accept the detected acceleration variant (CPU, Vulkan, CUDA, ROCm, or Metal)
    and press **Download llama.cpp**.
-3. Press **Browse Hugging Face models**, search for a GGUF repository, choose a
+3. Open the **Models** tab, search for a GGUF repository, choose a
    quantization, and download it.
 4. Press **Start** to load the model.
 5. Return to the queue and run a handoff.
 
 The managed binary is stored under `data/tools/llama.cpp/`. Models are stored
-under the configured models folder (`models/hf/<author>/<repo>/` by default).
+under the configured models folder
+(`models/<source>/<author>/<repo>/`; Hugging Face uses `models/huggingface/`).
 
 You can still build llama.cpp yourself and point the binary field at
 `llama-server`, or place an existing `.gguf` file in the models folder and press

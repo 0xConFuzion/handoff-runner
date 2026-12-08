@@ -94,6 +94,25 @@ def _importer_entry(plugin_id: str) -> str:
     )
 
 
+def _model_source_entry(plugin_id: str) -> str:
+    return (
+        "from handoff_runner.plugin_api import BaseModelSource\n"
+        "\n"
+        "class M(BaseModelSource):\n"
+        f"    id = {plugin_id!r}\n"
+        '    name = "M"\n'
+        '    version = "1.0.0"\n'
+        '    description = ""\n'
+        '    storage_subdir = "models"\n'
+        "    config_schema = []\n"
+        "\n"
+        "    def search(self, query='', sort='downloads', skip=0, limit=30, config=None):\n"
+        "        return {'models': [], 'has_more': False}\n"
+        "\n"
+        "MODEL_SOURCE = M()\n"
+    )
+
+
 def _manifest(plugin_id: str, kind: str = "provider", entry: str = "plugin.py", **overrides) -> dict:
     data = {"id": plugin_id, "api_version": 1, "kind": kind, "entry": entry}
     data.update(overrides)
@@ -192,7 +211,7 @@ class TestManifestValidation:
         _write_plugin(plugins_dir, "bad-kind", manifest=_manifest("bad-kind", kind="engine"))
         reg = PluginRegistry(plugins_dir)
         assert _errors(reg, "bad-kind") == [
-            {"id": "bad-kind", "error": "kind must be provider, workflow, importer, or service"}
+            {"id": "bad-kind", "error": "kind must be provider, workflow, importer, service, or model_source"}
         ]
 
     def test_id_colliding_with_builtin_is_rejected(self, plugins_dir):
@@ -258,6 +277,19 @@ class TestManifestValidation:
         assert reg.errors == []
         assert reg.importer("tasks") is not None
         assert _descriptor(reg, "tasks")["kind"] == "importer"
+
+    def test_valid_model_source_plugin_loads(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "source",
+            manifest=_manifest("source", kind="model_source"),
+            entry=_model_source_entry("source"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert reg.errors == []
+        assert reg.model_source("source") is not None
+        descriptor = _descriptor(reg, "source")
+        assert descriptor["kind"] == "model_source"
+        assert descriptor["healthy"] is True
 
     def test_valid_service_plugin_loads(self, plugins_dir):
         _write_plugin(
@@ -429,6 +461,20 @@ class TestImportFailures:
             {
                 "id": "empty-import",
                 "error": "plugin.py must export IMPORTER for an importer plugin",
+            }
+        ]
+
+    def test_model_source_entry_must_export_model_source(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "empty-source",
+            manifest=_manifest("empty-source", kind="model_source"),
+            entry="# nothing exported\n",
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg, "empty-source") == [
+            {
+                "id": "empty-source",
+                "error": "plugin.py must export MODEL_SOURCE for a model source plugin",
             }
         ]
 

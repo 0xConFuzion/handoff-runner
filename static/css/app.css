@@ -2524,10 +2524,16 @@ code {
     order: 3;
     width: 100%;
     margin: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .segmented::-webkit-scrollbar {
+    display: none;
   }
 
   .segmented-item {
-    flex: 1;
+    flex: 1 0 auto;
     justify-content: center;
     padding: 0 8px;
   }
@@ -5313,4 +5319,28 @@ code {
   max-height: min(55vh, 460px);
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+/* -- Models tab ---------------------------------------------------------- */
+.models-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .models-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .segmented-item {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}
+
+/* The hidden attribute must win over component display rules. */
+[hidden] {
+  display: none !important;
 }

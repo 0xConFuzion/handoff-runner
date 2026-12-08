@@ -10,7 +10,6 @@ from flask import Blueprint, jsonify, request
 from handoff_runner import config
 from handoff_runner.engines import opencode, openai_api
 from handoff_runner.engines.llamacpp import LlamaError, scan_models
-from handoff_runner.integrations import huggingface
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("models", __name__)
@@ -126,55 +125,3 @@ def api_models():
             "selected": settings.get("model_path", ""),
         }
     )
-
-
-@bp.get("/api/huggingface/search")
-def api_huggingface_search():
-    try:
-        data = huggingface.search_models(
-            query=request.args.get("q", ""),
-            sort=request.args.get("sort", "downloads"),
-            skip=request.args.get("skip", "0"),
-            limit=request.args.get("limit", "30"),
-        )
-    except huggingface.HuggingFaceError as exc:
-        return helpers.error(str(exc), 502)
-    return jsonify(data)
-
-
-@bp.get("/api/huggingface/models/<path:repo_id>")
-def api_huggingface_model(repo_id: str):
-    try:
-        return jsonify(huggingface.model_detail(repo_id))
-    except huggingface.HuggingFaceError as exc:
-        return helpers.error(str(exc), 502)
-
-
-@bp.post("/api/models/download")
-def api_models_download():
-    data = request.get_json(silent=True) or {}
-    repo_id = str(data.get("repo_id") or "").strip()
-    filename = str(data.get("filename") or "").strip()
-    if not repo_id or not filename:
-        return helpers.error("Choose a Hugging Face model file to download.")
-    models_dir = helpers.resolve_dir(
-        helpers.raw_settings().get("models_dir") or str(config.MODELS_DIR)
-    )
-    try:
-        status = deps.model_downloads.start(repo_id, filename, models_dir)
-    except huggingface.HuggingFaceError as exc:
-        return helpers.error(str(exc))
-    return jsonify(status), 202
-
-
-@bp.get("/api/models/download/status")
-def api_models_download_status():
-    return jsonify(deps.model_downloads.status())
-
-
-@bp.post("/api/models/download/cancel")
-def api_models_download_cancel():
-    try:
-        return jsonify(deps.model_downloads.cancel()), 202
-    except huggingface.HuggingFaceError as exc:
-        return helpers.error(str(exc), 409)
