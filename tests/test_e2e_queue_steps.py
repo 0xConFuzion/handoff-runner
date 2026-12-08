@@ -32,15 +32,15 @@ def test_queue_steps_toggle_and_preview(e2e_page):
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.wait_for(state="visible")
 
-    # Enable sub-steps for this handoff and wait for the persisted badge.
-    row.locator('[data-act="steps"]').click()
-    row.locator(".badge.is-steps").wait_for(state="visible")
-    assert row.locator(".badge.is-steps").text_content() == "Steps"
-
-    # Opening the chevron parses the tasks and renders one row per checkbox.
+    # Open the sub-step panel, then enable steps mode from it.
     row.locator('[data-act="steps-preview"]').click()
     panel = page.locator(".queue-steps")
     panel.wait_for(state="visible")
+    panel.locator('.queue-steps-head [data-act="steps"]').click()
+    row.locator(".badge.is-steps").wait_for(state="visible")
+    assert row.locator(".badge.is-steps").text_content() == "Steps"
+
+    # The open panel parses the tasks and renders one row per checkbox.
     page.wait_for_function(
         "(count) => document.querySelectorAll('.queue-steps .queue-step').length === count",
         arg=len(TASK_TITLES),
@@ -57,7 +57,9 @@ def test_queue_steps_toggle_and_preview(e2e_page):
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.wait_for(state="visible")
     row.locator(".badge.is-steps").wait_for(state="visible")
-    assert row.locator('[data-act="steps"]').get_attribute("aria-pressed") == "true"
+    row.locator('[data-act="steps-preview"]').click()
+    page.wait_for_selector(".queue-steps")
+    assert page.locator('.queue-steps-head [data-act="steps"]').get_attribute("aria-pressed") == "true"
 
 
 def test_queue_task_model_roundtrip(e2e_page):

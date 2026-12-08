@@ -301,38 +301,41 @@
               <h2>Execution engine</h2>
               <p class="muted">Choose how each handoff reaches a model.</p>
             </div>
+            <button class="icon-btn" id="engineCollapseBtn" type="button" aria-expanded="true" aria-controls="engineBody" aria-label="Collapse engine settings"></button>
           </div>
 
-          <div class="engine-picker" id="enginePicker">
-            <button class="engine-option" type="button" data-engine="preview" aria-pressed="false">
-              <span class="engine-option-icon" data-icon="eye" aria-hidden="true"></span>
-              <strong>Preview (cat)</strong>
-              <small>Stream the handoff file without running a model or command.</small>
-            </button>
-            <button class="engine-option" type="button" data-engine="opencode" aria-pressed="false">
-              <span class="engine-option-icon" data-icon="spark" aria-hidden="true"></span>
-              <strong>OpenCode Go</strong>
-              <small>Paid Go subscription models through the OpenCode CLI.</small>
-            </button>
-            <button class="engine-option" type="button" data-engine="cli" aria-pressed="false">
-              <span class="engine-option-icon" data-icon="terminal" aria-hidden="true"></span>
-              <strong>Custom CLI</strong>
-              <small>Any command template: Claude Code, Codex, Aider, or your own.</small>
-            </button>
-            <button class="engine-option" type="button" data-engine="local" aria-pressed="false">
-              <span class="engine-option-icon" data-icon="chip" aria-hidden="true"></span>
-              <strong>Local llama.cpp</strong>
-              <small>Download or run a managed GGUF model locally.</small>
-            </button>
-            <button class="engine-option" type="button" data-engine="api" aria-pressed="false">
-              <span class="engine-option-icon" data-icon="server" aria-hidden="true"></span>
-              <strong>Local API</strong>
-              <small>Use an existing OpenAI-compatible server such as LM Studio, Ollama, or vLLM.</small>
-            </button>
-          </div>
           <input type="hidden" id="engineInput" name="engine" value="opencode">
+          <div class="engine-layout" id="engineBody">
+            <div class="engine-picker" id="enginePicker" role="tablist" aria-label="Execution engine">
+              <button class="engine-option" type="button" data-engine="preview" aria-pressed="false">
+                <span class="engine-option-icon" data-icon="eye" aria-hidden="true"></span>
+                <strong>Preview (cat)</strong>
+                <small>Stream the handoff file without running a model or command.</small>
+              </button>
+              <button class="engine-option" type="button" data-engine="opencode" aria-pressed="false">
+                <span class="engine-option-icon" data-icon="spark" aria-hidden="true"></span>
+                <strong>OpenCode Go</strong>
+                <small>Paid Go subscription models through the OpenCode CLI.</small>
+              </button>
+              <button class="engine-option" type="button" data-engine="cli" aria-pressed="false">
+                <span class="engine-option-icon" data-icon="terminal" aria-hidden="true"></span>
+                <strong>Custom CLI</strong>
+                <small>Any command template: Claude Code, Codex, Aider, or your own.</small>
+              </button>
+              <button class="engine-option" type="button" data-engine="local" aria-pressed="false">
+                <span class="engine-option-icon" data-icon="chip" aria-hidden="true"></span>
+                <strong>Local llama.cpp</strong>
+                <small>Download or run a managed GGUF model locally.</small>
+              </button>
+              <button class="engine-option" type="button" data-engine="api" aria-pressed="false">
+                <span class="engine-option-icon" data-icon="server" aria-hidden="true"></span>
+                <strong>Local API</strong>
+                <small>Use an existing OpenAI-compatible server such as LM Studio, Ollama, or vLLM.</small>
+              </button>
+            </div>
 
-          <div class="engine-panels">
+            <div class="engine-panels">
+              <p class="engine-description" id="engineDescription"></p>
             <div class="engine-panel" data-engine-panel="preview" hidden>
               <div class="note">
                 Preview reads each handoff file and streams it to the Runner. No model, shell command,
@@ -418,7 +421,7 @@
                   <span>Base URL</span>
                   <input name="api_base_url" spellcheck="false" placeholder="http://127.0.0.1:1234">
                 </label>
-                <button class="btn btn-secondary btn-small field-button" id="apiRefresh" type="button">Load models</button>
+                <button class="btn btn-secondary btn-small field-button" id="apiRefresh" type="button">Refresh models</button>
               </div>
               <p class="hint">OpenAI-compatible endpoint. <code>/v1</code> is added when needed. Works with LM Studio, Ollama, vLLM, and llama.cpp servers.</p>
 
@@ -468,7 +471,7 @@
                   <span>llama-server binary</span>
                   <input name="llama_binary" spellcheck="false" placeholder="/path/to/llama-server">
                 </label>
-                <button class="btn btn-secondary btn-small field-button" id="llamaRefresh" type="button">Scan models</button>
+                <button class="btn btn-secondary btn-small field-button" id="llamaRefresh" type="button">Refresh models</button>
               </div>
 
               <label class="field">
@@ -538,6 +541,7 @@
                 then point the binary field at it.
               </div>
             </div>
+          </div>
           </div>
         </section>
 
@@ -630,22 +634,6 @@
 
           <div class="switch-row">
             <div>
-              <strong>Back up before each handoff</strong>
-              <p class="muted">Copy the working directory to <code>data/backups/</code> before every handoff, so you can roll back to the step that broke.</p>
-            </div>
-            <label class="switch"><input type="checkbox" name="backup_before_run" aria-label="Back up before each handoff"><span></span></label>
-          </div>
-
-          <div class="switch-row" id="backupPerSubstepRow">
-            <div>
-              <strong>Back up before each sub-step</strong>
-              <p class="muted">Take a fresh snapshot before every task inside a handoff, not just once per handoff.</p>
-            </div>
-            <label class="switch"><input type="checkbox" name="backup_per_substep" aria-label="Back up before each sub-step"><span></span></label>
-          </div>
-
-          <div class="switch-row">
-            <div>
               <strong>Confine agents to the working directory</strong>
               <p class="muted">Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).</p>
             </div>
@@ -704,6 +692,22 @@
             <input name="history_retention_runs" type="number" min="0" step="1">
             <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
           </label>
+
+          <div class="switch-row">
+            <div>
+              <strong>Back up before each handoff</strong>
+              <p class="muted">Copy the working directory to <code>data/backups/</code> before every handoff, so you can roll back to the step that broke.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="backup_before_run" aria-label="Back up before each handoff"><span></span></label>
+          </div>
+
+          <div class="switch-row" id="backupPerSubstepRow">
+            <div>
+              <strong>Back up before each sub-step</strong>
+              <p class="muted">Take a fresh snapshot before every task inside a handoff, not just once per handoff.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="backup_per_substep" aria-label="Back up before each sub-step"><span></span></label>
+          </div>
 
           <label class="field">
             <span>Backup retention policy</span>

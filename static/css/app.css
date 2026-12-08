@@ -5014,3 +5014,165 @@ code {
 @keyframes partial-caret {
   50% { opacity: 0; }
 }
+
+/* ==========================================================================
+   Engine sidebar, queue overflow menu, and upload preview
+   ========================================================================== */
+
+.engine-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.engine-layout .engine-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 0;
+  position: sticky;
+  top: 14px;
+}
+
+.engine-layout .engine-option {
+  min-height: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+}
+
+.engine-layout .engine-option-icon {
+  margin-bottom: 0;
+  flex: none;
+  width: 25px;
+  height: 25px;
+}
+
+.engine-layout .engine-option strong {
+  font-size: 12.5px;
+}
+
+.engine-layout .engine-option small {
+  display: none;
+}
+
+.engine-description {
+  min-height: 17px;
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+#engineCollapseBtn {
+  margin-left: auto;
+}
+
+@media (max-width: 960px) {
+  .engine-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .engine-layout .engine-picker {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+
+  .engine-layout .engine-option {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+/* Queue row overflow menu */
+
+.queue-actions {
+  position: relative;
+}
+
+.row-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg, 0 18px 40px rgba(0, 0, 0, 0.28));
+}
+
+.row-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.row-menu button:hover:not(:disabled),
+.row-menu button:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.row-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.row-menu button.is-danger {
+  color: var(--red, #e5484d);
+}
+
+.row-menu button svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.queue-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.queue-steps-head .chip {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+@media (max-width: 760px) {
+  .queue-actions {
+    position: static;
+  }
+
+  .row-menu {
+    right: 10px;
+    left: 10px;
+    min-width: 0;
+  }
+}
+
+.engine-layout[hidden] {
+  display: none;
+}

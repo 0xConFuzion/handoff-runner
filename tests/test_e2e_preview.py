@@ -71,3 +71,23 @@ def test_queue_run_with_preview(e2e_page):
     assert run is not None
     assert run["status"] == "success"
     assert run["engine"] == "preview"
+
+
+def test_engine_sidebar_collapses_and_remembers(e2e_page):
+    page = e2e_page.page
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#engineBody")
+    assert page.locator("#engineBody").is_visible()
+
+    page.click("#engineCollapseBtn")
+    assert page.locator("#engineBody").is_hidden()
+
+    # The choice survives a reload.
+    page.reload()
+    page.click("#tabSettings")
+    page.wait_for_selector("#engineCollapseBtn")
+    assert page.locator("#engineBody").is_hidden()
+
+    page.click("#engineCollapseBtn")
+    assert page.locator("#engineBody").is_visible()

@@ -47,8 +47,9 @@ def test_nested_step_rows_show_active_leaf_and_step_progress(e2e_page, monkeypat
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.wait_for(state="visible")
 
-    # Mark the handoff as steps, then start the enabled queue.
-    row.locator('[data-act="steps"]').click()
+    # Mark the handoff as steps from the sub-step panel, then start the queue.
+    row.locator('[data-act="steps-preview"]').click()
+    page.locator('.queue-steps-head [data-act="steps"]').click()
     row.locator(".badge.is-steps").wait_for(state="visible")
     page.click("#globalRunBtn")
 

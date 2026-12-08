@@ -31,6 +31,7 @@ const ICONS = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
+  more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
 };
 
 const TERM_MAX = 4000;
@@ -666,18 +667,16 @@ function renderQueue(preserveFocus = true) {
         '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
       '</div>' +
       '<div class="queue-actions">' +
-        '<button class="icon-btn xs reorder-btn" type="button" data-act="up" title="Move up"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' up">' + icon('chevronUp') + '</button>' +
-        '<button class="icon-btn xs reorder-btn" type="button" data-act="down" title="Move down"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' down">' + icon('chevronDown') + '</button>' +
-        '<button class="icon-btn xs' + (file.mode === 'steps' ? ' is-active' : '') +
-          '" type="button" data-act="steps" title="Run this handoff as sub-steps"' +
-          disableAttr + ' aria-pressed="' + (file.mode === 'steps') + '" aria-label="Toggle sub-steps for ' +
-          esc(file.filename) + '">' + icon('spark') + '</button>' +
-        '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Preview sub-steps" aria-label="Preview sub-steps for ' +
-          esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
-        '<button class="icon-btn xs" type="button" data-act="preview" title="Preview" aria-label="Preview ' + esc(file.filename) + '">' + icon('eye') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Sub-steps" aria-label="Preview sub-steps for ' + esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
         '<button class="icon-btn xs" type="button" data-act="run" title="' + runTitle + '"' + disableAttr + ' aria-label="Run ' + esc(file.filename) + '">' + icon('play') + '</button>' +
         '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
-        '<button class="icon-btn xs is-danger" type="button" data-act="delete" title="Delete"' + disableAttr + ' aria-label="Delete ' + esc(file.filename) + '">' + icon('trash') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
+        '<div class="row-menu" hidden>' +
+          '<button type="button" data-act="preview">' + icon('eye') + '<span>Preview</span></button>' +
+          '<button type="button" data-act="up"' + disableAttr + '>' + icon('chevronUp') + '<span>Move up</span></button>' +
+          '<button type="button" data-act="down"' + disableAttr + '>' + icon('chevronDown') + '<span>Move down</span></button>' +
+          '<button type="button" class="is-danger" data-act="delete"' + disableAttr + '>' + icon('trash') + '<span>Delete</span></button>' +
+        '</div>' +
       '</div>';
     list.append(row);
 
@@ -685,6 +684,7 @@ function renderQueue(preserveFocus = true) {
     if (preview) {
       const panel = document.createElement('div');
       panel.className = 'queue-steps';
+      panel.dataset.filename = file.filename;
       const configured = S.settings.enable_step_models && S.settings.model_supported;
       const inherited = file.model || defaultModelForEngine();
       let body = '';
@@ -711,7 +711,13 @@ function renderQueue(preserveFocus = true) {
         }).join('');
       }
       const modelPanel = queueModelPanel(file);
-      panel.innerHTML = modelPanel + body;
+      panel.innerHTML =
+        '<div class="queue-steps-head">' +
+          '<span>Sub-steps</span>' +
+          '<button class="chip" type="button" data-act="steps" aria-pressed="' + (file.mode === 'steps') + '"' +
+            (running ? ' disabled' : '') + '>' + (file.mode === 'steps' ? 'Steps mode on' : 'Run as steps') + '</button>' +
+        '</div>' +
+        modelPanel + body;
       list.append(panel);
     }
   });
@@ -2234,6 +2240,23 @@ function setEngineUI(engine) {
   $$('[data-engine-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.enginePanel !== engine;
   });
+  const description = $('#engineDescription');
+  if (description) {
+    const selected = $$('.engine-option').find((button) => button.dataset.engine === engine);
+    const small = selected ? selected.querySelector('small') : null;
+    description.textContent = small ? small.textContent : '';
+  }
+}
+
+function applyEngineCollapsed(collapsed) {
+  const body = $('#engineBody');
+  const button = $('#engineCollapseBtn');
+  if (body) body.hidden = collapsed;
+  if (button) {
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.innerHTML = icon(collapsed ? 'chevronDown' : 'chevronUp');
+    button.title = collapsed ? 'Expand engine settings' : 'Collapse engine settings';
+  }
 }
 
 function updateEnginePanels() {
@@ -4502,6 +4525,12 @@ function bindStaticEvents() {
     }
     if (button.dataset.engine === 'api') renderApiMeta();
   });
+  $('#engineCollapseBtn').addEventListener('click', () => {
+    const body = $('#engineBody');
+    const collapsed = body ? !body.hidden : false;
+    applyEngineCollapsed(collapsed);
+    prefSet('hr-engine-open', collapsed ? '0' : '1');
+  });
   $('.engine-panels').addEventListener('click', (event) => {
     const button = event.target.closest('[data-plugin-configure]');
     if (button) {
@@ -4720,8 +4749,7 @@ function bindStaticEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (S.modal) return;
-    const tag = document.activeElement ? document.activeElement.tagName : '';
-    const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+    const tag = document.activeElement ? document.activeElement.tagName : '';    const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
     if (event.key === '?' && !typing && !S.modal) {
       event.preventDefault();
       openHelp();
@@ -4760,6 +4788,11 @@ function bindStaticEvents() {
 
   window.addEventListener('focus', () => {
     if (S.tab === 'queue' && S.runner.state === 'idle') refreshFilesQuiet();
+  });
+
+  // Clicking anywhere outside the row actions closes an open overflow menu.
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.queue-actions')) closeRowMenus();
   });
 }
 
@@ -4808,14 +4841,32 @@ function bindFileDrop() {
   });
 }
 
+function closeRowMenus() {
+  $$('.row-menu').forEach((menu) => { menu.hidden = true; });
+  $$('[data-act="menu"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+}
+
 function onQueueClick(event) {
   const row = event.target.closest('.queue-item');
-  if (!row) return;
-  const file = S.files.find((entry) => entry.filename === row.dataset.filename);
+  const stepsPanel = event.target.closest('.queue-steps');
+  if (!row && !stepsPanel) return;
+  const filename = row ? row.dataset.filename : stepsPanel.dataset.filename;
+  const file = S.files.find((entry) => entry.filename === filename);
   if (!file) return;
   const button = event.target.closest('[data-act]');
   const action = button ? button.dataset.act : null;
   const running = S.runner.state === 'running' || S.runner.state === 'stopping';
+  if (action === 'menu' && row) {
+    const menu = $('.row-menu', row);
+    const willOpen = Boolean(menu && menu.hidden);
+    closeRowMenus();
+    if (menu && willOpen) {
+      menu.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+    }
+    return;
+  }
+  closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);
@@ -4823,7 +4874,7 @@ function onQueueClick(event) {
   else if (action === 'delete' && !running) confirmDelete(file);
   else if (action === 'up' && !running) moveBy(file.filename, -1);
   else if (action === 'down' && !running) moveBy(file.filename, 1);
-  else if (!button && event.target.closest('.queue-main')) openPreview(file.filename);
+  else if (!button && row && event.target.closest('.queue-main')) openPreview(file.filename);
 }
 
 async function onQueueChange(event) {
@@ -5015,6 +5066,7 @@ async function refreshState() {
 
 async function init() {
   bindStaticEvents();
+  applyEngineCollapsed(prefGet('hr-engine-open', '1') !== '1');
   applyIcons();
   applyTheme(document.documentElement.dataset.themeMode || 'system', false);
   const autoScroll = prefGet('hr-auto-scroll', '1') === '1';
