@@ -906,7 +906,7 @@ async function commitUploads(root, state) {
   for (const item of saved) {
     try {
       if (item.steps) {
-        await api('/api/queue/mode', { method: 'POST', body: { filename: item.filename, mode: 'steps' } });
+        await api('/api/queue/mode', { method: 'POST', body: { filename: item.filename, mode: 'steps', importer: state.importerId } });
       }
       if (!state.enabled) {
         await api('/api/queue/toggle', { method: 'POST', body: { filename: item.filename, enabled: false } });
@@ -925,8 +925,12 @@ async function commitUploads(root, state) {
   renderQueue();
 }
 
-function openUploadPreview(entries) {
-  const state = { entries, asSteps: true, enabled: true };
+function openUploadPreview(entries, importerId) {
+  const state = { entries, importerId, asSteps: Boolean(importerId), enabled: true };
+  const stepsSwitch = importerId
+    ? '<div class="switch-row compact import-switch"><div><strong>Auto-detect sub-steps</strong><p>Files with 2+ tasks are added in Steps mode.</p></div>' +
+      '<label class="switch"><input type="checkbox" id="uploadAsSteps" checked><span></span></label></div>'
+    : '';
   openModal({
     title: 'Add handoffs',
     subtitle: 'Review what will be added before it reaches the queue.',
@@ -936,8 +940,7 @@ function openUploadPreview(entries) {
         entries.map((entry, index) => uploadPreviewRow(entry, index, state.asSteps)).join('') +
       '</div>' +
       '<div class="import-options upload-options">' +
-        '<div class="switch-row compact import-switch"><div><strong>Auto-detect sub-steps</strong><p>Files with 2+ tasks are added in Steps mode.</p></div>' +
-          '<label class="switch"><input type="checkbox" id="uploadAsSteps" checked><span></span></label></div>' +
+        stepsSwitch +
         '<div class="switch-row compact import-switch"><div><strong>Add enabled</strong><p>Uncheck to add the new handoffs paused.</p></div>' +
           '<label class="switch"><input type="checkbox" id="uploadEnabled" checked><span></span></label></div>' +
       '</div>',
@@ -948,10 +951,12 @@ function openUploadPreview(entries) {
     onMount(root) {
       const asSteps = $('#uploadAsSteps', root);
       const enabled = $('#uploadEnabled', root);
-      asSteps.addEventListener('change', () => {
-        state.asSteps = asSteps.checked;
-        syncUploadModes(root, state);
-      });
+      if (asSteps) {
+        asSteps.addEventListener('change', () => {
+          state.asSteps = asSteps.checked;
+          syncUploadModes(root, state);
+        });
+      }
       enabled.addEventListener('change', () => {
         state.enabled = enabled.checked;
       });
@@ -995,7 +1000,7 @@ async function uploadFiles(fileList) {
       }
     }));
   }
-  openUploadPreview(entries);
+  openUploadPreview(entries, importer ? importer.id : '');
 }
 
 /* -- run ----------------------------------------------------------------- */

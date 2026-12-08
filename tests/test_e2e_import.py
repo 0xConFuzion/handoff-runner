@@ -1,8 +1,10 @@
 """End-to-end test for the task import preview and add flow."""
 from __future__ import annotations
 
+import json
 import sys
 import threading
+import urllib.request
 
 import pytest
 
@@ -80,6 +82,37 @@ def test_upload_previews_before_adding(app_server, tmp_path):
         item = page.locator('.queue-item[data-filename="uploaded.md"]')
         item.wait_for(state="visible")
         assert "steps" in item.inner_text().lower()
+        browser.close()
+
+
+def test_upload_hides_step_detection_without_an_importer(app_server, tmp_path):
+    base_url, _handoffs = app_server
+    request = urllib.request.Request(
+        base_url + "/api/settings",
+        data=json.dumps({"plugin.markdown-tasks.enabled": "0"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    urllib.request.urlopen(request).read()
+
+    source = tmp_path / "plain.md"
+    source.write_text(SOURCE, encoding="utf-8")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(base_url, wait_until="networkidle")
+        page.set_input_files("#fileInput", source)
+
+        row = page.locator(".upload-row")
+        row.wait_for(state="visible")
+        # No importer: no auto-detect toggle and no step detection.
+        assert page.locator("#uploadAsSteps").count() == 0
+        assert row.locator("[data-upload-mode]").text_content() == "Single handoff"
+
+        page.locator("#uploadConfirmBtn").click()
+        item = page.locator('.queue-item[data-filename="plain.md"]')
+        item.wait_for(state="visible")
+        assert "steps" not in item.inner_text().lower()
         browser.close()
 
 
