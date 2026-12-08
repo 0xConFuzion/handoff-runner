@@ -25,6 +25,11 @@ Returns the complete initial screen state.
       "filename": "01-survey-repository.md",
       "position": 0,
       "enabled": true,
+      "mode": "single",
+      "steps_importer": "markdown-tasks",
+      "steps_mode": "auto",
+      "model": "",
+      "step_models": {},
       "title": "01 · Survey the repository",
       "size": 926,
       "modified": "2026-12-05T15:18:10-06:00",
@@ -59,6 +64,11 @@ Returns the complete initial screen state.
 `last_run` is the most recent run item for that filename. It is `null` if the
 file has never run. `changed_since_run` compares the file's mtime with the
 latest item's `finished_at`; it is `null` when not computable.
+
+`mode` is `single` or `steps`. In steps mode, `steps_importer` and `steps_mode`
+select the parser, and `model` / `step_models` hold optional model overrides
+(possibly empty). Only parent run items count for `last_run`, so a child step
+never becomes the row's latest status.
 
 ### `GET /api/system`
 
@@ -286,6 +296,26 @@ selected task, and returns the new queue.
 }
 ```
 
+### `POST /api/importers/<id>/add-substeps`
+
+Write the selected tasks as **one** combined handoff in steps mode. The request
+body is the same as `add` (`content`, `source_name`, `source_hash`,
+`preview_hash`, `indexes`, `mode`, `include_completed`), and both hashes are
+verified the same way.
+
+Only the bundled Markdown Tasks importer supports this; another importer returns
+`400`. The new file is written with a `-steps.md` suffix, added to the queue, and
+marked `mode: "steps"` with checkbox parsing.
+
+```json
+{
+  "added": [
+    { "filename": "plan-steps.md", "tasks": 3 }
+  ],
+  "files": []
+}
+```
+
 ### `POST /api/importers/<id>/fetch`
 
 Fetches markdown over http/https and returns it to the browser so it can be
@@ -342,6 +372,46 @@ Response: `{ "filename": "handoff.md", "files": [] }`
 { "filename": "handoff.md", "content": "..." }
 ```
 
+### `GET /api/files/<name>/steps`
+
+Read-only preview of the sub-steps in one handoff. Nothing is written and the
+queue is unchanged. Optional `?mode=auto|checkbox|numbered|sections|document`
+overrides the parser mode; the default is `auto`.
+
+```json
+{
+  "filename": "plan.md",
+  "mode": "checkbox",
+  "source": {
+    "name": "plan.md",
+    "hash": "sha256...",
+    "bytes": 96,
+    "lines": 8
+  },
+  "preview_hash": "sha256...",
+  "tasks": [
+    {
+      "index": 0,
+      "key": "0123456789abcdef",
+      "title": "First task",
+      "kind": "checkbox",
+      "completed": false,
+      "start_line": 3,
+      "end_line": 4,
+      "section": "Plan",
+      "excerpt": "Details for the first task."
+    }
+  ],
+  "completed": 0,
+  "warnings": []
+}
+```
+
+`key` is a 16-character lowercase hex fingerprint of the task's title and body;
+it is the `step_key` used by `/api/queue/step-model`. Returns `400` for a
+missing/invalid name, an oversized source, or an unknown mode, `404` for a file
+that does not exist, and `409` when the Markdown Tasks importer is unavailable.
+
 ### `DELETE /api/files/<name>`
 
 Deletes the markdown file from disk. History is retained.
@@ -375,6 +445,71 @@ rather than dropped.
 { "filename": "02.md", "enabled": false }
 ```
 
+### `POST /api/queue/mode`
+
+Switch one handoff between single and steps mode.
+
+```json
+{
+  "filename": "plan.md",
+  "mode": "steps",
+  "importer": "markdown-tasks",
+  "steps_mode": "checkbox"
+}
+```
+
+`mode` is exactly `single` or `steps`. `importer` and `steps_mode` are optional;
+supplying them updates the stored parser without losing the other field.
+`steps_mode` accepts the same values as the import preview. Unknown files return
+`404`; an invalid mode, importer, or steps mode returns `400`.
+
+Response: `{ "files": [] }` with the refreshed queue.
+
+### `POST /api/queue/model`
+
+Set or clear the model override for one handoff.
+
+```json
+{ "filename": "plan.md", "model": "provider/model", "engine": "opencode" }
+```
+
+`model` must be a string of at most 200 characters and is stripped. An empty
+string clears the override, so the handoff uses the model from Settings.
+`engine` is optional: it records which engine the model belongs to (an empty
+string means any engine). An override saved for another engine is ignored at
+run time with a log line instead of being passed to the wrong engine. The
+override is ignored while **Per-step model overrides** is off or when the engine
+has no model setting.
+
+Response: `{ "files": [] }`.
+
+### `POST /api/queue/step-model`
+
+Set or clear the model override for one sub-step.
+
+```json
+{
+  "filename": "plan.md",
+  "step_key": "0123456789abcdef",
+  "model": "provider/model",
+  "engine": "opencode"
+}
+```
+
+`step_key` must be exactly 16 lowercase hexadecimal characters and comes from
+the task's `key` in `GET /api/files/<name>/steps`. An empty model clears that
+step's override. `engine` is optional and works as above. Invalid keys, unknown
+engines, or overlong models return `400`.
+
+Response includes the queue and the updated map:
+
+```json
+{
+  "files": [],
+  "steps": { "0123456789abcdef": { "model": "provider/model", "engine": "opencode" } }
+}
+```
+
 ## Runs
 
 ### `POST /api/run/start`
@@ -403,6 +538,8 @@ Response is a runner snapshot (HTTP 202):
     "finished_at": null,
     "total_items": 3,
     "completed_items": 0,
+    "total_steps": 5,
+    "completed_steps": 0,
     "items": []
   },
   "logs": [],
@@ -411,7 +548,30 @@ Response is a runner snapshot (HTTP 202):
 }
 ```
 
+`total_items` counts top-level handoffs and `total_steps` counts executable
+leaves. For a steps-mode handoff, the run is expanded before the worker starts:
+the handoff gets one parent `run_item` (`parent_id: null`) and one child per
+task (`parent_id` set, `step_index` 1..N). Items carry `title`, `model`,
+`step_key`, `source_start`, and `source_end`. A handoff whose steps cannot be
+parsed is marked failed in the new run while the other files still run; if no
+selected file can be parsed, the request returns `400` and creates no run.
+
 A concurrent start returns 409.
+
+### `POST /api/run/retry`
+
+Retry failed items from a finished run:
+
+```json
+{ "run_id": 10, "item_ids": [42, 43], "whole": false }
+```
+
+Failed sub-steps are retried on their own (matched by `step_key`, keeping the
+model they ran with). A failed item without child steps retries its whole
+handoff. `whole: true` forces whole-handoff retries, which is safer when the
+steps depend on each other. Runs created before `step_key` existed also fall
+back to a whole-handoff retry. The response is a runner snapshot (HTTP 202);
+`409` if a run is already active, `404` for an unknown run or item.
 
 ### `POST /api/run/stop`
 
@@ -449,7 +609,7 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `status` | state, run, current_item_id, pending_approval |
 | `approval` | the pending approval object, or `null` when resolved |
 | `tool` | structured tool event (`kind`, `text`, `name`, `item_id`, …) |
-| `item` | item, completed_items, current_item_id |
+| `item` | item, completed_items, completed_steps, current_item_id |
 | `log` | run log entry (tool lines use `"stream": "tool"`) |
 | `run` | final run |
 | `llama` | local model status |
@@ -476,6 +636,8 @@ and a compact `items` summary:
       "finished_at": "...",
       "total_items": 3,
       "completed_items": 3,
+      "total_steps": 5,
+      "completed_steps": 5,
       "command_template": "cat {file}",
       "workdir": "/path",
       "success_count": 3,
@@ -493,7 +655,11 @@ and a compact `items` summary:
 
 ### `GET /api/history/<id>`
 
-Full run with items and logs.
+Full run with items and logs. The list's `items` summary contains only top-level
+handoffs (`parent_id` null); this endpoint returns every `run_item`, including
+child steps. Each item carries `parent_id`, `step_index`, `title`, `model`,
+`source_start`, and `source_end`, alongside status, exit code, note, and
+timestamps.
 
 ### `GET /api/history/<id>?lazy=1`
 

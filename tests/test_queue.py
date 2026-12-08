@@ -161,6 +161,170 @@ class TestQueueToggle:
         assert _names(store.get_queue()) == ["a.md"]
 
 
+# -- step mode ------------------------------------------------------------------
+class TestQueueStepMode:
+    def test_mode_defaults_for_new_rows(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        entry = store.get_queue_entry("a.md")
+        assert entry["mode"] == "single"
+        assert entry["steps_importer"] == "markdown-tasks"
+        assert entry["steps_mode"] == "auto"
+        assert entry["model"] == ""
+        assert entry["step_models"] == {}
+
+    def test_get_queue_entry_returns_none_for_unknown_file(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        assert store.get_queue_entry("ghost.md") is None
+
+    def test_set_queue_mode_roundtrip(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        store.set_queue_mode("a.md", "steps", importer="markdown-tasks", steps_mode="manual")
+        entry = store.get_queue_entry("a.md")
+        assert entry["mode"] == "steps"
+        assert entry["steps_importer"] == "markdown-tasks"
+        assert entry["steps_mode"] == "manual"
+        # get_queue carries the same fields.
+        assert store.get_queue()[0]["mode"] == "steps"
+
+    def test_set_queue_mode_updates_only_supplied_fields(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        # Only the mode changes; importer/steps_mode keep their defaults.
+        store.set_queue_mode("a.md", "steps")
+        entry = store.get_queue_entry("a.md")
+        assert entry["mode"] == "steps"
+        assert entry["steps_importer"] == "markdown-tasks"
+        assert entry["steps_mode"] == "auto"
+        # Switching back to single leaves the other fields untouched.
+        store.set_queue_mode("a.md", "single", steps_mode="manual")
+        entry = store.get_queue_entry("a.md")
+        assert entry["mode"] == "single"
+        assert entry["steps_mode"] == "manual"
+
+    def test_set_queue_mode_rejects_invalid_mode(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        for bad in ("", "single ", "STEPS", "batch", "step"):
+            with pytest.raises(ValueError):
+                store.set_queue_mode("a.md", bad)
+        # The row is unchanged.
+        assert store.get_queue_entry("a.md")["mode"] == "single"
+
+    def test_set_queue_model_roundtrip(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        store.set_queue_model("a.md", "gpt-5", engine="opencode")
+        entry = store.get_queue_entry("a.md")
+        assert entry["model"] == "gpt-5"
+        assert entry["model_engine"] == "opencode"
+        store.set_queue_model("a.md", "")
+        entry = store.get_queue_entry("a.md")
+        assert entry["model"] == ""
+        assert entry["model_engine"] == ""
+
+    def test_set_queue_step_model_merges_and_sorts(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        store.set_queue_step_model("a.md", "b" * 16, "model-b")
+        store.set_queue_step_model("a.md", "a" * 16, "model-a")
+        entry = store.get_queue_entry("a.md")
+        assert entry["step_models"] == {
+            "a" * 16: {"model": "model-a", "engine": ""},
+            "b" * 16: {"model": "model-b", "engine": ""},
+        }
+        # The stored text is sorted JSON.
+        conn = store.connect()
+        try:
+            raw = conn.execute(
+                "SELECT step_models FROM queue WHERE filename = 'a.md'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        assert raw == (
+            '{"' + "a" * 16 + '": {"engine": "", "model": "model-a"}, '
+            '"' + "b" * 16 + '": {"engine": "", "model": "model-b"}}'
+        )
+
+    def test_set_queue_step_model_records_the_engine(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        key = "d" * 16
+        store.set_queue_step_model("a.md", key, "gpt-5", engine="opencode")
+        assert store.get_queue_entry("a.md")["step_models"] == {
+            key: {"model": "gpt-5", "engine": "opencode"}
+        }
+
+    def test_legacy_string_step_model_is_normalised(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        key = "e" * 16
+        conn = store.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET step_models = ? WHERE filename = 'a.md'",
+                ('{"' + key + '": "legacy-model"}',),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert store.get_queue_entry("a.md")["step_models"] == {
+            key: {"model": "legacy-model", "engine": ""}
+        }
+
+    def test_set_queue_step_model_overwrites_existing_key(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        key = "c" * 16
+        store.set_queue_step_model("a.md", key, "first")
+        store.set_queue_step_model("a.md", key, "second")
+        assert store.get_queue_entry("a.md")["step_models"] == {
+            key: {"model": "second", "engine": ""}
+        }
+
+    def test_set_queue_step_model_rejects_invalid_key(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        for bad in (
+            "", "abc", "A" * 16, "g" * 16, "a" * 15, "a" * 17,
+            "a b c d e f g h i j k l m", "a" * 16 + "\n",
+        ):
+            with pytest.raises(ValueError):
+                store.set_queue_step_model("a.md", bad, "model")
+        assert store.get_queue_entry("a.md")["step_models"] == {}
+
+    def test_invalid_step_models_json_decodes_to_empty_dict(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        conn = store.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET step_models = ? WHERE filename = 'a.md'",
+                ("{not valid json",),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert store.get_queue_entry("a.md")["step_models"] == {}
+        assert store.get_queue()[0]["step_models"] == {}
+
+    def test_non_dict_step_models_json_decodes_to_empty_dict(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        conn = store.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET step_models = ? WHERE filename = 'a.md'",
+                ('["a", "b"]',),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert store.get_queue_entry("a.md")["step_models"] == {}
+
+
 # -- last-run context ----------------------------------------------------------
 class TestLastRunContext:
     def test_no_runs_yields_empty_context(self, store):

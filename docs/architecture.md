@@ -56,22 +56,29 @@ history, and log buffer.
 ```sql
 settings(key, value)
 
-queue(filename, position, enabled)
+queue(filename, position, enabled, mode, steps_importer, steps_mode,
+      model, step_models)
 
 runs(id, status, started_at, finished_at,
-     total_items, completed_items, command_template, workdir)
+     total_items, completed_items, total_steps, completed_steps,
+     command_template, workdir, engine)
 
 run_items(id, run_id, filename, position, status,
-          exit_code, note, started_at, finished_at)
+          exit_code, note, started_at, finished_at,
+          parent_id, step_index, title, model,
+          source_start, source_end)
 
 run_logs(id, run_id, item_id, ts, stream, text)
 ```
 
 - `queue` is reconciled against the `.md` files on disk on every rescan.
+- `queue.mode` is `single` or `steps`; the model columns store only overrides.
 - `runs` and `run_items` are the durable record of execution.
+- `run_items.parent_id` links a child step to its parent handoff item;
+  `step_index` is `0` for a parent and `1..N` for children.
 - `run_logs` stores the streamed output. History lazy-loads item logs.
-- `run_items` is also the source for the queue's “last run” and “changed since
-  run” badges.
+- Parent run items are the source for the queue's “last run” and “changed since
+  run” badges, so a child step never appears as a file's latest status.
 
 ## Queue context query
 
@@ -85,15 +92,22 @@ This gives users useful context without adding a second state store.
 ## Execution
 
 `RunManager.start()` freezes the options and filenames for the run, resolves the
-selected provider from the plugin registry, creates the `runs` and
-`run_items` rows, and starts a worker thread. The worker:
+selected provider from the plugin registry, expands steps-mode handoffs, creates
+the `runs` and `run_items` rows, and starts a worker thread. Steps expansion
+happens before the worker starts: two or more parsed tasks become a parent item
+plus child items, while zero or one task stays a single item. A parse failure
+aborts the start, so a run is never half-expanded.
 
-1. Optionally creates a backup snapshot.
-2. Runs enabled workflow `before_item` hooks (for example Plan-then-code).
-3. Executes the handoff through the selected provider.
+The worker then:
+
+1. Optionally creates a backup snapshot (once per handoff, or once per child
+   when **Back up before each sub-step** is on).
+2. Runs enabled workflow `before_item` hooks for each leaf (for example
+   Plan-then-code).
+3. Executes the leaf through the selected provider.
 4. Streams output through the provider context into the in-memory log buffer and
    SQLite.
-5. Marks the item and, when done, the run.
+5. Marks the leaf item and aggregates the parent; when done, marks the run.
 6. Broadcasts SSE events.
 
 Providers, importers, and workflows are resolved through `handoff_runner/plugin_registry.py`.
@@ -102,6 +116,40 @@ Built-in providers always exist; bundled and external plugins are loaded from
 
 Cancellation sets a stop event and terminates the active process. Stale running
 runs are marked failed on startup.
+
+## Run tree and sub-steps
+
+A queue row is the durable unit; a run is the execution tree:
+
+```text
+queue row: plan.md (mode = steps)
+  └─ run_items: parent (parent_id = null, step_index = 0)
+       ├─ child step 1 (parent_id = parent.id, step_index = 1)
+       ├─ child step 2 (parent_id = parent.id, step_index = 2)
+       └─ child step 3 (parent_id = parent.id, step_index = 3)
+```
+
+- At start, the row's `steps_importer` and `steps_mode` parse the source file. Two
+  or more tasks produce children; zero or one stays a single leaf. Completed
+  tasks follow the importer's **Include completed** setting.
+- Each child gets a rendered prompt file under
+  `data/substeps/run-<run_id>/item-<item_id>.md`. This is transient scratch data,
+  removed when the run ends and on the next startup after a crash. Generated
+  child plans live under `data/substeps/run-<run_id>/plans/` and never enter the
+  queue.
+- Child commands read that prompt through `HANDOFF_FILE` and also receive
+  `HANDOFF_PARENT_FILE`, `HANDOFF_STEP_INDEX`, and `HANDOFF_STEP_TITLE`.
+- Model resolution is layered: a child override wins, then the parent row's
+  override, then the model from Settings. Overrides apply only when
+  **Per-step model overrides** is on and the provider exposes a model option.
+  The effective model is recorded on every `run_item`.
+- `runs.total_items` / `completed_items` count top-level handoffs;
+  `runs.total_steps` / `completed_steps` count executable leaves.
+- **One active leaf invariant.** Children run sequentially under their parent.
+  The runner refuses to start a second leaf while another is running, so two
+  steps of one file can never overlap. A failed leaf skips its remaining
+  siblings and marks the parent failed; stop cancels the active leaf and skips
+  the rest.
 
 ## Local agent tool loop
 

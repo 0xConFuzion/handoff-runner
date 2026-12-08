@@ -90,6 +90,7 @@ Placeholders are replaced with shell-quoted values using `shlex.quote`:
 | `{content}` | Full file contents |
 | `{dir}` | Directory containing the handoff |
 | `{workdir}` | Configured working directory |
+| `{model}` | Effective model for this handoff or sub-step (see below) |
 
 Examples:
 
@@ -109,7 +110,15 @@ HANDOFF_FILENAME
 HANDOFF_DIR
 HANDOFF_RUN_ID
 HANDOFF_ITEM_ID
+HANDOFF_MODEL
+HANDOFF_STEP_KEY
+HANDOFF_STEP_INDEX        (sub-steps only)
+HANDOFF_STEP_TITLE        (sub-steps only)
 ```
+
+`HANDOFF_MODEL` carries the effective per-step model override (empty when none),
+and `HANDOFF_STEP_KEY` the stable task fingerprint, so a wrapper script can
+consume them even without the `{model}` placeholder.
 
 stdout and stderr stream into the Runner terminal line by line.
 

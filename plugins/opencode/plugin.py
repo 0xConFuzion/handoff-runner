@@ -10,6 +10,7 @@ class OpenCodeProvider(BaseProvider):
     name = "OpenCode Go"
     version = "1.0.0"
     description = "OpenCode CLI with opencode-go subscription models."
+    model_key = "opencode_model"
     config_schema = [
         {"key": "opencode_binary", "label": "opencode binary", "type": "text", "placeholder": "opencode"},
         {"key": "opencode_model", "label": "Go model", "type": "text", "options_source": "opencode_models"},

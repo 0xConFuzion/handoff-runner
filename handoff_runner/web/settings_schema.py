@@ -6,6 +6,7 @@ ALLOWED_SETTINGS = {
     "workdir",
     "engine",
     "command_template",
+    "cli_model",
     "opencode_binary",
     "opencode_model",
     "opencode_agent",
@@ -38,8 +39,11 @@ ALLOWED_SETTINGS = {
     "per_file_timeout",
     "stop_on_failure",
     "backup_before_run",
+    "backup_per_substep",
     "sandbox_runs",
     "plan_then_code",
+    "enable_step_models",
+    "step_models_all_engines",
     "history_retention_runs",
     "backup_retention_mode",
     "max_backups",
@@ -52,8 +56,11 @@ BOOLEAN_SETTINGS = {
     "opencode_live_output",
     "stop_on_failure",
     "backup_before_run",
+    "backup_per_substep",
     "sandbox_runs",
     "plan_then_code",
+    "enable_step_models",
+    "step_models_all_engines",
 }
 
 NUMERIC_SETTINGS = {

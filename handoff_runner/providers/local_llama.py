@@ -14,6 +14,7 @@ class LocalLlamaProvider(BaseProvider):
     name = "Local llama.cpp"
     version = "1.0.0"
     description = "Run a managed llama.cpp server with a local GGUF model."
+    model_key = "model_path"
     config_schema = [
         {"key": "llama_binary", "label": "llama-server binary", "type": "path"},
         {"key": "model_path", "label": "Model file", "type": "path"},

@@ -1,12 +1,17 @@
 """SQLite persistence for the queue, runs, logs, and settings."""
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
+
+# A step key is a 16-character lowercase hex string (the task fingerprint).
+STEP_KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -15,9 +20,15 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 CREATE TABLE IF NOT EXISTS queue (
-    filename  TEXT PRIMARY KEY,
-    position  INTEGER NOT NULL,
-    enabled   INTEGER NOT NULL DEFAULT 1
+    filename       TEXT PRIMARY KEY,
+    position       INTEGER NOT NULL,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    mode           TEXT NOT NULL DEFAULT 'single',
+    steps_importer TEXT NOT NULL DEFAULT 'markdown-tasks',
+    steps_mode     TEXT NOT NULL DEFAULT 'auto',
+    model          TEXT NOT NULL DEFAULT '',
+    model_engine   TEXT NOT NULL DEFAULT '',
+    step_models    TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -29,7 +40,9 @@ CREATE TABLE IF NOT EXISTS runs (
     completed_items  INTEGER NOT NULL DEFAULT 0,
     command_template TEXT NOT NULL,
     workdir          TEXT NOT NULL,
-    engine           TEXT NOT NULL DEFAULT ''
+    engine           TEXT NOT NULL DEFAULT '',
+    total_steps      INTEGER NOT NULL DEFAULT 0,
+    completed_steps  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS run_items (
@@ -41,7 +54,14 @@ CREATE TABLE IF NOT EXISTS run_items (
     exit_code   INTEGER,
     note        TEXT,
     started_at  TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    parent_id   INTEGER REFERENCES run_items(id) ON DELETE CASCADE,
+    step_index  INTEGER NOT NULL DEFAULT 0,
+    step_key    TEXT NOT NULL DEFAULT '',
+    title       TEXT,
+    model       TEXT NOT NULL DEFAULT '',
+    source_start INTEGER,
+    source_end   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS run_logs (
@@ -56,6 +76,15 @@ CREATE TABLE IF NOT EXISTS run_logs (
 CREATE INDEX IF NOT EXISTS idx_run_items_run ON run_items(run_id, position);
 CREATE INDEX IF NOT EXISTS idx_run_items_filename ON run_items(filename, id);
 CREATE INDEX IF NOT EXISTS idx_run_logs_run ON run_logs(run_id, id);
+"""
+
+# Indexes that depend on the sub-step columns. They are created after the
+# column migration in _init_schema: on a legacy database the columns do not
+# exist yet when SCHEMA runs, so creating these indexes there would fail.
+STEP_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_run_items_parent ON run_items(parent_id);
+CREATE INDEX IF NOT EXISTS idx_run_items_order
+    ON run_items(run_id, position, step_index, id);
 """
 
 
@@ -90,12 +119,72 @@ class Store:
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            # Databases shipped before the engine column: keep the explicit
+            # check for the column the original migration added.
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
             if "engine" not in columns:
                 conn.execute("ALTER TABLE runs ADD COLUMN engine TEXT NOT NULL DEFAULT ''")
+            # Databases shipped before the sub-step columns: add any that are
+            # missing. Safe to run on every startup (idempotent).
+            self._ensure_columns(
+                conn,
+                "queue",
+                {
+                    "mode": "TEXT NOT NULL DEFAULT 'single'",
+                    "steps_importer": "TEXT NOT NULL DEFAULT 'markdown-tasks'",
+                    "steps_mode": "TEXT NOT NULL DEFAULT 'auto'",
+                    "model": "TEXT NOT NULL DEFAULT ''",
+                    "model_engine": "TEXT NOT NULL DEFAULT ''",
+                    "step_models": "TEXT NOT NULL DEFAULT '{}'",
+                },
+            )
+            self._ensure_columns(
+                conn,
+                "runs",
+                {
+                    "total_steps": "INTEGER NOT NULL DEFAULT 0",
+                    "completed_steps": "INTEGER NOT NULL DEFAULT 0",
+                },
+            )
+            self._ensure_columns(
+                conn,
+                "run_items",
+                {
+                    "parent_id": "INTEGER REFERENCES run_items(id) ON DELETE CASCADE",
+                    "step_index": "INTEGER NOT NULL DEFAULT 0",
+                    "step_key": "TEXT NOT NULL DEFAULT ''",
+                    "title": "TEXT",
+                    "model": "TEXT NOT NULL DEFAULT ''",
+                    "source_start": "INTEGER",
+                    "source_end": "INTEGER",
+                },
+            )
+            # Create the indexes that depend on the sub-step columns now
+            # that they exist (they cannot be part of SCHEMA because a
+            # legacy database lacks the columns when SCHEMA runs).
+            conn.executescript(STEP_INDEXES)
+            # Backfill the step counters from the item counters once, after
+            # the columns exist. The WHERE clauses make it a no-op on
+            # databases that already carry real step counts.
+            conn.execute(
+                "UPDATE runs SET total_steps = total_items "
+                "WHERE total_steps = 0 AND total_items > 0"
+            )
+            conn.execute(
+                "UPDATE runs SET completed_steps = completed_items "
+                "WHERE completed_steps = 0 AND completed_items > 0"
+            )
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+        """Add any missing columns to *table* (idempotent startup migration)."""
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def _vacuum(self) -> None:
         """Reclaim disk space after history rows have been deleted."""
@@ -193,7 +282,9 @@ class Store:
             conn = self.connect()
             try:
                 rows = conn.execute(
-                    "SELECT filename, position, enabled FROM queue ORDER BY position, filename"
+                    "SELECT filename, position, enabled, mode, steps_importer, "
+                    "steps_mode, model, model_engine, step_models FROM queue "
+                    "ORDER BY position, filename"
                 ).fetchall()
             finally:
                 conn.close()
@@ -202,9 +293,132 @@ class Store:
                 "filename": row["filename"],
                 "position": row["position"],
                 "enabled": bool(row["enabled"]),
+                "mode": row["mode"] or "single",
+                "steps_importer": row["steps_importer"],
+                "steps_mode": row["steps_mode"],
+                "model": row["model"],
+                "model_engine": row["model_engine"],
+                "step_models": self._decode_step_models(row["step_models"]),
             }
             for row in rows
         ]
+
+    def get_queue_entry(self, filename: str) -> dict | None:
+        """Return one queue row (same shape as ``get_queue`` entries) or None."""
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                row = conn.execute(
+                    "SELECT filename, position, enabled, mode, steps_importer, "
+                    "steps_mode, model, model_engine, step_models FROM queue WHERE filename = ?",
+                    (filename,),
+                ).fetchone()
+            finally:
+                conn.close()
+        if row is None:
+            return None
+        return {
+            "filename": row["filename"],
+            "position": row["position"],
+            "enabled": bool(row["enabled"]),
+            "mode": row["mode"] or "single",
+            "steps_importer": row["steps_importer"],
+            "steps_mode": row["steps_mode"],
+            "model": row["model"],
+            "model_engine": row["model_engine"],
+            "step_models": self._decode_step_models(row["step_models"]),
+        }
+
+    @staticmethod
+    def _decode_step_models(raw: str | None) -> dict:
+        """Decode the ``step_models`` JSON text into ``{key: {model, engine}}``.
+
+        Invalid JSON yields ``{}``. Legacy plain-string values are normalised to
+        ``{"model": value, "engine": ""}`` (an empty engine means "any engine").
+        """
+        if not raw:
+            return {}
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(value, dict):
+            return {}
+        models: dict[str, dict[str, str]] = {}
+        for key, entry in value.items():
+            if isinstance(entry, str):
+                models[str(key)] = {"model": entry, "engine": ""}
+            elif isinstance(entry, dict):
+                models[str(key)] = {
+                    "model": str(entry.get("model") or ""),
+                    "engine": str(entry.get("engine") or ""),
+                }
+        return models
+
+    def set_queue_mode(
+        self,
+        filename: str,
+        mode: str,
+        *,
+        importer: str | None = None,
+        steps_mode: str | None = None,
+    ) -> None:
+        """Update the queue row's step-mode fields (only the ones supplied)."""
+        if mode not in ("single", "steps"):
+            raise ValueError(f"Invalid queue mode: {mode!r}")
+        assignments = ["mode = ?"]
+        params: list[Any] = [mode]
+        if importer is not None:
+            assignments.append("steps_importer = ?")
+            params.append(importer)
+        if steps_mode is not None:
+            assignments.append("steps_mode = ?")
+            params.append(steps_mode)
+        params.append(filename)
+        conn = self.connect()
+        try:
+            conn.execute(
+                f"UPDATE queue SET {', '.join(assignments)} WHERE filename = ?",
+                params,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def set_queue_model(self, filename: str, model: str, engine: str = "") -> None:
+        conn = self.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET model = ?, model_engine = ? WHERE filename = ?",
+                (model, engine, filename),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def set_queue_step_model(
+        self, filename: str, step_key: str, model: str, engine: str = ""
+    ) -> None:
+        """Set one step's model override; the map is stored as sorted JSON."""
+        if not STEP_KEY_RE.fullmatch(step_key):
+            raise ValueError(f"Invalid step key: {step_key!r}")
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                "SELECT step_models FROM queue WHERE filename = ?", (filename,)
+            ).fetchone()
+            models = self._decode_step_models(row["step_models"] if row else None)
+            if model:
+                models[step_key] = {"model": model, "engine": engine}
+            else:
+                models.pop(step_key, None)
+            conn.execute(
+                "UPDATE queue SET step_models = ? WHERE filename = ?",
+                (json.dumps(models, sort_keys=True), filename),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def set_order(self, filenames: Iterable[str]) -> None:
         with self._queue_lock:
@@ -259,7 +473,11 @@ class Store:
         return [row["filename"] for row in rows]
 
     def latest_item_by_filename(self) -> dict[str, dict]:
-        """Return the most recent run item for each handoff filename."""
+        """Return the most recent run item for each handoff filename.
+
+        Only parent items (``parent_id IS NULL``) are considered, so a child
+        step can never become the queue's "last run" badge.
+        """
         conn = self.connect()
         try:
             rows = conn.execute(
@@ -268,8 +486,10 @@ class Store:
                 "FROM run_items ri "
                 "JOIN runs r ON r.id = ri.run_id "
                 "JOIN (SELECT filename, MAX(id) AS item_id "
-                "      FROM run_items GROUP BY filename) latest "
-                "  ON latest.item_id = ri.id"
+                "      FROM run_items WHERE parent_id IS NULL "
+                "      GROUP BY filename) latest "
+                "  ON latest.item_id = ri.id "
+                "WHERE ri.parent_id IS NULL"
             ).fetchall()
         finally:
             conn.close()
@@ -292,22 +512,32 @@ class Store:
         filenames: list[str],
         started_at: str | None = None,
         engine: str = "",
+        models: dict[str, str] | None = None,
     ) -> tuple[int, list[dict]]:
+        """Create a run with one parent item per filename.
+
+        When *models* is provided, the parent item for each filename stores
+        ``model=models.get(filename, "")``. ``total_steps`` starts at
+        ``len(filenames)``; callers that add child steps run
+        ``recompute_run_totals`` afterwards.
+        """
         started_at = started_at or now_iso()
         conn = self.connect()
         try:
             cursor = conn.execute(
-                "INSERT INTO runs(status, started_at, total_items, command_template, workdir, engine) "
-                "VALUES ('running', ?, ?, ?, ?, ?)",
-                (started_at, len(filenames), template, workdir, engine),
+                "INSERT INTO runs(status, started_at, total_items, total_steps, "
+                "command_template, workdir, engine) "
+                "VALUES ('running', ?, ?, ?, ?, ?, ?)",
+                (started_at, len(filenames), len(filenames), template, workdir, engine),
             )
             run_id = int(cursor.lastrowid)
             items = []
             for position, filename in enumerate(filenames):
+                model = (models or {}).get(filename, "")
                 item_cursor = conn.execute(
-                    "INSERT INTO run_items(run_id, filename, position, status) "
-                    "VALUES (?, ?, ?, 'queued')",
-                    (run_id, filename, position),
+                    "INSERT INTO run_items(run_id, filename, position, status, model) "
+                    "VALUES (?, ?, ?, 'queued', ?)",
+                    (run_id, filename, position, model),
                 )
                 items.append(
                     {
@@ -320,12 +550,131 @@ class Store:
                         "note": None,
                         "started_at": None,
                         "finished_at": None,
+                        "parent_id": None,
+                        "step_index": 0,
+                        "step_key": "",
+                        "title": None,
+                        "model": model,
+                        "source_start": None,
+                        "source_end": None,
                     }
                 )
             conn.commit()
         finally:
             conn.close()
         return run_id, items
+
+    def add_run_steps(
+        self, run_id: int, parent_id: int, steps: list[dict]
+    ) -> list[dict]:
+        """Insert child steps under a parent run item.
+
+        Each step dict may contain: title, model, step_key, source_start,
+        source_end.
+        Children share the parent's position and get step_index 1..N.
+        Returns the inserted rows shaped like create_run items.
+        """
+        conn = self.connect()
+        try:
+            parent = conn.execute(
+                "SELECT id, run_id, filename, position FROM run_items WHERE id = ?",
+                (parent_id,),
+            ).fetchone()
+            if parent is None or parent["run_id"] != run_id:
+                raise ValueError(f"Parent item {parent_id} not found in run {run_id}")
+            items = []
+            for index, step in enumerate(steps, start=1):
+                item_cursor = conn.execute(
+                    "INSERT INTO run_items(run_id, filename, position, status, parent_id, "
+                    "step_index, step_key, title, model, source_start, source_end) "
+                    "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        run_id,
+                        parent["filename"],
+                        parent["position"],
+                        parent_id,
+                        index,
+                        step.get("step_key", ""),
+                        step.get("title"),
+                        step.get("model", ""),
+                        step.get("source_start"),
+                        step.get("source_end"),
+                    ),
+                )
+                items.append(
+                    {
+                        "id": int(item_cursor.lastrowid),
+                        "run_id": run_id,
+                        "filename": parent["filename"],
+                        "position": parent["position"],
+                        "status": "queued",
+                        "exit_code": None,
+                        "note": None,
+                        "started_at": None,
+                        "finished_at": None,
+                        "parent_id": parent_id,
+                        "step_index": index,
+                        "step_key": step.get("step_key", ""),
+                        "title": step.get("title"),
+                        "model": step.get("model", ""),
+                        "source_start": step.get("source_start"),
+                        "source_end": step.get("source_end"),
+                    }
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        return items
+
+    def recompute_run_totals(self, run_id: int) -> dict:
+        """Recompute the runs counters from the run_items tree.
+
+        ``total_items`` counts parents, ``total_steps`` counts leaves (items
+        with no children), and the ``completed_*`` counters count items in a
+        terminal status (success, failed, cancelled, skipped).
+        """
+        terminal = "'success', 'failed', 'cancelled', 'skipped'"
+        conn = self.connect()
+        try:
+            conn.execute(
+                "UPDATE runs SET "
+                "total_items = ("
+                "  SELECT COUNT(*) FROM run_items "
+                "  WHERE run_id = ? AND parent_id IS NULL), "
+                "total_steps = ("
+                "  SELECT COUNT(*) FROM run_items child "
+                "  WHERE child.run_id = ? AND NOT EXISTS ("
+                "    SELECT 1 FROM run_items grand "
+                "    WHERE grand.run_id = ? AND grand.parent_id = child.id)), "
+                "completed_items = ("
+                "  SELECT COUNT(*) FROM run_items "
+                "  WHERE run_id = ? AND parent_id IS NULL "
+                f"  AND status IN ({terminal})), "
+                "completed_steps = ("
+                "  SELECT COUNT(*) FROM run_items child "
+                "  WHERE child.run_id = ? AND NOT EXISTS ("
+                "    SELECT 1 FROM run_items grand "
+                "    WHERE grand.run_id = ? AND grand.parent_id = child.id) "
+                f"  AND child.status IN ({terminal})) "
+                "WHERE id = ?",
+                (run_id, run_id, run_id, run_id, run_id, run_id, run_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT total_items, completed_items, total_steps, completed_steps "
+                "FROM runs WHERE id = ?",
+                (run_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            raise ValueError(f"Run {run_id} not found")
+        return {
+            "total_items": row["total_items"],
+            "completed_items": row["completed_items"],
+            "total_steps": row["total_steps"],
+            "completed_steps": row["completed_steps"],
+        }
 
     def update_run(self, run_id: int, **fields: Any) -> None:
         if not fields:
@@ -396,13 +745,15 @@ class Store:
                         "SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
                         "SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped "
                         f"FROM run_items WHERE run_id IN ({placeholders}) "
+                        "AND parent_id IS NULL "
                         "GROUP BY run_id",
                         run_ids,
                     ).fetchall()
                 }
                 for item in conn.execute(
                     f"SELECT run_id, filename, status, note FROM run_items "
-                    f"WHERE run_id IN ({placeholders}) ORDER BY position, id",
+                    f"WHERE run_id IN ({placeholders}) AND parent_id IS NULL "
+                    "ORDER BY position, id",
                     run_ids,
                 ).fetchall():
                     items.setdefault(item["run_id"], []).append(
@@ -438,7 +789,8 @@ class Store:
             if run is None:
                 return None
             items = conn.execute(
-                "SELECT * FROM run_items WHERE run_id = ? ORDER BY position, id",
+                "SELECT * FROM run_items WHERE run_id = ? "
+                "ORDER BY position, step_index, id",
                 (run_id,),
             ).fetchall()
             logs = []

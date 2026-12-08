@@ -42,6 +42,8 @@ def public_settings() -> dict[str, Any]:
             result[key] = int(value) if value.is_integer() else value
         except (TypeError, ValueError):
             result[key] = low
+    provider = deps.registry.provider(str(raw.get("engine") or ""))
+    result["model_supported"] = bool(getattr(provider, "model_key", "") or "")
     return result
 
 
@@ -114,6 +116,12 @@ def queue_payload() -> list[dict]:
                     "filename": row["filename"],
                     "position": row["position"],
                     "enabled": row["enabled"],
+                    "mode": row["mode"],
+                    "steps_importer": row["steps_importer"],
+                    "steps_mode": row["steps_mode"],
+                    "model": row["model"],
+                    "model_engine": row["model_engine"],
+                    "step_models": row["step_models"],
                     "title": file_title(path),
                     "size": stat.st_size,
                     "modified": iso_from_mtime(stat.st_mtime),
@@ -144,11 +152,15 @@ def run_options() -> dict[str, Any]:
         "handoff_dir": settings["handoff_dir"],
         "workdir": settings["workdir"],
         "command_template": settings["command_template"],
+        "cli_model": settings["cli_model"],
         "per_file_timeout": settings["per_file_timeout"],
         "stop_on_failure": settings["stop_on_failure"],
         "backup_before_run": settings["backup_before_run"],
+        "backup_per_substep": settings["backup_per_substep"],
         "sandbox_runs": settings["sandbox_runs"],
         "plan_then_code": settings["plan_then_code"],
+        "enable_step_models": settings["enable_step_models"],
+        "step_models_all_engines": settings["step_models_all_engines"],
         "backups_dir": str(config.BACKUPS_DIR),
         "data_dir": str(config.DATA_DIR),
         "opencode_binary": settings["opencode_binary"],

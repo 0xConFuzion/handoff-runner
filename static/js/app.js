@@ -71,6 +71,7 @@ const S = {
   historyStatus: 'all',
   historyLimit: 100,
   queueFilter: '',
+  stepsPreview: {},
   opencodeModels: [],
   opencodeAuth: [],
   opencodeTotal: 0,
@@ -418,7 +419,8 @@ function bindTabKeyboard() {
 /* -- hero / engine ------------------------------------------------------- */
 function currentItem(run) {
   if (!run || !run.items) return null;
-  return run.items.find((item) => item.status === 'running') || null;
+  const running = run.items.filter((item) => item.status === 'running');
+  return running.find((item) => item.parent_id) || running[0] || null;
 }
 
 function renderHero() {
@@ -535,6 +537,70 @@ function queueMeta(file) {
   return bits.join(' · ');
 }
 
+function defaultModelForEngine() {
+  const s = S.settings || {};
+  if (s.engine === 'api') return s.api_model || 'server default';
+  if (s.engine === 'opencode') return s.opencode_model || 'default model';
+  if (s.engine === 'local') return s.model_path || 'no model selected';
+  if (s.engine === 'cli') return s.cli_model || 'engine default';
+  return 'not configurable';
+}
+
+function modelSuggestions() {
+  const byValue = new Map();
+  const add = (list, key, engine) => (list || []).forEach((entry) => {
+    const value = typeof entry === 'string' ? entry : entry[key];
+    if (value && !byValue.has(value)) byValue.set(value, engine);
+  });
+  if (S.settings.step_models_all_engines) {
+    add(S.opencodeModels, 'id', 'opencode');
+    add(S.apiModels, 'id', 'api');
+    add(S.ggufModels, 'path', 'local');
+  } else if (S.settings.engine === 'opencode') add(S.opencodeModels, 'id', 'opencode');
+  else if (S.settings.engine === 'api') add(S.apiModels, 'id', 'api');
+  else if (S.settings.engine === 'local') add(S.ggufModels, 'path', 'local');
+  return Array.from(byValue, ([value, engine]) => ({ value, engine }))
+    .sort((a, b) => a.value.localeCompare(b.value));
+}
+
+function engineForModel(value) {
+  const match = modelSuggestions().find((entry) => entry.value === value);
+  return match ? match.engine : '';
+}
+
+function modelIgnoredBadge(engine) {
+  if (!engine || !S.settings.engine || engine === S.settings.engine) return '';
+  return '<span class="badge" title="This override is saved for another engine and will be ignored">' +
+    'ignored · ' + esc(engine) + '</span>';
+}
+
+function shortModel(value) {
+  const text = String(value || '');
+  const segment = text.split(/[\\/]/).pop() || text;
+  return segment.length > 24 ? segment.slice(0, 23) + '…' : segment;
+}
+
+function queueModelPanel(file) {
+  if (!S.settings.enable_step_models) return '';
+  const supported = Boolean(S.settings.model_supported);
+  if (!supported) {
+    return '<div class="queue-model-row"><p class="muted">Model overrides are not available for this engine.</p></div>';
+  }
+  const options = modelSuggestions()
+    .map((entry) => '<option value="' + esc(entry.value) + '" data-engine="' + esc(entry.engine) + '"></option>')
+    .join('');
+  return '<div class="queue-model-row">' +
+    '<label>Task model ' +
+      '<input class="queue-model-input" data-queue-model="' + esc(file.filename) + '"' +
+        ' value="' + esc(file.model || '') + '"' +
+        ' placeholder="Default · ' + esc(defaultModelForEngine()) + '"' +
+        ' list="stepModelOptions">' +
+      modelIgnoredBadge(file.model_engine) +
+    '</label>' +
+    '<datalist id="stepModelOptions">' + options + '</datalist>' +
+  '</div>';
+}
+
 function renderQueue(preserveFocus = true) {
   const list = $('#queueList');
   const empty = $('#queueEmpty');
@@ -579,6 +645,8 @@ function renderQueue(preserveFocus = true) {
       '<div class="queue-main">' +
         '<div class="queue-title-row">' +
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
+          (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
+          (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
           (file.enabled ? '' : '<span class="badge">Paused</span>') +
           (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
           lastRunBadge(file) +
@@ -588,12 +656,58 @@ function renderQueue(preserveFocus = true) {
       '<div class="queue-actions">' +
         '<button class="icon-btn xs reorder-btn" type="button" data-act="up" title="Move up"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' up">' + icon('chevronUp') + '</button>' +
         '<button class="icon-btn xs reorder-btn" type="button" data-act="down" title="Move down"' + disableAttr + ' aria-label="Move ' + esc(file.filename) + ' down">' + icon('chevronDown') + '</button>' +
+        '<button class="icon-btn xs' + (file.mode === 'steps' ? ' is-active' : '') +
+          '" type="button" data-act="steps" title="Run this handoff as sub-steps"' +
+          disableAttr + ' aria-pressed="' + (file.mode === 'steps') + '" aria-label="Toggle sub-steps for ' +
+          esc(file.filename) + '">' + icon('spark') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Preview sub-steps" aria-label="Preview sub-steps for ' +
+          esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
         '<button class="icon-btn xs" type="button" data-act="preview" title="Preview" aria-label="Preview ' + esc(file.filename) + '">' + icon('eye') + '</button>' +
         '<button class="icon-btn xs" type="button" data-act="run" title="' + runTitle + '"' + disableAttr + ' aria-label="Run ' + esc(file.filename) + '">' + icon('play') + '</button>' +
         '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
         '<button class="icon-btn xs is-danger" type="button" data-act="delete" title="Delete"' + disableAttr + ' aria-label="Delete ' + esc(file.filename) + '">' + icon('trash') + '</button>' +
       '</div>';
     list.append(row);
+
+    const preview = S.stepsPreview[file.filename];
+    if (preview) {
+      const panel = document.createElement('div');
+      panel.className = 'queue-steps';
+      const configured = S.settings.enable_step_models && S.settings.model_supported;
+      const inherited = file.model || defaultModelForEngine();
+      let body = '';
+      if (preview.loading) body = '<p class="muted">Parsing tasks…</p>';
+      else if (preview.error) body = '<p class="muted">' + esc(preview.error) + '</p>';
+      else if (!preview.tasks.length) body = '<p class="muted">No tasks detected; this file runs as one step.</p>';
+      else {
+        body = preview.tasks.map((task) => {
+          const saved = (file.step_models || {})[task.key];
+          const stepValue = typeof saved === 'string' ? saved : (saved && saved.model) || '';
+          const stepEngine = saved && typeof saved === 'object' ? saved.engine || '' : '';
+          return '<div class="queue-step">' +
+            '<span class="queue-step-index">' + (task.index + 1) + '</span>' +
+            '<span class="queue-step-title">' + esc(task.title) + '</span>' +
+            '<span class="queue-step-lines">' + esc(task.start_line) + '–' + esc(task.end_line) + '</span>' +
+            (task.completed ? '<span class="badge">Done</span>' : '') +
+            (configured
+              ? '<input class="queue-step-model" data-step-model="" data-step-file="' + esc(file.filename) +
+                '" data-step-key="' + esc(task.key) + '" value="' + esc(stepValue) +
+                '" placeholder="Default · ' + esc(inherited) + '" list="stepModelOptions" aria-label="Model for ' +
+                esc(task.title) + '">' + modelIgnoredBadge(stepEngine)
+              : '') +
+          '</div>';
+        }).join('');
+      }
+      const modelPanel = queueModelPanel(file);
+      let options = '';
+      if (configured && preview.tasks.length && !modelPanel.includes('stepModelOptions')) {
+        options = '<datalist id="stepModelOptions">' +
+          modelSuggestions().map((entry) => '<option value="' + esc(entry.value) + '" data-engine="' + esc(entry.engine) + '"></option>').join('') +
+          '</datalist>';
+      }
+      panel.innerHTML = modelPanel + body + options;
+      list.append(panel);
+    }
   });
 
   const enabled = S.files.filter((file) => file.enabled).length;
@@ -630,6 +744,31 @@ async function toggleFile(filename, enabled) {
     toast(error.message, 'error');
     refreshFilesQuiet();
   }
+}
+
+async function toggleQueueSteps(filename) {
+  const file = S.files.find((f) => f.filename === filename);
+  if (!file) return;
+  const mode = file.mode === 'steps' ? 'single' : 'steps';
+  try {
+    const data = await api('/api/queue/mode', { method: 'POST', body: { filename, mode } });
+    S.files = data.files || S.files;
+    renderQueue();
+    toast(mode === 'steps' ? 'This handoff will run as sub-steps.' : 'Sub-steps disabled.', 'success');
+  } catch (error) { toast(error.message, 'error'); }
+}
+
+async function toggleStepsPreview(filename) {
+  if (S.stepsPreview[filename]) { delete S.stepsPreview[filename]; renderQueue(); return; }
+  S.stepsPreview[filename] = { loading: true, error: '', tasks: [] };
+  renderQueue();
+  try {
+    const data = await api('/api/files/' + encodeURIComponent(filename) + '/steps');
+    S.stepsPreview[filename] = { loading: false, error: '', tasks: data.tasks || [], source: data.source };
+  } catch (error) {
+    S.stepsPreview[filename] = { loading: false, error: error.message, tasks: [] };
+  }
+  renderQueue();
 }
 
 async function persistOrder() {
@@ -833,6 +972,21 @@ function openDirtySettingsDialog(nextTab) {
   });
 }
 
+function staleStartSnapshot(snapshot) {
+  const current = S.runner.run;
+  // SSE events can arrive before the POST response. Do not let a stale
+  // response regress a run that already finished, and never rebuild the
+  // terminal from it: live log events are newer than this snapshot.
+  return Boolean(current && snapshot.run && (
+    current.id > snapshot.run.id ||
+    (current.id === snapshot.run.id && S.runner.state === 'idle' && snapshot.state === 'running') ||
+    // SSE already delivered live state for this run (including a pending
+    // approval); the POST response was captured before the worker started
+    // and must not regress it.
+    (current.id === snapshot.run.id && (S.runner.state === 'running' || S.runner.state === 'stopping'))
+  ));
+}
+
 async function startRun(filenames, options = {}) {
   if (S.settingsDirty && !options.skipDirty) {
     openDirtyRunDialog(filenames);
@@ -842,19 +996,7 @@ async function startRun(filenames, options = {}) {
   try {
     const payload = filenames ? { filenames } : {};
     const snapshot = await api('/api/run/start', { method: 'POST', body: payload });
-    const current = S.runner.run;
-    // SSE events can arrive before the POST response. Do not let a stale
-    // response regress a run that already finished, and never rebuild the
-    // terminal from it: live log events are newer than this snapshot.
-    const stale = current && snapshot.run && (
-      current.id > snapshot.run.id ||
-      (current.id === snapshot.run.id && S.runner.state === 'idle' && snapshot.state === 'running') ||
-      // SSE already delivered live state for this run (including a pending
-      // approval); the POST response was captured before the worker started
-      // and must not regress it.
-      (current.id === snapshot.run.id && (S.runner.state === 'running' || S.runner.state === 'stopping'))
-    );
-    if (!stale) {
+    if (!staleStartSnapshot(snapshot)) {
       applyRunnerSnapshot(snapshot, false);
       if (!S.termEntries.length && snapshot.logs && snapshot.logs.length) {
         rebuildTerminal(snapshot.logs);
@@ -891,31 +1033,56 @@ function rerunLast() {
 
 function rerunFrom(run) {
   const existing = new Set(S.files.map((file) => file.filename));
-  const names = run.items.map((item) => item.filename).filter((name) => existing.has(name));
+  const files = [...new Set(run.items.filter((item) => !item.parent_id).map((item) => item.filename))];
+  const names = files.filter((name) => existing.has(name));
   if (!names.length) {
     toast('Those handoff files are no longer in the folder.', 'error');
     return;
   }
-  if (names.length < run.items.length) {
-    toast((run.items.length - names.length) + ' missing file(s) will be skipped.', 'info');
+  if (names.length < files.length) {
+    toast((files.length - names.length) + ' missing file(s) will be skipped.', 'info');
   }
   closeModal(true);
   startRun(names);
 }
 
+function failedLeaves(run) {
+  if (!run || !run.items) return [];
+  const failedChildren = new Set();
+  run.items.forEach((item) => {
+    if (item.parent_id != null && item.status === 'failed') failedChildren.add(item.parent_id);
+  });
+  return run.items.filter((item) => {
+    if (item.status !== 'failed') return false;
+    if (item.parent_id == null && failedChildren.has(item.id)) return false;
+    return true;
+  });
+}
+
+async function retryItems(runId, itemIds, whole) {
+  try {
+    const snapshot = await api('/api/run/retry', {
+      method: 'POST',
+      body: { run_id: runId, item_ids: itemIds, whole: Boolean(whole) },
+    });
+    if (!staleStartSnapshot(snapshot)) applyRunnerSnapshot(snapshot, false);
+    setTab('runner');
+    announce('Retry started.');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function retryFailed() {
   const run = S.runner.run;
   if (!run || !run.items) return;
-  const existing = new Set(S.files.map((file) => file.filename));
-  const names = run.items
-    .filter((item) => item.status === 'failed')
-    .map((item) => item.filename)
-    .filter((name) => existing.has(name));
-  if (!names.length) {
+  const failed = failedLeaves(run);
+  if (!failed.length) {
     toast('There are no failed handoffs to retry.', 'info');
     return;
   }
-  startRun(names);
+  const whole = Boolean($('#retryWholeHandoff') && $('#retryWholeHandoff').checked);
+  retryItems(run.id, failed.map((item) => item.id), whole);
 }
 
 /* -- runner -------------------------------------------------------------- */
@@ -934,8 +1101,16 @@ function renderRunner() {
     $('#runTitle').textContent = running
       ? (item ? item.filename : (state === 'stopping' ? 'Stopping…' : 'Starting…'))
       : 'Run #' + run.id;
+    const completedSteps = run.completed_steps ?? run.completed_items ?? 0;
+    const totalSteps = run.total_steps ?? run.total_items ?? 0;
+    const completedItems = run.completed_items ?? 0;
+    const totalItems = run.total_items ?? 0;
+    const hasSteps = run.total_steps != null && run.total_steps !== run.total_items;
     $('#runSubtitle').textContent = running
-      ? 'Working through ' + (run.completed_items || 0) + ' of ' + run.total_items + ' handoffs.'
+      ? (hasSteps
+        ? 'Working through ' + completedSteps + ' of ' + totalSteps + ' steps · ' +
+          completedItems + ' of ' + totalItems + ' files.'
+        : 'Working through ' + completedItems + ' of ' + totalItems + ' handoffs.')
       : (run.status === 'success' ? 'Everything finished cleanly.'
         : run.status === 'cancelled' ? 'Stopped before the queue finished.'
         : run.status === 'failed' ? 'One or more handoffs failed. Open history for the full output.'
@@ -957,8 +1132,8 @@ function renderRunner() {
     }
   }
 
-  const completed = run ? (run.completed_items || 0) : 0;
-  const total = run ? (run.total_items || 0) : 0;
+  const completed = run ? (run.completed_steps ?? run.completed_items ?? 0) : 0;
+  const total = run ? (run.total_steps ?? run.total_items ?? 0) : 0;
   const progress = total ? Math.min(100, Math.round((completed / total) * 100)) : 0;
   $('#runProgress').style.width = progress + '%';
   $('#runCount').textContent = completed + ' / ' + total;
@@ -970,11 +1145,11 @@ function renderRunner() {
   $('#rerunBtn').disabled = running || !run || !run.items || !run.items.length;
   $('#termTitle').textContent = run ? 'Live output · Run #' + run.id : 'Live output';
 
-  const failedCount = run && run.items ? run.items.filter((entry) => entry.status === 'failed').length : 0;
+  const failedCount = failedLeaves(run).length;
   const retryBtn = $('#runnerRetryBtn');
   if (retryBtn) {
     retryBtn.disabled = running || failedCount === 0;
-    retryBtn.title = failedCount ? 'Retry ' + failedCount + ' failed handoff(s)' : 'No failed handoffs';
+    retryBtn.title = failedCount ? 'Retry ' + failedCount + ' failed item(s)' : 'No failed items';
     retryBtn.innerHTML = icon('refresh') + '<span>Retry failed' + (failedCount ? ' (' + failedCount + ')' : '') + '</span>';
   }
 
@@ -1046,6 +1221,43 @@ async function decideApproval(decision) {
   }
 }
 
+function runItemRow(item, { sub = false, total = 0 } = {}) {
+  const row = document.createElement('div');
+  row.className = 'run-item' + (sub ? ' is-substep' : '') + ' is-' + item.status;
+  row.dataset.itemId = item.id;
+  let marker;
+  if (item.status === 'running') marker = '<span class="mini-spinner"></span>';
+  else if (item.status === 'success') marker = '<span class="status-dot is-running"></span>';
+  else if (item.status === 'failed') marker = '<span class="status-dot is-error"></span>';
+  else marker = '<span class="status-dot"></span>';
+  let timing = '';
+  if (item.started_at && item.finished_at) {
+    timing = ' · ' + formatDuration(new Date(item.finished_at) - new Date(item.started_at));
+  }
+  const note = item.note && item.status !== 'success'
+    ? '<span class="run-item-note" title="' + esc(item.note) + '">' + esc(item.note) + '</span>'
+    : '';
+  const hideState = note && (item.status === 'skipped' || item.status === 'cancelled');
+  const label = sub
+    ? (item.step_index || 0) + '/' + total + ' · ' + (item.title || item.filename)
+    : item.filename;
+  const badge = !sub && total
+    ? '<span class="run-item-badge">' + total + ' step' + (total === 1 ? '' : 's') + '</span>'
+    : '';
+  const model = item.model
+    ? '<span class="run-item-model" title="' + esc(item.model) + '">' +
+      esc(shortModel(item.model)) + '</span>'
+    : '';
+  row.innerHTML = marker +
+    '<span class="run-item-name">' + esc(label) + '</span>' +
+    badge +
+    model +
+    note +
+    '<span class="run-item-state">' + (hideState ? '' : esc(item.status + timing)) + '</span>';
+  if (item.note) row.title = item.note;
+  return row;
+}
+
 function renderRunItems(run) {
   const container = $('#runItems');
   if (!run || !run.items || !run.items.length) {
@@ -1053,39 +1265,34 @@ function renderRunItems(run) {
     S.lastActiveItemId = null;
     return;
   }
+  const parents = run.items.filter((item) => !item.parent_id);
+  const children = new Map();
+  run.items.filter((item) => item.parent_id).forEach((item) => {
+    if (!children.has(item.parent_id)) children.set(item.parent_id, []);
+    children.get(item.parent_id).push(item);
+  });
+  const active = currentItem(run);
   container.innerHTML = '';
   let activeRow = null;
-  run.items.forEach((item) => {
-    const row = document.createElement('div');
-    row.className = 'run-item is-' + item.status;
-    row.dataset.itemId = item.id;
-    let marker;
-    if (item.status === 'running') marker = '<span class="mini-spinner"></span>';
-    else if (item.status === 'success') marker = '<span class="status-dot is-running"></span>';
-    else if (item.status === 'failed') marker = '<span class="status-dot is-error"></span>';
-    else marker = '<span class="status-dot"></span>';
-    let timing = '';
-    if (item.started_at && item.finished_at) {
-      timing = ' · ' + formatDuration(new Date(item.finished_at) - new Date(item.started_at));
-    }
-    const note = item.note && item.status !== 'success'
-      ? '<span class="run-item-note" title="' + esc(item.note) + '">' + esc(item.note) + '</span>'
-      : '';
-    const hideState = note && (item.status === 'skipped' || item.status === 'cancelled');
-    row.innerHTML = marker +
-      '<span class="run-item-name">' + esc(item.filename) + '</span>' +
-      note +
-      '<span class="run-item-state">' + (hideState ? '' : esc(item.status + timing)) + '</span>';
-    if (item.note) row.title = item.note;
-    if (item.status === 'running') {
+  parents.forEach((item) => {
+    const stepRows = children.get(item.id) || [];
+    const row = runItemRow(item, { total: stepRows.length });
+    if (active && active.id === item.id && !stepRows.length) {
       row.setAttribute('aria-current', 'step');
       activeRow = row;
     }
     container.append(row);
+    stepRows.forEach((child) => {
+      const childRow = runItemRow(child, { sub: true, total: stepRows.length });
+      if (active && active.id === child.id) {
+        childRow.setAttribute('aria-current', 'step');
+        activeRow = childRow;
+      }
+      container.append(childRow);
+    });
   });
-  if (activeRow && S.lastActiveItemId !== run.items.find((item) => item.status === 'running')?.id) {
-    const runningItem = run.items.find((item) => item.status === 'running');
-    S.lastActiveItemId = runningItem ? runningItem.id : null;
+  if (activeRow && S.lastActiveItemId !== active.id) {
+    S.lastActiveItemId = active.id;
     requestAnimationFrame(() => {
       const bounds = container.getBoundingClientRect();
       const rowBounds = activeRow.getBoundingClientRect();
@@ -1376,6 +1583,7 @@ function connectEvents() {
       }
     }
     run.completed_items = data.completed_items;
+    if (data.completed_steps != null) run.completed_steps = data.completed_steps;
     S.runner.current_item_id = data.current_item_id;
     renderRunner();
     renderHero();
@@ -1629,6 +1837,56 @@ function formatLogs(logs) {
     : '(no output recorded)';
 }
 
+function buildHistoryItem(item, run, totalSteps) {
+  const details = document.createElement('details');
+  details.className = 'history-item is-' + item.status + (totalSteps ? ' is-substep' : '');
+  details.dataset.itemId = item.id;
+  const summary = document.createElement('summary');
+  const duration = item.started_at && item.finished_at
+    ? formatDuration(new Date(item.finished_at) - new Date(item.started_at))
+    : '';
+  const label = totalSteps
+    ? (item.step_index || 0) + '/' + totalSteps + ' · ' + (item.title || item.filename)
+    : item.filename;
+  summary.innerHTML =
+    '<span class="pill is-' + esc(item.status) + '">' + esc(item.status) + '</span>' +
+    '<span class="hi-name"></span>' +
+    (item.model ? '<span class="hi-model"></span>' : '') +
+    '<span class="item-note"></span>' +
+    '<span class="hi-duration">' + esc(duration) + '</span>';
+  $('.hi-name', summary).textContent = label;
+  if (item.model) {
+    const model = $('.hi-model', summary);
+    model.textContent = shortModel(item.model);
+    model.title = item.model;
+  }
+  $('.item-note', summary).textContent = item.note || (item.exit_code != null ? 'exit ' + item.exit_code : '');
+  const pre = document.createElement('pre');
+  pre.textContent = '';
+  pre.dataset.loaded = '0';
+  const loadLogs = async () => {
+    if (pre.dataset.loaded === '1') return;
+    pre.dataset.loaded = '1';
+    pre.textContent = 'Loading output…';
+    try {
+      const logData = await api('/api/history/' + run.id + '/items/' + item.id + '/logs');
+      pre.textContent = formatLogs(logData.logs || []);
+    } catch (error) {
+      pre.dataset.loaded = '0';
+      pre.textContent = '(could not load output: ' + error.message + ')';
+    }
+  };
+  details.addEventListener('toggle', () => {
+    if (details.open) loadLogs();
+  });
+  details.append(summary, pre);
+  if (item.status !== 'success') {
+    details.open = true;
+    loadLogs();
+  }
+  return details;
+}
+
 async function openRunDetail(runId) {
   try {
     const data = await api('/api/history/' + runId + '?lazy=1');
@@ -1650,46 +1908,31 @@ async function openRunDetail(runId) {
       '<div class="history-items"></div>';
 
     const wrap = $('.history-items', body);
-    run.items.forEach((item) => {
-      const details = document.createElement('details');
-      details.className = 'history-item is-' + item.status;
-      details.dataset.itemId = item.id;
-      const summary = document.createElement('summary');
-      const duration = item.started_at && item.finished_at
-        ? formatDuration(new Date(item.finished_at) - new Date(item.started_at))
-        : '';
-      summary.innerHTML =
-        '<span class="pill is-' + esc(item.status) + '">' + esc(item.status) + '</span>' +
-        '<span class="hi-name"></span>' +
-        '<span class="item-note"></span>' +
-        '<span class="hi-duration">' + esc(duration) + '</span>';
-      $('.hi-name', summary).textContent = item.filename;
-      $('.item-note', summary).textContent = item.note || (item.exit_code != null ? 'exit ' + item.exit_code : '');
-      const pre = document.createElement('pre');
-      pre.textContent = '';
-      pre.dataset.loaded = '0';
-      const loadLogs = async () => {
-        if (pre.dataset.loaded === '1') return;
-        pre.dataset.loaded = '1';
-        pre.textContent = 'Loading output…';
-        try {
-          const logData = await api('/api/history/' + run.id + '/items/' + item.id + '/logs');
-          pre.textContent = formatLogs(logData.logs || []);
-        } catch (error) {
-          pre.dataset.loaded = '0';
-          pre.textContent = '(could not load output: ' + error.message + ')';
-        }
-      };
-      details.addEventListener('toggle', () => {
-        if (details.open) loadLogs();
-      });
-      details.append(summary, pre);
-      if (item.status !== 'success') {
-        details.open = true;
-        loadLogs();
-      }
-      wrap.append(details);
+    const parents = run.items.filter((item) => !item.parent_id);
+    const children = new Map();
+    run.items.filter((item) => item.parent_id).forEach((item) => {
+      if (!children.has(item.parent_id)) children.set(item.parent_id, []);
+      children.get(item.parent_id).push(item);
     });
+
+    parents.forEach((parent) => {
+      const steps = children.get(parent.id) || [];
+      if (!steps.length) {
+        wrap.append(buildHistoryItem(parent, run, 0));
+        return;
+      }
+      const heading = document.createElement('div');
+      heading.className = 'history-group';
+      heading.innerHTML =
+        '<span class="pill is-' + esc(parent.status) + '">' + esc(parent.status) + '</span>' +
+        '<span class="hi-name"></span>' +
+        '<span class="history-group-count">' + steps.length + ' steps</span>';
+      $('.hi-name', heading).textContent = parent.filename;
+      wrap.append(heading);
+      steps.forEach((step) => wrap.append(buildHistoryItem(step, run, steps.length)));
+    });
+
+    const files = [...new Set(parents.map((item) => item.filename))];
 
     openModal({
       title: 'Run #' + run.id,
@@ -1699,7 +1942,7 @@ async function openRunDetail(runId) {
       focus: 'close',
       footer:
         '<button class="btn btn-secondary" id="exportRunBtn" type="button">' + icon('download') + 'Export log</button>' +
-        '<button class="btn btn-secondary" id="rerunRunBtn" type="button">' + icon('refresh') + 'Re-run ' + run.items.length + ' file' + (run.items.length === 1 ? '' : 's') + '</button>' +
+        '<button class="btn btn-secondary" id="rerunRunBtn" type="button">' + icon('refresh') + 'Re-run ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '</button>' +
         '<button class="btn btn-danger" id="deleteRunBtn" type="button">' + icon('trash') + 'Delete run</button>' +
         '<span class="spacer"></span>' +
         '<button class="btn btn-secondary" data-close type="button">Close</button>',
@@ -3108,8 +3351,9 @@ function previewCliCommand() {
     content: '<handoff contents>',
     dir: directory,
     workdir: S.settings.workdir || '',
+    model: form.elements.cli_model ? form.elements.cli_model.value : '',
   };
-  const command = template.replace(/\{(file|filename|content|dir|workdir)\}/g, (match, key) => {
+  const command = template.replace(/\{(file|filename|content|dir|workdir|model)\}/g, (match, key) => {
     return key === 'content' ? "'<handoff contents>'" : shellQuote(mapping[key]);
   });
   openModal({
@@ -3374,6 +3618,12 @@ function updateImportAddButton(root, state) {
   ).length;
   button.disabled = state.adding || count === 0;
   button.textContent = state.adding ? 'Adding…' : 'Add selected' + (count ? ' (' + count + ')' : '');
+  const sub = $('#importAddSubsteps', root);
+  if (sub) {
+    sub.hidden = state.importerId !== 'markdown-tasks';
+    sub.disabled = state.adding || count === 0;
+    sub.textContent = state.adding ? 'Adding…' : 'Add as sub-steps' + (count ? ' (' + count + ')' : '');
+  }
 }
 
 function renderImportResults(root, state) {
@@ -3434,7 +3684,7 @@ function renderImportResults(root, state) {
   updateImportAddButton(root, state);
 }
 
-async function addImportTasks(root, state, indexes, closeAfter) {
+async function addImportTasks(root, state, indexes, closeAfter, asSteps = false) {
   const selected = indexes.filter((index) => !state.added.has(index));
   if (!selected.length) return;
   if (!state.sourceHash || !state.previewHash) {
@@ -3447,8 +3697,9 @@ async function addImportTasks(root, state, indexes, closeAfter) {
   const previewHash = state.previewHash;
   state.adding = true;
   updateImportAddButton(root, state);
+  const endpoint = asSteps ? '/add-substeps' : '/add';
   try {
-    const data = await api('/api/importers/' + encodeURIComponent(importerId) + '/add', {
+    const data = await api('/api/importers/' + encodeURIComponent(importerId) + endpoint, {
       method: 'POST',
       body: {
         content: state.content,
@@ -3469,7 +3720,11 @@ async function addImportTasks(root, state, indexes, closeAfter) {
       renderQueue(false);
     }, 5000);
     const count = (data.added || []).length || selected.length;
-    toast('Added ' + count + ' handoff' + (count === 1 ? '' : 's') + '.', 'success');
+    const substeps = asSteps && (data.added || [])[0];
+    const substepCount = substeps && typeof substeps.tasks === 'number' ? substeps.tasks : selected.length;
+    toast(asSteps
+      ? 'Added one handoff with ' + substepCount + ' sub-steps.'
+      : 'Added ' + count + ' handoff' + (count === 1 ? '' : 's') + '.', 'success');
     if (data.warning) toast(data.warning, 'info');
     const stillCurrent = generation === state.generation &&
       importerId === state.importerId &&
@@ -3563,7 +3818,8 @@ function openTaskImport() {
     footer:
       '<span class="spacer"></span>' +
       '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
-      '<button class="btn btn-primary" id="importAddSelected" type="button" disabled>Add selected</button>',
+      '<button class="btn btn-primary" id="importAddSelected" type="button" disabled>Add selected</button>' +
+      '<button class="btn btn-secondary" id="importAddSubsteps" type="button" disabled>Add as sub-steps</button>',
     focus: 'first',
     onMount(root) {
       const content = $('#importContent', root);
@@ -3752,6 +4008,15 @@ function openTaskImport() {
           .filter((task) => !(task.completed && !state.includeCompleted))
           .map((task) => task.index);
         addImportTasks(root, state, indexes, true);
+      });
+
+      $('#importAddSubsteps', root).addEventListener('click', () => {
+        if (state.importerId !== 'markdown-tasks') return;
+        const indexes = state.tasks
+          .filter((task) => state.selected.has(task.index) && !state.added.has(task.index))
+          .filter((task) => !(task.completed && !state.includeCompleted))
+          .map((task) => task.index);
+        addImportTasks(root, state, indexes, true, true);
       });
 
       renderImportResults(root, state);
@@ -4405,6 +4670,8 @@ function onQueueClick(event) {
   const action = button ? button.dataset.act : null;
   const running = S.runner.state === 'running' || S.runner.state === 'stopping';
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
+  else if (action === 'steps-preview') toggleStepsPreview(file.filename);
   else if (action === 'run' && !running) startRun([file.filename]);
   else if (action === 'delete' && !running) confirmDelete(file);
   else if (action === 'up' && !running) moveBy(file.filename, -1);
@@ -4412,7 +4679,36 @@ function onQueueClick(event) {
   else if (!button && event.target.closest('.queue-main')) openPreview(file.filename);
 }
 
-function onQueueChange(event) {
+async function onQueueChange(event) {
+  if (event.target.dataset.stepModel !== undefined && event.target.dataset.stepKey) {
+    const filename = event.target.dataset.stepFile;
+    const stepKey = event.target.dataset.stepKey;
+    const model = event.target.value.trim();
+    try {
+      const data = await api('/api/queue/step-model', { method: 'POST',
+        body: { filename, step_key: stepKey, model, engine: engineForModel(model) } });
+      S.files = data.files || S.files;
+      renderQueue();
+    } catch (error) {
+      toast(error.message, 'error');
+      renderQueue();
+    }
+    return;
+  }
+  if (event.target.dataset.queueModel) {
+    const filename = event.target.dataset.queueModel;
+    const model = event.target.value.trim();
+    try {
+      const data = await api('/api/queue/model', { method: 'POST',
+        body: { filename, model, engine: engineForModel(model) } });
+      S.files = data.files || S.files;
+      renderQueue();
+    } catch (error) {
+      toast(error.message, 'error');
+      renderQueue();
+    }
+    return;
+  }
   if (event.target.dataset.act !== 'toggle') return;
   const row = event.target.closest('.queue-item');
   if (!row) return;

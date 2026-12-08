@@ -68,7 +68,12 @@ flow safely with the **Preview (cat)** runner, which only prints each file.
   file picker, or composing a new handoff in the app.
 - **Import tasks** from a markdown plan or checklist. The preview shows the
   detected tasks, their source lines, and their sections; add one task or a
-  selection, and each task becomes its own handoff.
+  selection, and each task becomes its own handoff. Choose **Add as sub-steps**
+  instead to write one combined handoff that runs as a set of sub-steps.
+- Toggle **Steps** on a row (the spark icon, shown with a `Steps` badge) to run
+  that handoff as sequential sub-steps. The chevron opens a read-only preview of
+  the detected tasks, their source line ranges, and (when enabled) a model field
+  per task. A file with fewer than two detected tasks still runs as one step.
 - Drag rows to reorder, or use the up/down buttons. `Alt+↑` / `Alt+↓` also work
   from a focused row.
 - Each row shows the file title, size, edit age, and **last run** status. A
@@ -87,8 +92,14 @@ flow safely with the **Preview (cat)** runner, which only prints each file.
 - **Auto-scroll** can be paused by scrolling up; a “Jump to latest” pill appears
   when new output arrives.
 - Failed and skipped steps show their note inline.
-- **Retry failed** reruns only the failed handoffs. **Run again** reruns the
-  whole run.
+- A handoff in **Steps** mode appears as a parent row with indented child steps.
+  The runner reports progress in both steps and files, and only one step runs at
+  a time. A failed step skips the rest of that handoff and marks the parent
+  failed; **Stop on failure** then decides whether later handoffs run.
+- **Retry failed** retries only the failed items: a failed sub-step is retried on
+  its own, a failed single handoff as a whole. Tick **Whole handoff** to rerun
+  every step of the affected files instead, which is safer when steps depend on
+  each other. **Run again** reruns the whole run.
 - The browser tab title updates while a run is active, and a browser
   notification is sent when a run finishes while the tab is hidden (after
   permission is granted once).
@@ -272,7 +283,7 @@ Configure it in **Settings → Workspace**:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| **Max tool steps** | `25` | Tool-call steps per handoff (1–200) |
+| **Max tool steps** | `25` | Tool-call steps per handoff (`0` = unlimited) |
 | **Tool approval** | `auto_safe` | `auto_safe` asks before writes/commands; `always` asks for every tool; `never` is unattended |
 
 The **Live output detail** setting controls what the model's working shows in
@@ -443,6 +454,9 @@ and working examples.
 | Per-file timeout    | Seconds before a running handoff is killed (`0` = off) |
 | Stop on failure     | Don't continue the queue after a failure             |
 | Back up before each handoff | Snapshot the working directory before every file |
+| Back up before each sub-step | `backup_per_substep` — also snapshot before every task in a steps handoff |
+| Per-step model overrides | `enable_step_models` — let a handoff and its sub-steps pick a different model |
+| Suggest models from every engine | `step_models_all_engines` — include OpenCode, Local API, and llama.cpp models in the suggestions |
 | Plan first, then code | Run a read-only planning pass and a generated handoff |
 | Confine agents      | Use bubblewrap to keep writes inside the working directory |
 | Live output detail  | How much activity the local engines show (`quiet`, `normal`, `verbose`) |
@@ -480,6 +494,12 @@ data/backups/run-000012-20261205-143000/
   02-02-plan-small-change.zip
   03-03-implement-and-verify.zip
 ```
+
+A handoff in **Steps** mode is snapshotted before every step by default, so you
+can roll back a failed step without replaying the handoff. Turn **Back up before
+each sub-step** off to snapshot only once before the first step; the snapshots
+are numbered per file and step, for example
+`01-01-plan.zip`, `01-02-plan.zip`, `01-03-plan.zip`.
 
 That way you can restore the exact state from just before the handoff that
 misbehaved instead of losing the work of the earlier steps. Each snapshot
@@ -538,7 +558,7 @@ templates/      index.html
 static/         app.css, app.js
 tests/          pytest unit tests (migrations, queue, plugins, downloads, settings)
 handoffs/       Your markdown handoffs (three samples included)
-data/           app.db and backups/ — created at runtime
+data/           app.db, backups/, and transient substeps/ run prompts
 models/         Optional GGUF models
 docs/           User, operator, and API documentation
 ```
@@ -556,6 +576,7 @@ POST   /api/plugins/<id>/enable       enable or disable a plugin
 POST   /api/plugins/<id>/config       save plugin schema config
 POST   /api/importers/<id>/preview    preview tasks (read-only)
 POST   /api/importers/<id>/add        write selected tasks and sync queue
+POST   /api/importers/<id>/add-substeps  write one combined steps handoff
 POST   /api/importers/<id>/fetch      fetch a remote markdown URL
 GET    /api/system                    version, paths, backup usage, sandbox
 GET    /api/backups                   backup runs, snapshots, retention policy
@@ -565,9 +586,12 @@ POST   /api/backups/prune             apply the retention policy now
 POST   /api/files                     create a handoff
 PUT    /api/files/<name>              overwrite a handoff
 GET    /api/files/<name>/content      read a handoff
+GET    /api/files/<name>/steps        preview a handoff's sub-steps
 DELETE /api/files/<name>              delete a handoff
 POST   /api/queue/order|toggle|rescan reorder / enable / rescan
+POST   /api/queue/mode|model|step-model  steps mode and model overrides
 POST   /api/run/start|stop            control the queue
+POST   /api/run/retry                 retry failed items (per step by default)
 POST   /api/run/approval              allow/deny a pending local tool call
 GET    /api/run/stream                SSE: snapshot/status/approval/tool/log/item/run/…
 GET    /api/history[/<id>]            run history and detail (?lazy=1)
@@ -620,6 +644,10 @@ Repeatable pytest unit tests live in `tests/`:
 - **Task import** — checkbox/numbered/section detection, fenced code and front
   matter, nested tasks, completed tasks, source hash checks, safe filenames,
   queue sync, paused imports, and remote URL allow/block behaviour.
+- **Steps mode** — steps expansion into a parent/child run tree, child prompt
+  files and environment, sequential execution and the one-active-leaf
+  invariant, failure/cancel aggregation, per-step model resolution, and
+  per-child backups and workflows.
 - **Downloads** — resumable transfers against a local Range-capable HTTP
   server, SHA-256 verification (fresh and existing files), cancellation
   between chunks, retry behaviour, and safe archive extraction (path
@@ -633,6 +661,9 @@ Repeatable pytest unit tests live in `tests/`:
   it selects the CLI engine, streams a live run into the terminal, stops
   the run mid-flight (the active item is cancelled and the remainder
   skipped), and retries failed runs until they succeed.
+- **End-to-end (steps)** — toggles steps mode and previews tasks in the queue,
+  saves task-level model overrides, renders nested step rows in the runner and
+  history, and re-runs a parent handoff once instead of once per child.
 - **End-to-end (history)** — opens a run's detail with lazily loaded
   per-item logs, exports a run log through a real browser download and
   checks its contents, deletes a run through the confirmation dialog,

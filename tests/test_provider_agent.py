@@ -114,6 +114,9 @@ def test_default_settings_include_agent_loop_keys() -> None:
     assert settings["tool_approval_mode"] == "auto_safe"
     assert settings["live_output_detail"] == "normal"
     assert settings["opencode_live_output"] == "0"
+    # Back up before every sub-step so a failed step can be rolled back
+    # without replaying the whole handoff.
+    assert settings["backup_per_substep"] == "1"
 
 
 def test_local_api_provider_writes_through_tools(workspace) -> None:

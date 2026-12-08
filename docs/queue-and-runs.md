@@ -32,6 +32,11 @@ number, and source line range. Completed `[x]` tasks are skipped by default.
 Remote URL loading blocks private/local addresses unless **Allow private-network
 URLs** is enabled in the importer settings.
 
+Choose **Add as sub-steps** instead to write one combined handoff whose selected
+tasks become sub-steps. It is created in **Steps** mode with checkbox parsing, so
+the queue only needs one row for the whole plan. The same source and preview
+hashes are verified before anything is written.
+
 ### Reordering
 
 - Drag a row with its grip handle.
@@ -67,6 +72,37 @@ since?”
 
 The **Filter handoffs** field matches filename and title. Clear it with the
 inline reset button in the empty result state.
+
+### Sub-steps
+
+A queue row can run as one handoff or as a sequence of sub-steps.
+
+- Press the spark button on a row to switch it between single and **Steps** mode.
+  A `Steps` badge marks the row; the mode is saved in the queue.
+- Press the chevron to preview the detected tasks. The panel is read-only and
+  shows each task's title, source line range, and (when enabled) its model
+  override. Nothing is written during a preview.
+- When the run starts, the file is parsed again with the row's step parser
+  (`auto` by default). Two or more tasks become a parent run item with one child
+  step per task, in source order.
+- Zero or one detected task falls back to a single step and says so in the log.
+  Completed `[x]` tasks follow the importer's **Include completed** setting and
+  are skipped by default.
+- A parse failure fails only that handoff: the run still starts, the row is
+  marked failed with the parser error, and the other files run normally. If no
+  selected file can be parsed, the start is rejected instead. Fix the file or
+  switch the row back to single mode.
+
+Children run sequentially, one active step at a time, under their parent. A
+failed step skips the remaining steps of that handoff and marks the parent
+failed. **Stop** cancels the active step and skips the rest. **Stop on failure**
+then decides whether later handoffs in the queue still run.
+
+Retry is per step: **Retry failed** retries only the failed sub-steps (or a
+failed single handoff). Tick **Whole handoff** next to it to rerun every step of
+the affected files instead, which is safer when steps depend on each other.
+Plan-then-code also runs per step; a child's generated plan is scratch data
+under `data/substeps/` and never enters the queue.
 
 ## Running
 
@@ -104,7 +140,13 @@ The Runner is a viewport-bound workspace.
 - Step checklist
 
 The step checklist scrolls independently, follows the active step, and shows
-failure/skip notes inline. Successful steps show their duration.
+failure/skip notes inline. Steps-mode handoffs show a parent row with indented
+child steps; the active child is marked as the current step, never the parent
+container. Successful steps show their duration.
+
+Progress is reported in both steps and files. For a mixed run, the subtitle
+reads `Working through 3 of 7 steps · 1 of 3 files` so the parent-file layer is
+still visible.
 
 ### Terminal
 
@@ -142,6 +184,8 @@ When a run finishes:
 
 - **Run again** reruns every file from the last run that still exists.
 - **Retry failed** runs only failed filenames.
+- Retry is at the handoff level: if a sub-step failed, the whole parent file
+  runs again.
 - History detail has the same re-run action and labels the file count.
 
 ## History
@@ -175,6 +219,8 @@ first-run empty state.
 ### Run detail
 
 - Run summary with status, start, duration, engine, and working directory.
+- Steps-mode files appear as one parent group with indented child rows; each
+  child's logs are lazy-loaded independently.
 - **Expand failed**, **Collapse all**, and **Jump to first failure**.
 - Each item expands independently. Logs are loaded lazily on first open.
 - Per-item duration and exit code.
@@ -190,24 +236,37 @@ that handoff files are untouched.
 ## Backups
 
 When **Back up before each handoff** is enabled, the working directory is
-compressed into a `.tar.gz` snapshot before every item starts.
+compressed into a `.zip` snapshot before every item starts.
 
 ```text
 data/backups/run-000012-20261205-143000/
-  01-01-survey-repository.tar.gz
-  02-02-plan-small-change.tar.gz
-  03-03-implement-and-verify.tar.gz
+  01-01-survey-repository.zip
+  02-02-plan-small-change.zip
+  03-03-implement-and-verify.zip
 ```
 
-Snapshots preserve executable permissions and symlinks. Legacy uncompressed
-snapshot folders remain supported. The Settings → System card shows the number
-of snapshots and total size. Backups are never pruned automatically.
+A handoff in **Steps** mode is snapshotted before every step by default, so a
+failed step can be rolled back without replaying the handoff. Turn **Back up
+before each sub-step** off to snapshot only once before the first step; the
+per-step archives carry the step number:
+
+```text
+data/backups/run-000012-20261205-143000/
+  01-01-plan.zip
+  01-02-plan.zip
+  01-03-plan.zip
+```
+
+Snapshots preserve Unix permissions and symlinks. Legacy `.tar.gz` archives and
+uncompressed snapshot folders remain supported. The Settings → System card shows
+the number of snapshots and total size. Backups are never pruned automatically
+until you choose a retention policy.
 
 To restore, extract a snapshot into the working directory:
 
 ```bash
-tar -xzf data/backups/run-000012-20261205-143000/01-01-survey-repository.tar.gz \
-  -C /path/to/workdir
+unzip data/backups/run-000012-20261205-143000/01-01-survey-repository.zip \
+  -d /path/to/workdir
 ```
 
 ## Data recovery

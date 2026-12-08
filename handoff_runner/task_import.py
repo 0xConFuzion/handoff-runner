@@ -112,14 +112,9 @@ def _normalize_text(content: str) -> str:
     return content.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def source_from_payload(data: dict[str, Any]) -> Source:
-    content = data.get("content")
-    if not isinstance(content, str):
-        raise TaskImportError("Expected markdown content.")
-    source_name = data.get("source_name")
-    if source_name is not None and not isinstance(source_name, str):
-        raise TaskImportError("Source name must be text.")
-    content = _normalize_text(content)
+def source_from_text(text: str, name: str = "pasted.md") -> Source:
+    """Validate a markdown string and return a Source (same limits as payloads)."""
+    content = _normalize_text(text)
     try:
         raw = content.encode("utf-8")
     except UnicodeEncodeError as exc:
@@ -130,13 +125,22 @@ def source_from_payload(data: dict[str, Any]) -> Source:
         raise TaskImportTooLarge("Markdown sources are limited to 5 MB.")
     if len(content.splitlines()) > MAX_SOURCE_LINES:
         raise TaskImportTooLarge(f"Markdown sources are limited to {MAX_SOURCE_LINES:,} lines.")
-    name = _clean_source_name(source_name or "pasted.md")
     return Source(
         text=content,
-        name=name,
+        name=_clean_source_name(name),
         hash=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
     )
+
+
+def source_from_payload(data: dict[str, Any]) -> Source:
+    content = data.get("content")
+    if not isinstance(content, str):
+        raise TaskImportError("Expected markdown content.")
+    source_name = data.get("source_name")
+    if source_name is not None and not isinstance(source_name, str):
+        raise TaskImportError("Source name must be text.")
+    return source_from_text(content, source_name or "pasted.md")
 
 
 def validate_mode(mode: Any) -> str | None:
@@ -502,6 +506,22 @@ def preview_fingerprint(
     return hmac.new(_PREVIEW_KEY, encoded, hashlib.sha256).hexdigest()
 
 
+def parse_tasks(
+    importer: Any,
+    config: dict[str, Any],
+    source: Source,
+    mode: str | None = None,
+) -> tuple[list[ParsedTask], list[str]]:
+    """Public wrapper around the validated importer parse."""
+    return _parse(importer, config, source, mode)
+
+
+def step_key(task: ParsedTask) -> str:
+    """Stable 16-char key for a task: sha256(title + '\\0' + body)[:16]."""
+    payload = f"{task.title}\0{task.body}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
 def _parse(
     importer: Any,
     config: dict[str, Any],
@@ -575,6 +595,7 @@ def preview(
             {
                 "index": task.index,
                 "title": task.title,
+                "key": step_key(task),
                 "kind": task.kind,
                 "completed": task.completed,
                 "start_line": task.start_line,
@@ -613,6 +634,17 @@ def _render_task(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_task(
+    task: ParsedTask,
+    source_name: str,
+    position: int,
+    total: int,
+    options: dict[str, Any],
+) -> str:
+    """Public wrapper for the existing task renderer."""
+    return _render_task(task, source_name, position, total, options)
+
+
 def _build_filename(
     source_name: str,
     task: ParsedTask,
@@ -631,20 +663,18 @@ def _build_filename(
     return sanitize_filename("-".join(parts) + ".md")
 
 
-def add(
+def _validate_selection(
     importer: Any,
     config: dict[str, Any],
-    store: Any,
-    directory: str | Path,
     source: Source,
     *,
     indexes: Iterable[int],
     source_hash: str,
     preview_hash: str,
-    mode: str | None = None,
-    enabled: bool = True,
-    include_completed: bool | None = None,
-) -> list[dict[str, Any]]:
+    mode: str | None,
+    include_completed: bool | None,
+) -> tuple[list[ParsedTask], list[ParsedTask]]:
+    """Validate hashes/indexes exactly the way every add path must."""
     if not source_hash:
         raise TaskImportError("Preview the source before adding tasks.")
     if source_hash != source.hash:
@@ -682,6 +712,47 @@ def add(
                 f"“{task.title}” is already completed. Enable “Include completed” first."
             )
         selected.append(task)
+    return tasks, selected
+
+
+def render_substeps_document(tasks: list[ParsedTask], source_name: str) -> str:
+    """Render tasks as one markdown document that re-parses to the same tasks."""
+    lines = [f"# {source_name} · {len(tasks)} tasks", ""]
+    for task in tasks:
+        mark = "x" if task.completed else " "
+        lines.append(f"- [{mark}] {task.title}")
+        body = str(task.body or "").strip("\n")
+        if body:
+            for line in body.split("\n"):
+                lines.append(f"    {line}" if line else "    ")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def add(
+    importer: Any,
+    config: dict[str, Any],
+    store: Any,
+    directory: str | Path,
+    source: Source,
+    *,
+    indexes: Iterable[int],
+    source_hash: str,
+    preview_hash: str,
+    mode: str | None = None,
+    enabled: bool = True,
+    include_completed: bool | None = None,
+) -> list[dict[str, Any]]:
+    tasks, selected = _validate_selection(
+        importer,
+        config,
+        source,
+        indexes=indexes,
+        source_hash=source_hash,
+        preview_hash=preview_hash,
+        mode=mode,
+        include_completed=include_completed,
+    )
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -728,3 +799,73 @@ def add(
                 pass
             raise
     return added
+
+
+def add_substeps(
+    importer: Any,
+    config: dict[str, Any],
+    store: Any,
+    directory: str | Path,
+    source: Source,
+    *,
+    indexes: Iterable[int],
+    source_hash: str,
+    preview_hash: str,
+    mode: str | None = None,
+    include_completed: bool | None = None,
+) -> dict[str, Any]:
+    """Validate like add(), then write one combined handoff in steps mode."""
+    _tasks, selected = _validate_selection(
+        importer,
+        config,
+        source,
+        indexes=indexes,
+        source_hash=source_hash,
+        preview_hash=preview_hash,
+        mode=mode,
+        include_completed=include_completed,
+    )
+    if str(getattr(importer, "id", "")) != "markdown-tasks":
+        raise TaskImportError(
+            "Only the Markdown Tasks importer supports combined step handoffs."
+        )
+
+    content = render_substeps_document(selected, source.name)
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise TaskImportError("The combined handoff is not valid UTF-8 text.") from exc
+    if len(data) > MAX_SOURCE_BYTES:
+        raise TaskImportError("The combined handoff is too large to save.")
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = sanitize_filename(f"{Path(source.name).stem}-steps.md")
+    queue_guard = getattr(store, "queue_lock", None)
+    lock = queue_guard() if callable(queue_guard) else nullcontext()
+    written: Path | None = None
+    with lock:
+        try:
+            path = write_text_unique(directory, filename, content)
+            written = path
+            store.sync_queue(directory)
+            store.set_queue_mode(
+                path.name,
+                "steps",
+                importer="markdown-tasks",
+                steps_mode="checkbox",
+            )
+        except Exception:
+            if written is not None:
+                try:
+                    written.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Reconcile even if sync_queue() never returned successfully: it
+            # may have committed rows before failing, and files are gone now.
+            try:
+                store.sync_queue(directory)
+            except Exception:
+                pass
+            raise
+    return {"filename": path.name, "tasks": len(selected)}

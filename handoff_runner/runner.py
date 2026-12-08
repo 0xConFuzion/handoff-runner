@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from handoff_runner import config, sandbox
+from handoff_runner import config, sandbox, task_import
 from handoff_runner.backup import (
     create_backup,
     prune_backups_from_settings,
@@ -39,6 +39,7 @@ ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
 )
 MAX_LINE_LENGTH = 4000
+MAX_MODEL_LENGTH = 200
 LOG_FLUSH_EVERY = 50
 LOG_FLUSH_INTERVAL = 0.25
 
@@ -101,6 +102,31 @@ def _unique_path(directory: Path, filename: str) -> Path:
     raise OSError("Could not find a free filename for the planned handoff.")
 
 
+def _substep_prompt_path(run_id: int, item_id: int) -> Path:
+    """Return the app-owned prompt file for one child step of a run."""
+    return config.DATA_DIR / "substeps" / f"run-{run_id}" / f"item-{item_id}.md"
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    """Write UTF-8 text as owner-only, refusing to follow a symlink."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            fd = -1  # the file object now owns the descriptor
+            handle.write(text)
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def _tool_name(command: str) -> str:
     """Best-effort name of the program a shell command will launch."""
     try:
@@ -127,6 +153,8 @@ class RunManager:
         self._run: dict | None = None
         self._current_item_id: int | None = None
         self._stop_event = threading.Event()
+        self._leaf_backups_root: Path | None = None
+        self._leaf_backup_stamp = ""
         self._thread: threading.Thread | None = None
         self._proc: Any = None
         self._log_lock = threading.Lock()
@@ -138,10 +166,27 @@ class RunManager:
         self._approval_event: threading.Event | None = None
         self._approval_decision: str | None = None
         self._effective_approval_mode = "auto_safe"
+        self._last_leaf_model: str | None = None
         self.llama = LlamaServer(self._broadcast)
+        self._cleanup_leftover_substeps()
         self._load_last_run()
 
     # -- startup recovery -------------------------------------------------
+    @staticmethod
+    def _cleanup_leftover_substeps() -> None:
+        """Drop prompt files from runs that cannot resume after a restart."""
+        root = config.DATA_DIR / "substeps"
+        if root.is_symlink():
+            try:
+                root.unlink()
+            except OSError:
+                pass
+            return
+        if root.exists() and not root.is_dir():
+            root.unlink(missing_ok=True)
+            return
+        shutil.rmtree(root, ignore_errors=True)
+
     def _load_last_run(self) -> None:
         interrupted = self._store.fail_stale_runs()
         last = self._store.last_run(include_logs=False)
@@ -173,6 +218,8 @@ class RunManager:
                 "item_id": log["item_id"],
             }
             self._logs.append(entry)
+        # Restored counters must use the same parent/leaf split as live runs.
+        self._set_completed()
 
     # -- pub/sub ----------------------------------------------------------
     def subscribe(self) -> queue.Queue:
@@ -215,7 +262,13 @@ class RunManager:
         with self._lock:
             return self._state in {"running", "stopping"}
 
-    def start(self, filenames: list[str], options: dict[str, Any]) -> dict:
+    def start(
+        self,
+        filenames: list[str],
+        options: dict[str, Any],
+        *,
+        only_steps: dict[str, dict[str, str]] | None = None,
+    ) -> dict:
         if not filenames:
             raise RunnerError("No handoffs selected to run.")
 
@@ -239,6 +292,148 @@ class RunManager:
         stop_on_failure = bool(options.get("stop_on_failure", True))
         timeout = int(options.get("per_file_timeout", 1800) or 0)
 
+        # Resolve step-mode documents before creating the run. A file that
+        # cannot be split is reported as a failed item instead of aborting the
+        # whole start; only a selection with nothing runnable is rejected.
+        handoff_dir = Path(options["handoff_dir"]).expanduser()
+        queue = {row["filename"]: row for row in self._store.get_queue()}
+        tasks_by_filename: dict[str, tuple[list[Any], dict[str, Any]]] = {}
+        step_notes: dict[str, str] = {}
+        step_warnings: list[str] = []
+        expansion_errors: dict[str, str] = {}
+
+        for filename in filenames:
+            entry = queue.get(filename) or {}
+            if str(entry.get("mode") or "single") != "steps":
+                continue
+            importer_id = str(entry.get("steps_importer") or "markdown-tasks")
+            importer = self.registry.importer(importer_id) if self.registry else None
+            if importer is None:
+                expansion_errors[filename] = (
+                    f"Step importer “{importer_id}” is not available."
+                )
+                continue
+            path = handoff_dir / filename
+            try:
+                source = task_import.source_from_text(
+                    path.read_text(encoding="utf-8", errors="replace"), filename
+                )
+                importer_config = (options.get("plugin_config") or {}).get(
+                    importer_id, {}
+                )
+                mode = task_import.validate_mode(entry.get("steps_mode") or "auto")
+                tasks, _warnings = task_import.parse_tasks(
+                    importer, importer_config, source, mode
+                )
+            except (OSError, task_import.TaskImportError) as exc:
+                expansion_errors[filename] = f"Could not split into steps: {exc}"
+                continue
+            if not task_import.truthy(importer_config.get("include_completed")):
+                tasks = [task for task in tasks if not task.completed]
+            forced = (only_steps or {}).get(filename)
+            if forced is not None:
+                by_key = {task_import.step_key(task): task for task in tasks}
+                missing = [key for key in forced if key not in by_key]
+                tasks = [task for task in tasks if task_import.step_key(task) in forced]
+                if missing:
+                    step_warnings.append(
+                        f"{filename}: {len(missing)} selected step(s) no longer "
+                        "exist in the file."
+                    )
+                if not tasks:
+                    expansion_errors[filename] = (
+                        "None of the selected steps exist in the file anymore."
+                    )
+                    continue
+            if len(tasks) >= 2 or forced is not None:
+                tasks_by_filename[filename] = (tasks, importer_config)
+            else:
+                step_notes[filename] = (
+                    f"{filename}: no tasks detected; running as a single step."
+                    if not tasks
+                    else f"{filename}: only one task detected; running as a "
+                    "single step."
+                )
+
+        if expansion_errors and len(expansion_errors) == len(filenames):
+            details = " ".join(
+                f"{name}: {message}" for name, message in expansion_errors.items()
+            )
+            raise RunnerError(
+                f"{details} The run was not started; fix the file(s) or switch "
+                "them to single mode."
+            )
+
+        # Resolve per-file and per-step model overrides. The queue stores only
+        # overrides; an empty override means "use the model from Settings".
+        # An override saved for a different engine is never handed to this
+        # engine: it is ignored and reported in the run log instead.
+        model_key = str(getattr(provider, "model_key", "") or "")
+        use_models = bool(options.get("enable_step_models")) and bool(model_key)
+        global_model = str(options.get(model_key) or "") if model_key else ""
+        if len(global_model) > MAX_MODEL_LENGTH:
+            raise RunnerError(
+                f"The configured model name is longer than {MAX_MODEL_LENGTH} characters."
+            )
+        model_notes: list[str] = []
+
+        def usable_override(filename: str, value: str, owner: str) -> str:
+            if not value:
+                return ""
+            if owner and owner != engine:
+                model_notes.append(
+                    f"{filename}: ignoring model “{value}” "
+                    f"(saved for {owner}, running {engine})."
+                )
+                return ""
+            return value
+
+        parent_models: dict[str, str] = {}
+        step_models: dict[str, dict[str, str]] = {}
+        for filename in filenames:
+            entry = queue.get(filename) or {}
+            override = ""
+            if use_models:
+                raw_override = str(entry.get("model") or "")
+                if len(raw_override) > MAX_MODEL_LENGTH:
+                    raise RunnerError(
+                        f"The model override for {filename} is longer than "
+                        f"{MAX_MODEL_LENGTH} characters."
+                    )
+                override = usable_override(
+                    filename,
+                    raw_override,
+                    str(entry.get("model_engine") or ""),
+                )
+            parent_models[filename] = override or global_model
+            if filename in tasks_by_filename:
+                stored = (entry.get("step_models") or {}) if use_models else {}
+                forced_models = (only_steps or {}).get(filename, {})
+                resolvable: dict[str, str] = {}
+                for task in tasks_by_filename[filename][0]:
+                    key = task_import.step_key(task)
+                    saved = stored.get(key) or {}
+                    if isinstance(saved, dict):
+                        value = str(saved.get("model") or "")
+                        owner = str(saved.get("engine") or "")
+                    else:  # legacy row that bypassed the store decoder
+                        value, owner = str(saved), ""
+                    forced_model = str(forced_models.get(key) or "")
+                    if forced_model:
+                        if len(forced_model) > MAX_MODEL_LENGTH:
+                            raise RunnerError(
+                                f"A retried model override in {filename} is longer "
+                                f"than {MAX_MODEL_LENGTH} characters."
+                            )
+                        value, owner = forced_model, ""
+                    if len(value) > MAX_MODEL_LENGTH:
+                        raise RunnerError(
+                            f"A model override in {filename} is longer than "
+                            f"{MAX_MODEL_LENGTH} characters."
+                        )
+                    resolvable[key] = usable_override(filename, value, owner)
+                step_models[filename] = resolvable
+
         with self._lock:
             if self._state != "idle":
                 raise RunnerError("A run is already in progress.")
@@ -250,6 +445,69 @@ class RunManager:
                 filenames=filenames,
                 started_at=started_at,
                 engine=engine,
+                models=parent_models,
+            )
+            for filename, (tasks, importer_config) in tasks_by_filename.items():
+                parent = next(
+                    item
+                    for item in items
+                    if item["filename"] == filename and item["parent_id"] is None
+                )
+                step_rows = []
+                for task in tasks:
+                    key = task_import.step_key(task)
+                    step_model = step_models.get(filename, {}).get(key, "")
+                    step_rows.append(
+                        {
+                            "title": task.title,
+                            "model": step_model or parent_models[filename],
+                            "step_key": key,
+                            "source_start": task.start_line,
+                            "source_end": task.end_line,
+                        }
+                    )
+                children = self._store.add_run_steps(
+                    run_id,
+                    parent["id"],
+                    step_rows,
+                )
+                for task, child in zip(tasks, children):
+                    content = task_import.render_task(
+                        task,
+                        filename,
+                        task.index + 1,
+                        len(tasks),
+                        importer_config,
+                    )
+                    prompt_path = _substep_prompt_path(run_id, child["id"])
+                    prompt_path.parent.mkdir(parents=True, exist_ok=True)
+                    _write_private_text(prompt_path, content)
+                items.extend(children)
+                step_notes[filename] = f"Split {filename} into {len(tasks)} steps."
+            for filename, message in expansion_errors.items():
+                parent = next(
+                    item
+                    for item in items
+                    if item["filename"] == filename and item["parent_id"] is None
+                )
+                finished = now_iso()
+                self._store.update_run_item(
+                    parent["id"],
+                    status="failed",
+                    note=message,
+                    finished_at=finished,
+                )
+                parent.update(
+                    status="failed",
+                    note=message,
+                    finished_at=finished,
+                )
+            items.sort(
+                key=lambda item: (
+                    item["position"],
+                    item["step_index"],
+                    item["id"],
+                )
             )
             self._state = "running"
             self._stop_event.clear()
@@ -263,6 +521,7 @@ class RunManager:
             self._log_buffer.clear()
             self._last_log_flush = time.monotonic()
             self._current_item_id = None
+            self._last_leaf_model = None
             self._run = {
                 "id": run_id,
                 "status": "running",
@@ -277,6 +536,16 @@ class RunManager:
                 "engine": engine,
                 "backups": [],
             }
+            totals = self._store.recompute_run_totals(run_id)
+            self._run.update(
+                {
+                    "total_items": totals["total_items"],
+                    "total_steps": totals["total_steps"],
+                    "completed_items": totals["completed_items"],
+                    "completed_steps": totals["completed_steps"],
+                    "items": items,
+                }
+            )
             self._thread = threading.Thread(
                 target=self._run_queue,
                 args=(
@@ -294,6 +563,17 @@ class RunManager:
         # Otherwise a fast worker can log first and the client's status handler
         # clears the terminal it just populated.
         self._broadcast("status", self._status_payload())
+        for filename in filenames:
+            note = step_notes.get(filename)
+            if note:
+                self._log(None, note, "system")
+            error = expansion_errors.get(filename)
+            if error:
+                self._log(None, f"{filename}: {error}", "error")
+        for note in model_notes:
+            self._log(None, note, "system")
+        for warning in step_warnings:
+            self._log(None, warning, "error")
         # Capture the response before the worker starts: live SSE log events are
         # newer than this snapshot, so it must never contain lines the client
         # could mistake for the complete terminal history.
@@ -329,8 +609,22 @@ class RunManager:
                 "state": self._state,
                 "run": copy.deepcopy(self._run),
                 "current_item_id": self._current_item_id,
+                "completed_items": self._run["completed_items"] if self._run else 0,
+                "completed_steps": (
+                    self._run.get("completed_steps", 0) if self._run else 0
+                ),
                 "pending_approval": copy.deepcopy(self._pending_approval),
             }
+
+    @staticmethod
+    def _substep_prompt_path(run_id: int, item_id: int) -> Path:
+        return _substep_prompt_path(run_id, item_id)
+
+    def _leaf_path(self, item: dict, handoff_dir: Path, run_id: int) -> Path:
+        """Return the file a step should read: source parent or rendered child."""
+        if item.get("parent_id") is not None:
+            return self._substep_prompt_path(run_id, item["id"])
+        return handoff_dir / item["filename"]
 
     # -- tool approvals ---------------------------------------------------
     def _pending_approval_snapshot(self) -> dict | None:
@@ -545,18 +839,224 @@ class RunManager:
             "state": self._state,
             "current_item_id": self._current_item_id,
             "completed_items": self._run["completed_items"] if self._run else 0,
+            "completed_steps": (
+                self._run.get("completed_steps", 0) if self._run else 0
+            ),
             "run_status": self._run["status"] if self._run else None,
         }
         self._broadcast("item", payload)
 
     def _set_completed(self) -> None:
         with self._lock:
-            if self._run:
-                self._run["completed_items"] = sum(
-                    1
-                    for item in self._run["items"]
-                    if item["status"] in {"success", "failed", "cancelled", "skipped"}
+            if not self._run:
+                return
+            items = self._run["items"]
+            container_ids = {
+                item["parent_id"]
+                for item in items
+                if item.get("parent_id") is not None
+            }
+            parents = [item for item in items if item.get("parent_id") is None]
+            leaves = [item for item in items if item["id"] not in container_ids]
+            terminal = {"success", "failed", "cancelled", "skipped"}
+            self._run["completed_items"] = sum(
+                1 for item in parents if item["status"] in terminal
+            )
+            self._run["completed_steps"] = sum(
+                1 for item in leaves if item["status"] in terminal
+            )
+
+    def _execute_leaf(
+        self,
+        item: dict,
+        handoff_dir: Path,
+        workdir: Path,
+        options: dict,
+        run_id: int,
+        *,
+        do_backup: bool,
+    ) -> str:
+        """Run one leaf item. Returns success | failed | cancelled."""
+        with self._lock:
+            items = self._run["items"] if self._run else []
+            container_ids = {
+                i["parent_id"] for i in items if i.get("parent_id")
+            }
+            others = [
+                i
+                for i in items
+                if i["id"] != item["id"]
+                and i["status"] == "running"
+                and i["id"] not in container_ids
+            ]
+        if others:
+            raise RunnerError(
+                f"Overlapping steps: {others[0]['filename']} is still running."
+            )
+
+        path = self._leaf_path(item, handoff_dir, run_id)
+        if item.get("parent_id") is not None:
+            safe_root = config.DATA_DIR / "substeps" / f"run-{run_id}"
+        else:
+            safe_root = handoff_dir
+        try:
+            path.resolve().relative_to(safe_root.resolve())
+        except ValueError:
+            self._mark_failed(item, "Invalid file path")
+            return "failed"
+
+        if not path.is_file():
+            self._mark_failed(item, "File not found")
+            self._log(item["id"], f"File not found: {path}", "error")
+            return "failed"
+
+        with self._lock:
+            self._current_item_id = item["id"]
+        self._update_item(item, status="running", started_at=now_iso(), note=None)
+        self._log(item["id"], f"▶ {item['filename']}", "system")
+
+        backup_ok = True
+        if do_backup:
+            backups_root = self._leaf_backups_root
+            if backups_root is None:
+                backup_value = str(options.get("backups_dir") or "").strip()
+                backups_root = (
+                    Path(backup_value).expanduser() if backup_value else None
                 )
+            if backups_root is not None:
+                backup_stamp = self._leaf_backup_stamp or timestamp_slug()
+                backup_ok = self._backup_before_item(
+                    item, run_id, workdir, backups_root, backup_stamp
+                )
+
+        engine = str(options.get("engine") or "cli")
+        provider = self.registry.provider(engine) if self.registry else None
+        exec_item = item
+        exec_path = path
+        plan_error: str | None = None
+
+        provider_options = dict(options)
+        model = str(item.get("model") or "")
+        model_key = str(getattr(provider, "model_key", "") or "")
+        if model and model_key:
+            if len(model) > MAX_MODEL_LENGTH:
+                self._log(
+                    item["id"],
+                    f"Ignoring a model name longer than {MAX_MODEL_LENGTH} characters.",
+                    "error",
+                )
+            else:
+                provider_options[model_key] = model
+                with self._lock:
+                    previous_model = self._last_leaf_model
+                    self._last_leaf_model = model
+                if previous_model is not None and model != previous_model:
+                    self._log(item["id"], f"Model: {model}", "system")
+
+        workflow_error: str | None = None
+        workflow_note: str | None = None
+        is_child = item.get("parent_id") is not None
+        plan_dir = (
+            config.DATA_DIR / "substeps" / f"run-{run_id}" / "plans"
+            if is_child
+            else handoff_dir
+        )
+        write_plan = lambda text: self._write_plan_handoff(
+            plan_dir, item, text, queue_plan=not is_child
+        )
+        if backup_ok and not self._stop_event.is_set():
+            for workflow in self.registry.enabled_workflows(options):
+                try:
+                    wctx = WorkflowContext(
+                        run=self._run,
+                        item=item,
+                        path=exec_path,
+                        workdir=workdir,
+                        options=provider_options,
+                        stop_event=self._stop_event,
+                        provider=provider,
+                        log=lambda text, stream="system": self._log(item["id"], text, stream),
+                        execute_provider=lambda prompt_path, **kwargs: self._run_provider(
+                            provider,
+                            item,
+                            prompt_path,
+                            workdir,
+                            provider_options,
+                            plan_pass=True,
+                            **kwargs,
+                        ),
+                        write_plan_handoff=write_plan,
+                    )
+                    result = workflow.before_item(wctx, self.registry.workflow_config(workflow.id, options))
+                except Exception as exc:  # noqa: BLE001 - keep the queue alive
+                    workflow_error = f"{workflow.name} failed: {exc}"
+                    break
+                if not result:
+                    continue
+                if result.error:
+                    workflow_error = result.error
+                    break
+                if result.execute_path:
+                    exec_path = result.execute_path
+                    exec_item = {**item, "filename": exec_path.name}
+                if result.note:
+                    workflow_note = result.note
+            if workflow_error is not None:
+                self._log(item["id"], f"Workflow failed: {workflow_error}", "error")
+
+        if not backup_ok:
+            status, exit_code, note = (
+                "failed",
+                None,
+                "Backup failed; handoff was not run",
+            )
+        elif workflow_error is not None:
+            status, exit_code, note = (
+                "failed",
+                None,
+                f"Workflow failed: {workflow_error}",
+            )
+        elif self._stop_event.is_set():
+            status, exit_code, note = "cancelled", None, "Stopped by user"
+        else:
+            try:
+                result = self._run_provider(
+                    provider, exec_item, exec_path, workdir, provider_options
+                )
+                status, exit_code, note = result.status, result.exit_code, result.note
+            except Exception as exc:  # noqa: BLE001 - keep the queue alive
+                status, exit_code, note = (
+                    "failed",
+                    None,
+                    f"Runner error: {exc}",
+                )
+
+        if status == "success" and exec_path != path:
+            note = workflow_note or f"Plan → {exec_path.name}"
+
+        if self._stop_event.is_set():
+            status = "cancelled"
+            note = "Stopped by user"
+
+        with self._lock:
+            self._current_item_id = None
+        self._update_item(
+            item,
+            status=status,
+            exit_code=exit_code,
+            note=note,
+            finished_at=now_iso(),
+        )
+        if status == "success":
+            self._log(item["id"], f"✓ {item['filename']} completed", "system")
+        else:
+            self._log(
+                item["id"],
+                f"✕ {item['filename']} {note or status}",
+                "error" if status != "cancelled" else "system",
+            )
+        self._set_completed()
+        return status
 
     def _run_queue(
         self,
@@ -570,17 +1070,26 @@ class RunManager:
         provider = self.registry.provider(engine) if self.registry else None
         timeout = int(options.get("per_file_timeout", 1800) or 0)
         stop_on_failure = bool(options.get("stop_on_failure", True))
-        any_failed = False
-        stop_requested = False
         backup_stamp = timestamp_slug()
         backups_root: Path | None = None
         prune_protect: tuple[Path, ...] = ()
+        parents = [item for item in items if item.get("parent_id") is None]
+        children: dict[int, list[dict]] = {}
+        for item in items:
+            if item.get("parent_id") is not None:
+                children.setdefault(item["parent_id"], []).append(item)
+        groups = [
+            (parent, children.get(parent["id"]) or [parent])
+            for parent in parents
+        ]
+        any_failed = any(parent["status"] == "failed" for parent in parents)
+        stop_requested = False
 
         try:
             self._log(
                 None,
-                f"Run #{run_id} started · {len(items)} handoff"
-                f"{'s' if len(items) != 1 else ''} · {(provider.name if provider else ENGINE_LABELS.get(engine, engine))}",
+                f"Run #{run_id} started · {len(parents)} handoff"
+                f"{'s' if len(parents) != 1 else ''} · {(provider.name if provider else ENGINE_LABELS.get(engine, engine))}",
                 "system",
             )
 
@@ -604,6 +1113,9 @@ class RunManager:
             backup_enabled = bool(options.get("backup_before_run", True)) and bool(
                 backup_value
             )
+            backup_per_substep = bool(options.get("backup_per_substep", False))
+            self._leaf_backups_root = backups_root
+            self._leaf_backup_stamp = backup_stamp
             if backup_enabled and backups_root is not None:
                 prune_protect = (
                     backups_root / f"run-{run_id:06d}-{backup_stamp}",
@@ -621,152 +1133,107 @@ class RunManager:
                     "system",
                 )
 
-            for item in items:
-                if self._stop_event.is_set():
-                    stop_requested = True
-                    break
-
-                path = handoff_dir / item["filename"]
-                try:
-                    path.resolve().relative_to(handoff_dir.resolve())
-                except ValueError:
-                    self._mark_failed(item, "Invalid file path")
-                    any_failed = True
-                    if stop_on_failure:
-                        self._skip_remaining(items, item)
-                        break
+            for index, (parent, leaves) in enumerate(groups):
+                # A parent whose step expansion failed is already terminal.
+                if parent["status"] != "queued":
                     continue
-
-                if not path.is_file():
-                    self._mark_failed(item, "File not found")
-                    self._log(item["id"], f"File not found: {path}", "error")
-                    any_failed = True
-                    if stop_on_failure:
-                        self._skip_remaining(items, item)
-                        break
-                    continue
-
-                with self._lock:
-                    self._current_item_id = item["id"]
-                self._update_item(item, status="running", started_at=now_iso(), note=None)
-                self._log(item["id"], f"▶ {item['filename']}", "system")
-
-                backup_ok = True
-                if backup_enabled:
-                    backup_ok = self._backup_before_item(
-                        item, run_id, workdir, backups_root, backup_stamp
+                is_container = leaves[0] is not parent
+                if is_container:
+                    self._update_item(
+                        parent,
+                        status="running",
+                        started_at=now_iso(),
+                        note=None,
                     )
-
-                exec_item = item
-                exec_path = path
-                plan_error: str | None = None
-
-                workflow_error: str | None = None
-                workflow_note: str | None = None
-                if backup_ok and not self._stop_event.is_set():
-                    for workflow in self.registry.enabled_workflows(options):
-                        try:
-                            wctx = WorkflowContext(
-                                run=self._run,
-                                item=item,
-                                path=exec_path,
-                                workdir=workdir,
-                                options=options,
-                                stop_event=self._stop_event,
-                                provider=provider,
-                                log=lambda text, stream="system": self._log(item["id"], text, stream),
-                                execute_provider=lambda prompt_path, **kwargs: self._run_provider(
-                                    provider,
-                                    item,
-                                    prompt_path,
-                                    workdir,
-                                    options,
-                                    plan_pass=True,
-                                    **kwargs,
-                                ),
-                                write_plan_handoff=lambda text: self._write_plan_handoff(handoff_dir, item, text),
-                            )
-                            result = workflow.before_item(wctx, self.registry.workflow_config(workflow.id, options))
-                        except Exception as exc:  # noqa: BLE001 - keep the queue alive
-                            workflow_error = f"{workflow.name} failed: {exc}"
-                            break
-                        if not result:
-                            continue
-                        if result.error:
-                            workflow_error = result.error
-                            break
-                        if result.execute_path:
-                            exec_path = result.execute_path
-                            exec_item = {**item, "filename": exec_path.name}
-                        if result.note:
-                            workflow_note = result.note
-                    if workflow_error is not None:
-                        self._log(item["id"], f"Workflow failed: {workflow_error}", "error")
-
-                if not backup_ok:
-                    status, exit_code, note = (
-                        "failed",
-                        None,
-                        "Backup failed; handoff was not run",
-                    )
-                elif workflow_error is not None:
-                    status, exit_code, note = (
-                        "failed",
-                        None,
-                        f"Workflow failed: {workflow_error}",
-                    )
-                elif self._stop_event.is_set():
-                    status, exit_code, note = "cancelled", None, "Stopped by user"
-                    stop_requested = True
-                else:
-                    try:
-                        result = self._run_provider(provider, exec_item, exec_path, workdir, options)
-                        status, exit_code, note = result.status, result.exit_code, result.note
-                    except Exception as exc:  # noqa: BLE001 - keep the queue alive
-                        status, exit_code, note = (
-                            "failed",
-                            None,
-                            f"Runner error: {exc}",
-                        )
-
-                if status == "success" and exec_path != path:
-                    note = workflow_note or f"Plan → {exec_path.name}"
-
-                if self._stop_event.is_set():
-                    status = "cancelled"
-                    note = "Stopped by user"
-                    stop_requested = True
-
-                with self._lock:
-                    self._current_item_id = None
-                self._update_item(
-                    item,
-                    status=status,
-                    exit_code=exit_code,
-                    note=note,
-                    finished_at=now_iso(),
-                )
-                if status == "success":
-                    self._log(item["id"], f"✓ {item['filename']} completed", "system")
-                else:
                     self._log(
-                        item["id"],
-                        f"✕ {item['filename']} {note or status}",
-                        "error" if status != "cancelled" else "system",
+                        parent["id"],
+                        f"▶ {parent['filename']} · {len(leaves)} steps",
+                        "system",
                     )
-                self._set_completed()
 
-                if status == "cancelled":
+                failed_steps = 0
+                cancelled = False
+                backup_failed = False
+
+                # With per-substep backups off, snapshot once for the whole
+                # parent (labelled with the file, not its first child).
+                if backup_enabled and is_container and not backup_per_substep:
+                    if backups_root is not None and not self._backup_before_item(
+                        parent, run_id, workdir, backups_root, backup_stamp
+                    ):
+                        backup_failed = True
+                        backup_note = "Backup failed; handoff was not run"
+                        self._log(parent["id"], backup_note, "error")
+                        self._skip_leaves(leaves, backup_note)
+
+                if not backup_failed:
+                    for leaf_index, leaf in enumerate(leaves):
+                        status = self._execute_leaf(
+                            leaf,
+                            handoff_dir,
+                            workdir,
+                            options,
+                            run_id,
+                            do_backup=backup_enabled
+                            and (not is_container or backup_per_substep),
+                        )
+                        remaining = leaves[leaf_index + 1:]
+                        if status == "failed":
+                            failed_steps += 1
+                            self._skip_leaves(remaining, "Skipped after failure")
+                            break
+                        if status == "cancelled":
+                            cancelled = True
+                            self._skip_leaves(remaining, "Run cancelled")
+                            break
+
+                if is_container:
+                    if cancelled or self._stop_event.is_set():
+                        parent_status = "cancelled"
+                        parent_note = "Stopped by user"
+                    elif backup_failed:
+                        parent_status = "failed"
+                        parent_note = "Backup failed; handoff was not run"
+                    elif failed_steps:
+                        parent_status = "failed"
+                        parent_note = (
+                            f"{failed_steps} of {len(leaves)} steps failed"
+                        )
+                    else:
+                        parent_status = "success"
+                        parent_note = f"{len(leaves)} steps completed"
+                    self._update_item(
+                        parent,
+                        status=parent_status,
+                        note=parent_note,
+                        finished_at=now_iso(),
+                    )
+                    self._set_completed()
+
+                if cancelled or self._stop_event.is_set():
+                    stop_requested = True
+                    self._skip_groups(groups[index + 1:], "Run cancelled")
                     break
-                if status == "failed":
+                if backup_failed or failed_steps:
                     any_failed = True
                     if stop_on_failure:
-                        self._skip_remaining(items, item)
+                        self._skip_groups(
+                            groups[index + 1:], "Skipped after failure"
+                        )
                         break
 
         except Exception as exc:  # noqa: BLE001 - never leave a run hanging
             any_failed = True
-            self._log(None, f"Runner error: {exc}", "error")
+            note = f"Runner error: {exc}"
+            self._log(None, note, "error")
+            for item in items:
+                if item["status"] == "running":
+                    self._update_item(
+                        item,
+                        status="failed",
+                        note=note,
+                        finished_at=now_iso(),
+                    )
         finally:
             run_snapshot = None
             try:
@@ -778,6 +1245,7 @@ class RunManager:
                             note="Run cancelled" if stop_requested else "Not reached",
                             finished_at=now_iso(),
                         )
+                self._set_completed()
                 with self._lock:
                     if self._run and self._state in {"running", "stopping"}:
                         if stop_requested:
@@ -788,7 +1256,6 @@ class RunManager:
                             final_status = "success"
                         self._run["status"] = final_status
                         self._run["finished_at"] = now_iso()
-                        self._run["completed_items"] = self._run["total_items"]
                         self._current_item_id = None
                         self._state = "idle"
                         run_snapshot = copy.deepcopy(self._run)
@@ -803,7 +1270,12 @@ class RunManager:
                             run_snapshot["finished_at"] if run_snapshot else now_iso()
                         ),
                         completed_items=(
-                            self._run["completed_items"] if self._run else 0
+                            run_snapshot["completed_items"] if run_snapshot else 0
+                        ),
+                        completed_steps=(
+                            run_snapshot.get("completed_steps", 0)
+                            if run_snapshot
+                            else 0
                         ),
                     )
                 except Exception:
@@ -820,6 +1292,11 @@ class RunManager:
                 try:
                     self._flush_logs()
                 finally:
+                    # Prompt files are scratch data for this run only.
+                    shutil.rmtree(
+                        config.DATA_DIR / "substeps" / f"run-{run_id}",
+                        ignore_errors=True,
+                    )
                     self._broadcast("status", self._status_payload())
                     if run_snapshot:
                         self._broadcast("run", {"run": run_snapshot})
@@ -894,7 +1371,12 @@ class RunManager:
         stamp: str,
     ) -> bool:
         position = int(item.get("position", 0)) + 1
-        label = f"run-{run_id:06d}-{stamp}/{position:02d}-{_slug(item['filename'])}"
+        step = int(item.get("step_index") or 0)
+        step_part = f"{step:02d}-" if step else ""
+        label = (
+            f"run-{run_id:06d}-{stamp}/"
+            f"{position:02d}-{step_part}{_slug(item['filename'])}"
+        )
         self._log(
             item["id"],
             f"Backing up before {item['filename']}…",
@@ -929,8 +1411,14 @@ class RunManager:
         return True
 
     def _write_plan_handoff(
-        self, handoff_dir: Path, item: dict, plan_text: str
+        self,
+        handoff_dir: Path,
+        item: dict,
+        plan_text: str,
+        *,
+        queue_plan: bool = True,
     ) -> Path:
+        handoff_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
         filename = f"plan-{timestamp}-{_slug(item['filename'])}.md"
         path = _unique_path(handoff_dir, filename)
@@ -942,12 +1430,14 @@ class RunManager:
         )
         path.write_text(header + plan_text.rstrip() + "\n", encoding="utf-8")
         # Make it available for review/reruns without letting the next queue
-        # run pick it up automatically and do the work twice.
-        try:
-            self._store.sync_queue(handoff_dir)
-            self._store.set_enabled(path.name, False)
-        except Exception:  # noqa: BLE001 - the file is still usable on disk
-            pass
+        # run pick it up automatically and do the work twice. Child plans are
+        # scratch files under data/substeps and never enter the queue.
+        if queue_plan:
+            try:
+                self._store.sync_queue(handoff_dir)
+                self._store.set_enabled(path.name, False)
+            except Exception:  # noqa: BLE001 - the file is still usable on disk
+                pass
         return path
 
     def _execute_process(
@@ -971,8 +1461,16 @@ class RunManager:
             "HANDOFF_DIR": str(file_path.parent),
             "HANDOFF_RUN_ID": str(self._run["id"] if self._run else ""),
             "HANDOFF_ITEM_ID": str(item["id"]),
+            "HANDOFF_MODEL": str(item.get("model") or ""),
+            "HANDOFF_STEP_KEY": str(item.get("step_key") or ""),
             "PYTHONUNBUFFERED": "1",
         }
+        if item.get("parent_id") is not None:
+            env["HANDOFF_PARENT_FILE"] = str(
+                Path(str(options.get("handoff_dir") or "")) / item["filename"]
+            )
+            env["HANDOFF_STEP_INDEX"] = str(item.get("step_index") or 0)
+            env["HANDOFF_STEP_TITLE"] = str(item.get("title") or "")
 
         use_pty = (
             engine == "opencode"
@@ -1138,13 +1636,26 @@ class RunManager:
         )
         self._set_completed()
 
-    def _skip_remaining(self, items: list[dict], current: dict) -> None:
-        for item in items:
-            if item["position"] > current["position"] and item["status"] == "queued":
+    def _skip_leaves(self, leaves: list[dict], note: str) -> None:
+        for leaf in leaves:
+            if leaf["status"] == "queued":
                 self._update_item(
-                    item,
+                    leaf,
                     status="skipped",
-                    note="Skipped after failure",
+                    note=note,
+                    finished_at=now_iso(),
+                )
+        self._set_completed()
+
+    def _skip_groups(self, groups: list[tuple[dict, list[dict]]], note: str) -> None:
+        for parent, leaves in groups:
+            is_container = leaves[0] is not parent
+            self._skip_leaves(leaves, note)
+            if is_container and parent["status"] == "queued":
+                self._update_item(
+                    parent,
+                    status="skipped",
+                    note=note,
                     finished_at=now_iso(),
                 )
         self._set_completed()

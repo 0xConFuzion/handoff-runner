@@ -10,13 +10,26 @@ class CliProvider(BaseProvider):
     name = "Custom CLI"
     version = "1.0.0"
     description = "Run any shell command template with shell-quoted handoff placeholders."
+    model_key = "cli_model"
     config_schema = [
         {
             "key": "command_template",
             "label": "Command template",
             "type": "textarea",
-            "placeholders": ["{file}", "{filename}", "{content}", "{dir}", "{workdir}"],
-        }
+            "placeholders": [
+                "{file}",
+                "{filename}",
+                "{content}",
+                "{dir}",
+                "{workdir}",
+                "{model}",
+            ],
+        },
+        {
+            "key": "cli_model",
+            "label": "Model (optional)",
+            "type": "text",
+        },
     ]
 
     def validate(self, options: dict) -> None:
@@ -32,6 +45,7 @@ class CliProvider(BaseProvider):
                 str(ctx.options.get("command_template") or ""),
                 ctx.path,
                 ctx.workdir,
+                str(ctx.options.get("cli_model") or ""),
             )
         except Exception as exc:  # noqa: BLE001
             ctx.log(f"Could not prepare command: {exc}", "error")

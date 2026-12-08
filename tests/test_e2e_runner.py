@@ -93,6 +93,46 @@ def test_stop_cancels_slow_run(e2e_page):
     assert items["b.md"]["note"] == "Run cancelled"
 
 
+def test_retry_failed_step_reruns_only_that_step(e2e_page):
+    page = e2e_page.page
+    app = e2e_page.app
+    # Each step counts its own attempts: step 1 fails once, then succeeds.
+    _seed_cli(
+        app,
+        "f={workdir}/attempt-$HANDOFF_STEP_INDEX; "
+        "n=$(cat $f 2>/dev/null || echo 0); n=$((n+1)); echo $n > $f; "
+        "echo step-$HANDOFF_STEP_INDEX-attempt-$n; test $n -ge 2",
+    )
+    (e2e_page.handoffs / "steps.md").write_text(
+        "# Plan\n\n- [ ] First step\n- [ ] Second step\n", encoding="utf-8"
+    )
+    app.store.sync_queue(e2e_page.handoffs)
+    app.store.set_queue_mode("steps.md", "steps")
+
+    page.goto(e2e_page.base)
+    page.wait_for_selector('.queue-item[data-filename="steps.md"]', state="visible")
+    page.click("#globalRunBtn")
+
+    page.wait_for_selector("#runPill.is-failed", timeout=30_000)
+    wait_for_terminal(page, "step-1-attempt-1")
+    retry_btn = page.locator("#runnerRetryBtn")
+    assert retry_btn.is_enabled()
+    # Only the failed child is counted, not the parent container.
+    assert "(1)" in retry_btn.inner_text()
+
+    retry_btn.click()
+    page.wait_for_selector("#runPill.is-success", timeout=30_000)
+    wait_for_terminal(page, "step-1-attempt-2")
+    assert "step-2" not in page.locator("#terminal").inner_text()
+
+    newest = app.store.list_runs()[0]
+    items = app.store.get_run(newest["id"], include_logs=False)["items"]
+    children = [item for item in items if item["parent_id"] is not None]
+    assert len(children) == 1
+    assert children[0]["step_index"] == 1
+    assert children[0]["status"] == "success"
+
+
 def test_retry_failed_succeeds_on_second_attempt(e2e_page):
     page = e2e_page.page
     app = e2e_page.app

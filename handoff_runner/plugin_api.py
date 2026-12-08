@@ -232,6 +232,7 @@ class BaseProvider:
     name = "Base"
     version = "1.0.0"
     description = ""
+    model_key = ""
     config_schema: list[dict[str, Any]] = []
     config_actions: list[dict[str, Any]] = []
 

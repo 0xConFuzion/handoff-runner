@@ -12,6 +12,7 @@ class LocalApiProvider(BaseProvider):
     name = "Local API"
     version = "1.0.0"
     description = "Use an existing OpenAI-compatible server such as LM Studio, Ollama, or vLLM."
+    model_key = "api_model"
     config_schema = [
         {"key": "api_base_url", "label": "Base URL", "type": "text"},
         {"key": "api_model", "label": "Model", "type": "text"},

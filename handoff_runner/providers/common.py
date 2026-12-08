@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import Callable
 
 
-COMMAND_PATTERN = re.compile(r"\{(file|filename|content|dir|workdir)\}")
+COMMAND_PATTERN = re.compile(r"\{(file|filename|content|dir|workdir|model)\}")
 
 
-def build_command(template: str, file_path: Path, workdir: Path) -> str:
+def build_command(
+    template: str, file_path: Path, workdir: Path, model: str = ""
+) -> str:
     """Substitute shell-safe placeholders in a custom command template."""
     content = file_path.read_text(encoding="utf-8", errors="replace")
     mapping = {
@@ -20,6 +22,7 @@ def build_command(template: str, file_path: Path, workdir: Path) -> str:
         "content": content,
         "dir": str(file_path.parent),
         "workdir": str(workdir),
+        "model": model,
     }
     return COMMAND_PATTERN.sub(lambda match: shlex.quote(mapping[match.group(1)]), template)
 

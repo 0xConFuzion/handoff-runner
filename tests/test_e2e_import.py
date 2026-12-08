@@ -90,3 +90,45 @@ def test_import_preview_adds_selected_tasks(app_server):
         assert (handoffs / "plan-02-Second-imported-task.md").is_file()
         assert console_errors == []
         browser.close()
+
+
+def test_import_selected_tasks_as_one_substep_handoff(app_server):
+    base_url, handoffs = app_server
+    source = """# Bundle
+
+- [ ] First bundled task
+  Details for the first bundled task.
+- [ ] Second bundled task
+  Details for the second bundled task.
+- [ ] Third bundled task
+  Details for the third bundled task.
+"""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        console_errors = []
+        page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+        page.goto(base_url, wait_until="networkidle")
+        before = page.locator(".queue-item").count()
+
+        page.locator("#importTasksBtn").click()
+        page.locator("#importContent").fill(source)
+        page.locator("#importSourceName").fill("bundle.md")
+        page.locator("#importPreviewBtn").click()
+        page.locator(".import-task").first.wait_for(state="visible")
+        assert page.locator(".import-task").count() == 3
+        assert "Add as sub-steps (3)" in page.locator("#importAddSubsteps").inner_text()
+
+        page.locator("#importAddSubsteps").click()
+        row = page.locator('.queue-item[data-filename="bundle-steps.md"]')
+        row.wait_for(state="visible")
+        assert page.locator(".queue-item").count() == before + 1
+        assert row.locator(".badge.is-steps").text_content().strip() == "Steps"
+
+        row.locator('[data-act="steps-preview"]').click()
+        page.locator(".queue-steps .queue-step").first.wait_for(state="visible")
+        assert page.locator(".queue-steps .queue-step").count() == 3
+
+        assert (handoffs / "bundle-steps.md").is_file()
+        assert console_errors == []
+        browser.close()

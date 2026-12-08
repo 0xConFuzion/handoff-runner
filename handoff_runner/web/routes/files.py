@@ -1,11 +1,11 @@
 """Handoff file create, update, delete, and preview routes."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
-from handoff_runner import sandbox
+from handoff_runner import sandbox, task_import
 from handoff_runner.file_names import sanitize_filename, write_text_unique
-from handoff_runner.web import helpers
+from handoff_runner.web import deps, helpers
 
 bp = Blueprint("files", __name__)
 
@@ -97,3 +97,40 @@ def api_file_content(filename: str):
     except OSError as exc:
         return helpers.error(f"Could not read the file: {exc}")
     return jsonify({"filename": filename, "content": content})
+
+
+@bp.get("/api/files/<path:filename>/steps")
+def api_file_steps(filename: str):
+    """Preview the sub-steps of one handoff file. Read-only: nothing is written."""
+    directory = helpers.resolve_dir(helpers.raw_settings()["handoff_dir"])
+    try:
+        path = sandbox.ensure_inside(
+            sandbox.safe_join(directory, filename),
+            directory,
+            label="Handoff",
+        )
+    except sandbox.AccessError:
+        return helpers.error("Invalid filename.")
+    if not path.is_file():
+        return helpers.error("File not found.", 404)
+    try:
+        if path.stat().st_size > task_import.MAX_SOURCE_BYTES:
+            return helpers.error("File is too large to preview.")
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return helpers.error(f"Could not read the file: {exc}")
+    importer = deps.registry.importer("markdown-tasks")
+    if importer is None:
+        return helpers.error("The Markdown Tasks importer is not available.", 409)
+    config = deps.registry.config_for("markdown-tasks", helpers.raw_settings())
+    try:
+        mode = task_import.validate_mode(request.args.get("mode"))
+        source = task_import.source_from_text(text, path.name)
+        result = task_import.preview(importer, config, source, mode=mode)
+    except task_import.TaskImportError as exc:
+        return helpers.error(str(exc), exc.status)
+    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+        current_app.logger.exception("Step preview failed")
+        return helpers.error("The step preview failed. Check the server log.", 500)
+    result["filename"] = path.name
+    return jsonify(result)

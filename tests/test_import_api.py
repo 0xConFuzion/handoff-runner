@@ -11,6 +11,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+from handoff_runner import task_import
+from handoff_runner.plugin_api import ParsedTask
+
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
@@ -272,3 +275,161 @@ def test_fetch_endpoint_allows_private_urls_when_configured(client):
     data = response.get_json()
     assert data["source_name"] == "plan.md"
     assert data["content"] == body.decode()
+
+
+# -- add selected tasks as one combined handoff ------------------------------
+def _preview_substeps(test_client, content, source_name="plan.md"):
+    return test_client.post(
+        "/api/importers/markdown-tasks/preview",
+        json={"content": content, "source_name": source_name},
+    ).get_json()
+
+
+def test_add_substeps_writes_one_file_and_marks_the_queue(client):
+    test_client, app_module, tmp_path = client
+    content = (
+        "# Plan\n\n"
+        "- [ ] First task\n  Do first.\n"
+        "- [ ] Second task\n"
+        "- [ ] Third task\n"
+    )
+    preview = _preview_substeps(test_client, content)
+    response = test_client.post(
+        "/api/importers/markdown-tasks/add-substeps",
+        json={
+            "content": content,
+            "source_name": "plan.md",
+            "source_hash": preview["source"]["hash"],
+            "preview_hash": preview["preview_hash"],
+            "indexes": [0, 1, 2],
+            "mode": "auto",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["added"] == [{"filename": "plan-steps.md", "tasks": 3}]
+    assert [item["filename"] for item in data["files"]] == ["plan-steps.md"]
+
+    handoffs = tmp_path / "handoffs"
+    written = list(handoffs.glob("*.md"))
+    assert [path.name for path in written] == ["plan-steps.md"]
+    entry = app_module.store.get_queue_entry("plan-steps.md")
+    assert entry["mode"] == "steps"
+    assert entry["steps_importer"] == "markdown-tasks"
+    assert entry["steps_mode"] == "checkbox"
+
+    importer = app_module.registry.importer("markdown-tasks")
+    source = task_import.source_from_text(
+        written[0].read_text(encoding="utf-8"), written[0].name
+    )
+    tasks, _warnings = task_import.parse_tasks(importer, {}, source, "checkbox")
+    assert [task.title for task in tasks] == [
+        "First task",
+        "Second task",
+        "Third task",
+    ]
+
+
+def test_add_substeps_rejects_stale_preview_without_writing(client):
+    test_client, app_module, tmp_path = client
+    content = "- [ ] Task\n"
+    preview = _preview_substeps(test_client, content)
+    response = test_client.post(
+        "/api/importers/markdown-tasks/add-substeps",
+        json={
+            "content": content,
+            "source_hash": preview["source"]["hash"],
+            "preview_hash": "0" * 64,
+            "indexes": [0],
+        },
+    )
+
+    assert response.status_code == 409
+    assert not list((tmp_path / "handoffs").glob("*.md"))
+    assert app_module.store.get_queue() == []
+
+
+def test_add_substeps_rejects_non_markdown_importer(client):
+    test_client, app_module, tmp_path = client
+
+    class OtherImporter:
+        id = "other-tasks"
+        name = "Other Tasks"
+        version = "1.0.0"
+
+        def validate(self, options):
+            return None
+
+        def parse(self, text, *, filename, options):
+            return [
+                ParsedTask(
+                    index=0,
+                    title="One",
+                    body="",
+                    start_line=1,
+                    end_line=1,
+                    kind="checkbox",
+                    completed=False,
+                    section="",
+                )
+            ]
+
+    app_module.registry.importers["other-tasks"] = OtherImporter()
+    app_module.registry.descriptors.append(
+        {
+            "id": "other-tasks",
+            "name": "Other Tasks",
+            "version": "1.0.0",
+            "kind": "importer",
+            "healthy": True,
+            "config_schema": [],
+        }
+    )
+    app_module.store.set_settings({"plugin.other-tasks.enabled": "1"})
+
+    content = "- [ ] One\n"
+    preview = test_client.post(
+        "/api/importers/other-tasks/preview",
+        json={"content": content},
+    ).get_json()
+    response = test_client.post(
+        "/api/importers/other-tasks/add-substeps",
+        json={
+            "content": content,
+            "source_hash": preview["source"]["hash"],
+            "preview_hash": preview["preview_hash"],
+            "indexes": [0],
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Markdown Tasks" in response.get_json()["error"]
+    assert not list((tmp_path / "handoffs").glob("*.md"))
+
+
+def test_add_substeps_removes_the_file_when_the_queue_update_fails(
+    client, monkeypatch
+):
+    test_client, app_module, tmp_path = client
+    content = "- [ ] Task\n"
+    preview = _preview_substeps(test_client, content)
+
+    def fail_update(*args, **kwargs):
+        raise RuntimeError("queue write failed")
+
+    monkeypatch.setattr(app_module.store, "set_queue_mode", fail_update)
+    response = test_client.post(
+        "/api/importers/markdown-tasks/add-substeps",
+        json={
+            "content": content,
+            "source_hash": preview["source"]["hash"],
+            "preview_hash": preview["preview_hash"],
+            "indexes": [0],
+        },
+    )
+
+    assert response.status_code == 500
+    assert response.is_json
+    assert not list((tmp_path / "handoffs").glob("*.md"))
+    assert app_module.store.get_queue() == []

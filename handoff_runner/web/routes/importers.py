@@ -141,6 +141,60 @@ def api_importer_add(plugin_id: str):
     return jsonify({"added": added, "files": files})
 
 
+@bp.post("/api/importers/<plugin_id>/add-substeps")
+def api_importer_add_substeps(plugin_id: str):
+    importer, problem = _enabled_importer(plugin_id)
+    if problem:
+        return problem
+    try:
+        data = _importer_json()
+        config = _importer_config(plugin_id)
+        include_completed = _optional_bool(
+            data,
+            "include_completed",
+            task_import.truthy(config.get("include_completed")),
+        )
+        mode = task_import.validate_mode(data.get("mode"))
+        source_hash = data.get("source_hash")
+        preview_hash = data.get("preview_hash")
+        if source_hash is not None and not isinstance(source_hash, str):
+            raise task_import.TaskImportError("source_hash must be text.")
+        if preview_hash is not None and not isinstance(preview_hash, str):
+            raise task_import.TaskImportError("preview_hash must be text.")
+        source = task_import.source_from_payload(data)
+        added = task_import.add_substeps(
+            importer,
+            config,
+            deps.store,
+            helpers.resolve_dir(helpers.raw_settings()["handoff_dir"]),
+            source,
+            indexes=data.get("indexes") or [],
+            source_hash=source_hash or "",
+            preview_hash=preview_hash or "",
+            mode=mode,
+            include_completed=include_completed,
+        )
+    except task_import.TaskImportError as exc:
+        return helpers.error(str(exc), exc.status)
+    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+        current_app.logger.exception("Importer add-substeps failed")
+        return helpers.error(
+            "The combined import failed. Check the server log.", 500
+        )
+    try:
+        files = helpers.queue_payload()
+    except Exception:  # noqa: BLE001 - files are committed; do not imply they are not
+        current_app.logger.exception("Queue refresh after import failed")
+        return jsonify(
+            {
+                "added": [added],
+                "files": None,
+                "warning": "The handoff was added, but the queue could not be refreshed.",
+            }
+        )
+    return jsonify({"added": [added], "files": files})
+
+
 @bp.post("/api/importers/<plugin_id>/fetch")
 def api_importer_fetch(plugin_id: str):
     importer, problem = _enabled_importer(plugin_id)

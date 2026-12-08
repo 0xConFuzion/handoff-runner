@@ -105,13 +105,48 @@ and existing llama.cpp servers.
 | Per-file timeout | Seconds before a stuck process is killed; `0` disables |
 | Stop on failure | Stop the queue after a failed item |
 | Plan first, then code | Run a read-only planning pass first |
-| Max tool steps | Local engines: tool-call steps per handoff (1–200, default 25) |
+| Max tool steps | Local engines: tool-call steps per handoff (0 = unlimited, default 25) |
 | Tool approval | Local engines: `auto_safe` (default), `always`, or `never` |
 | Back up before each handoff | Snapshot the workdir before every item |
-| Confine agents to the working directory | Use bubblewrap |
+| Back up before each sub-step | `backup_per_substep` (default on): also snapshot before every task in a steps handoff |
+| Per-step model overrides | `enable_step_models` (default off): let a handoff and its sub-steps choose a different model |
+| Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions || Confine agents to the working directory | Use bubblewrap |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
+
+### Per-step models
+
+**Per-step model overrides** shows a model field on a handoff row and on each
+previewed sub-step. A blank field means "use the model from Settings"; an
+override applies only to that handoff or task and is saved in the queue.
+
+- Overrides are available for engines that expose a model setting (OpenCode Go,
+  Custom CLI, Local API, and Local llama.cpp). Other engines hide the fields.
+- Turning the setting off hides the fields but keeps stored overrides; they are
+  ignored while it is off.
+- Task overrides are keyed to a fingerprint of the task's title and body, so
+  editing that task detaches its old override instead of applying it to a
+  different task.
+- **Suggest models from every engine** only changes the dropdown suggestions. It
+  includes OpenCode, Local API, and llama.cpp model ids so you can pre-configure
+  a file for another engine. Each override remembers the engine its model came
+  from; an override saved for a different engine is ignored (with a log line)
+  instead of being handed to the running engine. A step shows an
+  `ignored · <engine>` badge in that case.
+- Model names are limited to 200 characters.
+
+### Sub-step backups
+
+**Back up before each sub-step** controls backup granularity for a handoff in
+**Steps** mode:
+
+- On (default) - a fresh snapshot before every task, with the step number in
+  the archive name (for example `01-02-plan.zip`).
+- Off - one snapshot before the handoff's first step.
+
+Single-file handoffs always snapshot once. The master **Back up before each
+handoff** switch still disables all backups.
 
 ### Local tool loop
 

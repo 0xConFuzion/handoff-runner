@@ -134,6 +134,7 @@ def default_settings() -> dict[str, str]:
         "engine": engine,
         # Custom CLI engine
         "command_template": template,
+        "cli_model": "",
         # OpenCode engine
         "opencode_binary": installed.get("opencode", {}).get("path", "opencode"),
         "opencode_model": "",
@@ -171,8 +172,11 @@ def default_settings() -> dict[str, str]:
         "per_file_timeout": "1800",
         "stop_on_failure": "1",
         "backup_before_run": "1",
+        "backup_per_substep": "1",
         "sandbox_runs": "1",
         "plan_then_code": "0",
+        "enable_step_models": "0",
+        "step_models_all_engines": "0",
         "history_retention_runs": "0",
         "backup_retention_mode": "keep_all",
         "max_backups": "0",

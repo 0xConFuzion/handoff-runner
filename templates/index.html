@@ -160,6 +160,9 @@
         </div>
         <div class="page-head-actions">
           <button class="btn btn-small btn-secondary" id="runnerRetryBtn" data-icon="refresh" type="button" disabled>Retry failed</button>
+          <label class="mini-check" title="Retry the whole handoff instead of only the failed steps">
+            <input type="checkbox" id="retryWholeHandoff"><span>Whole handoff</span>
+          </label>
           <button class="btn btn-small btn-secondary" id="runnerHistoryBtn" data-icon="history" type="button">Open history</button>
         </div>
       </div>
@@ -393,7 +396,11 @@
                 <textarea name="command_template" rows="3" spellcheck="false"></textarea>
               </label>
               <div class="chips" id="cliPresets"></div>
-              <p class="hint">Placeholders: <code>{file}</code> <code>{filename}</code> <code>{content}</code> <code>{dir}</code> <code>{workdir}</code>. Values are shell-quoted for you.</p>
+              <label class="field">
+                <span>Model <em>optional</em></span>
+                <input name="cli_model" spellcheck="false" placeholder="Model name passed to {model} and HANDOFF_MODEL">
+              </label>
+              <p class="hint">Placeholders: <code>{file}</code> <code>{filename}</code> <code>{content}</code> <code>{dir}</code> <code>{workdir}</code> <code>{model}</code>. Values are shell-quoted for you.</p>
               <div class="inline-actions">
                 <button class="btn btn-secondary btn-small" id="cliPreviewBtn" type="button">Preview command</button>
               </div>
@@ -575,6 +582,22 @@
             <label class="switch"><input type="checkbox" name="plan_then_code" aria-label="Plan first, then code"><span></span></label>
           </div>
 
+          <div class="switch-row">
+            <div>
+              <strong>Per-step model overrides</strong>
+              <p class="muted">Choose a different model for the handoff and for individual sub-steps.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="enable_step_models" aria-label="Per-step model overrides"><span></span></label>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Suggest models from every engine</strong>
+              <p class="muted">Include OpenCode, Local API, and llama.cpp models in the override suggestions.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="step_models_all_engines" aria-label="Suggest models from every engine"><span></span></label>
+          </div>
+
           <div class="field-grid two">
             <label class="field">
               <span>Max tool steps <em>local engines</em></span>
@@ -622,6 +645,14 @@
               <p class="muted">Copy the working directory to <code>data/backups/</code> before every handoff, so you can roll back to the step that broke.</p>
             </div>
             <label class="switch"><input type="checkbox" name="backup_before_run" aria-label="Back up before each handoff"><span></span></label>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Back up before each sub-step</strong>
+              <p class="muted">Take a fresh snapshot before every task inside a handoff, not just once per handoff.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="backup_per_substep" aria-label="Back up before each sub-step"><span></span></label>
           </div>
 
           <div class="switch-row">
