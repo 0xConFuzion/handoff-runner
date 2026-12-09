@@ -9,7 +9,11 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from handoff_runner import sandbox
-from handoff_runner.runner import RunnerError, select_retry_items
+from handoff_runner.runner import (
+    RunnerConflict,
+    RunnerError,
+    select_retry_items,
+)
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("runs", __name__)
@@ -62,14 +66,12 @@ def api_run_start():
     if missing:
         return helpers.error(f"Handoff file not found: {', '.join(missing[:3])}")
 
-    if not deps.restore_lock.acquire(blocking=False):
-        return helpers.error("A backup restore is in progress.", 409)
     try:
+        # manager.start holds the workdir operation gate, so a backup
+        # restore in progress is rejected here with a 409 as before.
         snapshot = deps.manager.start(names, helpers.run_options())
     except RunnerError as exc:
         return helpers.error(str(exc), 409)
-    finally:
-        deps.restore_lock.release()
     return jsonify(snapshot), 202
 
 
@@ -105,11 +107,16 @@ def api_run_retry():
         return helpers.error("No failed items to retry.")
 
     try:
+        # A restore (or a run that slipped in after the is_running check
+        # above) now conflicts through the operation gate inside
+        # manager.start instead of starting during archive extraction.
         snapshot = deps.manager.start(
             filenames,
             helpers.run_options(),
             only_steps=only_steps or None,
         )
+    except RunnerConflict as exc:
+        return helpers.error(str(exc), 409)
     except RunnerError as exc:
         return helpers.error(str(exc))
     return jsonify(snapshot), 202

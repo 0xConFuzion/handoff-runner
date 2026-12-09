@@ -21,6 +21,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,10 @@ ENGINE_LABELS = {
 
 class RunnerError(RuntimeError):
     """Raised when a run cannot be started or configured."""
+
+
+class RunnerConflict(RunnerError):
+    """A run or backup restore already holds the workdir operation gate."""
 
 
 def select_retry_items(
@@ -242,6 +247,12 @@ class RunManager:
         self._store = store
         self.registry = registry
         self._lock = threading.RLock()
+        # One shared, non-blocking gate for every operation that starts a run
+        # (initial start, HTTP retry, service retry) or extracts into the
+        # workdir (backup restore).  Holding it inside the manager, not in
+        # individual routes, means no future caller can bypass it.
+        self._op_gate = threading.Lock()
+        self._op_holder: str | None = None  # "start" | "restore", under _lock
         self._subscribers: set[queue.Queue] = set()
         self._secrets: tuple[str, ...] = ()
         self._logs: deque[dict] = deque(maxlen=5000)
@@ -362,6 +373,49 @@ class RunManager:
         with self._lock:
             return self._state in {"running", "stopping"}
 
+    # -- workdir operation gate --------------------------------------------
+    def _acquire_operation(self, holder: str, running_message: str) -> None:
+        """Take the operation gate non-blocking, or raise RunnerConflict.
+
+        ``running_message`` is the conflict message for the caller when a run
+        start already holds the gate; a holder of ``"restore"`` always gets
+        the restore-specific message.
+        """
+        if not self._op_gate.acquire(blocking=False):
+            with self._lock:
+                current = self._op_holder
+            if current == "restore":
+                raise RunnerConflict("A backup restore is in progress.")
+            raise RunnerConflict(running_message)
+        with self._lock:
+            self._op_holder = holder
+
+    def _release_operation(self) -> None:
+        with self._lock:
+            self._op_holder = None
+        self._op_gate.release()
+
+    @contextmanager
+    def restore_gate(self):
+        """Hold the operation gate for the duration of a backup restore.
+
+        ``is_running`` is rechecked *under* the gate: a run that becomes
+        active after the caller's own earlier check can no longer slip in
+        between that check and the archive extraction.
+        """
+        self._acquire_operation(
+            "restore", "Stop the active run before restoring a backup."
+        )
+        try:
+            if self.is_running:
+                raise RunnerConflict(
+                    "Stop the active run before restoring a backup."
+                )
+            yield
+        finally:
+            self._release_operation()
+
+    # -- run lifecycle ------------------------------------------------------
     def start(
         self,
         filenames: list[str],
@@ -369,9 +423,24 @@ class RunManager:
         *,
         only_steps: dict[str, dict[str, str]] | None = None,
     ) -> dict:
+        """Start a run. The only public run-start path, and therefore the
+        single place the workdir operation gate is held for initial starts,
+        HTTP retries, and service-driven retries alike."""
         if not filenames:
             raise RunnerError("No handoffs selected to run.")
+        self._acquire_operation("start", "A run is already in progress.")
+        try:
+            return self._start(filenames, options, only_steps=only_steps)
+        finally:
+            self._release_operation()
 
+    def _start(
+        self,
+        filenames: list[str],
+        options: dict[str, Any],
+        *,
+        only_steps: dict[str, dict[str, str]] | None = None,
+    ) -> dict:
         workdir = Path(options["workdir"]).expanduser()
         if not workdir.is_dir():
             raise RunnerError(f"Working directory does not exist: {workdir}")
@@ -549,7 +618,9 @@ class RunManager:
 
         with self._lock:
             if self._state != "idle":
-                raise RunnerError("A run is already in progress.")
+                # A conflict, not a configuration error: a caller that
+                # checked is_running a moment ago must still get a 409.
+                raise RunnerConflict("A run is already in progress.")
 
             started_at = now_iso()
             self._secrets = _collect_secrets(options, self.registry)

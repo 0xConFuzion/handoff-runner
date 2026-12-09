@@ -6,6 +6,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import backup, config
+from handoff_runner.runner import RunnerConflict
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("backups", __name__)
@@ -168,35 +169,37 @@ def api_backups_restore(run: str):
         return helpers.error("Expected a JSON object.")
     if data.get("confirm") is not True:
         return helpers.error("Restore requires explicit confirmation.")
-    if deps.manager.is_running:
-        return helpers.error("Stop the active run before restoring a backup.", 409)
-    if not deps.restore_lock.acquire(blocking=False):
-        return helpers.error("A restore is already in progress.", 409)
 
+    # The restore holds the shared workdir operation gate for the whole
+    # archive-create-and-extract sequence, and rechecks is_running *under*
+    # the gate, so a run that started after any earlier check can no longer
+    # modify the workdir mid-extraction.  Run starts hold the same gate, so
+    # the two can never overlap.
     try:
-        group = _group(run)
-        selected = _snapshots_in(group, [data.get("snapshot")])
-        if not selected:
-            return helpers.error("Choose a snapshot to restore.")
-        snapshot = selected[0]
-        workdir = Path(helpers.raw_settings()["workdir"]).expanduser().resolve()
-        if not workdir.is_dir():
-            return helpers.error(f"Working directory does not exist: {workdir}")
-        stamp = backup.timestamp_slug()
-        pre_restore = backup.create_backup(
-            workdir,
-            _root(),
-            timestamp=stamp,
-            label=f"restore-{stamp}/pre-restore",
-            exclude_paths=(config.DATA_DIR, config.MODELS_DIR),
-        )
-        restored = backup.restore_backup(
-            snapshot["path"], workdir, backups_dir=_root()
-        )
+        with deps.manager.restore_gate():
+            group = _group(run)
+            selected = _snapshots_in(group, [data.get("snapshot")])
+            if not selected:
+                return helpers.error("Choose a snapshot to restore.")
+            snapshot = selected[0]
+            workdir = Path(helpers.raw_settings()["workdir"]).expanduser().resolve()
+            if not workdir.is_dir():
+                return helpers.error(f"Working directory does not exist: {workdir}")
+            stamp = backup.timestamp_slug()
+            pre_restore = backup.create_backup(
+                workdir,
+                _root(),
+                timestamp=stamp,
+                label=f"restore-{stamp}/pre-restore",
+                exclude_paths=(config.DATA_DIR, config.MODELS_DIR),
+            )
+            restored = backup.restore_backup(
+                snapshot["path"], workdir, backups_dir=_root()
+            )
+    except RunnerConflict as exc:
+        return helpers.error(str(exc), 409)
     except backup.BackupError as exc:
         return helpers.error(str(exc))
-    finally:
-        deps.restore_lock.release()
 
     return jsonify(
         {
