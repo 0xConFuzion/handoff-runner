@@ -58,18 +58,20 @@ docker compose --profile vulkan up -d handoff-runner-vulkan   # Vulkan, :8766
 
 The same per-command confinement works inside the container. The image
 ships bubblewrap, and `compose.yaml` runs the service with
-`seccomp:unconfined` because Docker's default seccomp profile blocks the
-user namespaces bubblewrap needs (verified: unprivileged bubblewrap then
-runs fine as the image's non-root user). With that in place each command is
+`seccomp:unconfined` and `apparmor=unconfined`. Docker's default seccomp
+profile blocks the user namespaces bubblewrap needs, and on AppArmor hosts
+(Ubuntu) Docker's default profile also denies the mount bubblewrap uses to
+make `/` a slave mount - without lifting both, confined runs fail with
+`Failed to make / slave: Permission denied`. With them each command is
 confined exactly as on bare metal - the working directory writable (or
 read-only for a planning pass), and the handoffs, data, backups, models,
 and the app's own code mounted read-only.
 
 So there is no bubblewrap setup to do for Docker. If you run the image
-without that option (for example a plain `docker run`), add
-`--security-opt seccomp:unconfined` yourself - otherwise the app detects
-that the boundary cannot be built and refuses confined runs instead of
-running them loose.
+without those options (for example a plain `docker run`), add
+`--security-opt seccomp:unconfined --security-opt apparmor=unconfined`
+yourself - otherwise the app detects that the boundary cannot be built and
+refuses confined runs instead of running them loose.
 
 ### One-time container setup
 
@@ -118,8 +120,8 @@ rejected even when the port is reachable.
   endpoint, and the Host guard keeps it loopback-only unless you explicitly
   approve LAN hosts.
 - The sandbox: bubblewrap confines every command the same way in both
-  modes (the compose service lifts seccomp so it works inside the
-  container).
+  modes (the compose service lifts seccomp and AppArmor so it works inside
+  the container).
 
 ## Moving between them
 

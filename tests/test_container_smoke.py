@@ -96,6 +96,7 @@ out["planning_stderr"] = se.strip()[:200]
 rc, so, se = run("printf ok > /work/writable.txt", read_only=False)
 out["code_rc"] = rc
 out["code_file_in_container"] = Path("/work/writable.txt").exists()
+out["code_stderr"] = se.strip()[:300]
 
 # ...but the host data volume, the root, and the app code are not.
 rc, so, se = run(
@@ -142,9 +143,18 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     host_data.mkdir()
     host_work = tmp_path / "host-work"
     host_work.mkdir()
+    # Some runners map the container's uid outside the host uid that owns the
+    # tmp dir (user-namespaced Docker), which would make these mounts
+    # unwritable for ordinary reasons and hide what the sandbox itself does.
+    # Open them up so bubblewrap is the only boundary under test.
+    host_data.chmod(0o777)
+    host_work.chmod(0o777)
 
     # --security-opt seccomp:unconfined mirrors compose.yaml; without it the
-    # probe above fails and the app would refuse confined runs.
+    # probe above fails and the app would refuse confined runs. AppArmor must
+    # be lifted too: on Ubuntu hosts Docker's docker-default profile denies the
+    # mount bubblewrap performs to make / a slave mount, which would fail every
+    # confined run with "Failed to make / slave: Permission denied".
     result = _docker(
         "run",
         "--rm",
@@ -152,6 +162,8 @@ def test_container_sandbox_confines_commands(image, tmp_path):
         "-v", f"{host_work}:/work",
         "--security-opt",
         "seccomp:unconfined",
+        "--security-opt",
+        "apparmor=unconfined",
         IMAGE,
         "python",
         "-c",
@@ -163,16 +175,16 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     out = json.loads(_last_line(result))
 
     # The image is a container with a working bubblewrap.
-    assert out["in_container"] is True
-    assert out["bwrap_available"] is True
+    assert out["in_container"] is True, json.dumps(out)
+    assert out["bwrap_available"] is True, json.dumps(out)
 
     # 1. A planning command cannot create a workdir file.
-    assert out["planning_blocked"] is True
-    assert out["planning_file_in_container"] is False
-    assert not (host_work / "pwn-planned").exists()
+    assert out["planning_blocked"] is True, json.dumps(out)
+    assert out["planning_file_in_container"] is False, json.dumps(out)
+    assert not (host_work / "pwn-planned").exists(), json.dumps(out)
 
     # 2. A code command writes the intended workdir (host sees it too).
-    assert out["code_rc"] == 0
+    assert out["code_rc"] == 0, json.dumps(out)
     assert out["code_file_in_container"] is True
     assert (host_work / "writable.txt").read_text(encoding="utf-8") == "ok"
 
