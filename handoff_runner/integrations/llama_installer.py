@@ -480,7 +480,9 @@ def install_variant(
         payload = base / "payload"
         if payload.exists():
             shutil.rmtree(payload, ignore_errors=True)
-        safe_extract(archive, payload, max_bytes=MAX_ARCHIVE_BYTES)
+        safe_extract(
+            archive, payload, max_bytes=MAX_ARCHIVE_BYTES, cancel_event=cancel_event
+        )
         binary = find_file(payload, {"llama-server", "llama-server.exe"})
         if binary is None:
             raise InstallerError("The downloaded archive did not contain llama-server.")

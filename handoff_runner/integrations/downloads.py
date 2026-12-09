@@ -225,17 +225,34 @@ def _safe_member_name(name: str) -> Path:
     return path
 
 
-def safe_extract(archive: str | Path, destination: str | Path, *, max_bytes: int = 4 * 1024 ** 3) -> list[str]:
-    """Extract a tar.gz/zip archive without allowing path escapes or links."""
+def safe_extract(
+    archive: str | Path,
+    destination: str | Path,
+    *,
+    max_bytes: int = 4 * 1024 ** 3,
+    cancel_event: Any | None = None,
+) -> list[str]:
+    """Extract a tar.gz/zip archive without allowing path escapes or links.
+
+    With *cancel_event*, extraction stops as soon as the event is set (checked
+    before every member and between 512 KB chunks) and raises
+    :class:`DownloadCancelled`; partially extracted files remain in
+    *destination* for the caller to clean up.
+    """
     source = Path(archive)
     target = Path(destination)
     target.mkdir(parents=True, exist_ok=True)
     extracted: list[str] = []
     total = 0
 
+    def _check_cancel() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelled("Extraction cancelled.")
+
     if tarfile.is_tarfile(source):
         with tarfile.open(source, "r:*") as tar:
             for member in tar.getmembers():
+                _check_cancel()
                 relative = _safe_member_name(member.name)
                 if member.isdir():
                     (target / relative).mkdir(parents=True, exist_ok=True)
@@ -284,7 +301,12 @@ def safe_extract(archive: str | Path, destination: str | Path, *, max_bytes: int
                 if source_file is None:
                     continue
                 with source_file, out.open("wb") as handle:
-                    shutil.copyfileobj(source_file, handle, CHUNK_SIZE)
+                    while True:
+                        _check_cancel()
+                        chunk = source_file.read(CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
                 try:
                     os.chmod(out, member.mode or 0o644)
                 except OSError:
@@ -293,6 +315,7 @@ def safe_extract(archive: str | Path, destination: str | Path, *, max_bytes: int
     elif zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
             for info in archive.infolist():
+                _check_cancel()
                 relative = _safe_member_name(info.filename)
                 if info.is_dir():
                     (target / relative).mkdir(parents=True, exist_ok=True)
@@ -303,7 +326,12 @@ def safe_extract(archive: str | Path, destination: str | Path, *, max_bytes: int
                 out = target / relative
                 out.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info) as source_file, out.open("wb") as handle:
-                    shutil.copyfileobj(source_file, handle, CHUNK_SIZE)
+                    while True:
+                        _check_cancel()
+                        chunk = source_file.read(CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
                 try:
                     mode = (info.external_attr >> 16) & 0o777
                     os.chmod(out, mode or 0o644)

@@ -156,6 +156,7 @@ class ModelDownloadManager:
     def __init__(self, publish: Callable[[str, Any], None]) -> None:
         self._publish = publish
         self._lock = threading.Lock()
+        self._generation = 0
         self._cancel = threading.Event()
         self._state: dict[str, Any] = {
             "state": "idle",
@@ -178,8 +179,13 @@ class ModelDownloadManager:
         with self._lock:
             return dict(self._state)
 
-    def _update(self, **updates: Any) -> dict[str, Any]:
+    def _update(self, generation: int, **updates: Any) -> dict[str, Any] | None:
         with self._lock:
+            # Only the current generation may publish state: a delayed
+            # completion of a replaced operation must not overwrite the
+            # replacement's status.
+            if generation != self._generation:
+                return None
             self._state.update(updates)
             self._state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
             snapshot = dict(self._state)
@@ -196,9 +202,24 @@ class ModelDownloadManager:
     ) -> dict[str, Any]:
         subdir = storage_subdir(source)
         with self._lock:
-            if self._state.get("state") in {"resolving", "downloading", "verifying"}:
+            # "cancelling" counts as active: the previous worker is still
+            # unwinding its files and manifest, so a replacement must wait
+            # until it reaches a terminal state.
+            if self._state.get("state") in {
+                "resolving",
+                "downloading",
+                "verifying",
+                "cancelling",
+            }:
                 raise ModelSourceError("A model download is already in progress.")
             # Reserve the state atomically before doing any network work.
+            # Each operation gets its own generation and a fresh cancellation
+            # event, so a replacement can never clear a signal the previous
+            # worker is still acting on.
+            self._generation += 1
+            generation = self._generation
+            self._cancel = threading.Event()
+            cancel = self._cancel
             self._state.update(
                 state="resolving",
                 source_id=str(getattr(source, "id", "")),
@@ -219,18 +240,18 @@ class ModelDownloadManager:
                 source.download_plan(repo_id, filename, dict(config or {}))
             )
         except Exception:
-            self._update(state="error", message="Could not prepare the download.")
+            self._update(generation, state="error", message="Could not prepare the download.")
             raise
         total = sum(entry["size"] for entry in plan)
-        self._cancel.clear()
         self._update(
+            generation,
             state="resolving",
             files=[entry["filename"] for entry in plan],
             total=total,
         )
         threading.Thread(
             target=self._run,
-            args=(source, subdir, repo_id, plan, Path(models_dir)),
+            args=(source, subdir, repo_id, plan, Path(models_dir), cancel, generation),
             daemon=True,
             name="model-download",
         ).start()
@@ -238,12 +259,25 @@ class ModelDownloadManager:
 
     def cancel(self) -> dict[str, Any]:
         with self._lock:
-            active = self._state.get("state") in {"resolving", "downloading", "verifying"}
-        if not active:
-            raise ModelSourceError("No model download is in progress.")
-        self._cancel.set()
-        self._update(state="cancelling", message="Cancelling download…")
-        return self.status()
+            state = self._state.get("state")
+            if state not in {
+                "resolving",
+                "downloading",
+                "verifying",
+                "cancelling",
+            }:
+                raise ModelSourceError("No model download is in progress.")
+            if state != "cancelling":
+                self._cancel.set()
+                self._state.update(
+                    state="cancelling",
+                    message="Cancelling download…",
+                    updated_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                )
+            snapshot = dict(self._state)
+        if state != "cancelling":
+            self._publish("model_download", snapshot)
+        return snapshot
 
     def _run(
         self,
@@ -252,10 +286,16 @@ class ModelDownloadManager:
         repo: str,
         plan: list[dict[str, Any]],
         models_dir: Path,
+        cancel: threading.Event,
+        generation: int,
     ) -> None:
         total = sum(entry["size"] for entry in plan)
         completed = 0
         primary = ""
+
+        def is_current() -> bool:
+            with self._lock:
+                return generation == self._generation
 
         def manifest_path() -> Path | None:
             """Where the download manifest lives (next to the primary file)."""
@@ -265,6 +305,9 @@ class ModelDownloadManager:
             return Path(target).parent / ".handoff-download.json"
 
         def write_manifest(state: str, **extra: Any) -> None:
+            # Only the current generation may replace the manifest.
+            if not is_current():
+                return
             path = manifest_path()
             if path is None:
                 return
@@ -303,6 +346,7 @@ class ModelDownloadManager:
                     percent = round(overall / total * 100, 1) if total else None
                     speed = payload.get("speed") or 0
                     self._update(
+                        generation,
                         state="downloading",
                         repo=repo,
                         file=entry["filename"],
@@ -315,6 +359,7 @@ class ModelDownloadManager:
                     )
 
                 self._update(
+                    generation,
                     state="downloading",
                     message="Downloading " + entry["filename"],
                 )
@@ -325,12 +370,13 @@ class ModelDownloadManager:
                     expected_sha256=sha,
                     label=repo + " · " + entry["filename"],
                     progress=progress,
-                    cancel_event=self._cancel,
+                    cancel_event=cancel,
                     timeout=120,
                     max_attempts=2,
                 )
                 completed += entry["size"]
                 self._update(
+                    generation,
                     bytes=completed,
                     total=total,
                     percent=round(completed / total * 100, 1) if total else 100,
@@ -345,6 +391,7 @@ class ModelDownloadManager:
                 primary=primary,
             )
             self._update(
+                generation,
                 state="done",
                 repo=repo,
                 path=primary,
@@ -356,11 +403,12 @@ class ModelDownloadManager:
         except DownloadCancelled:
             write_manifest("cancelled", primary=primary)
             self._update(
+                generation,
                 state="cancelled",
                 message="Download cancelled. Partial data is kept for resume.",
             )
         except (DownloadError, ModelSourceError) as exc:
             write_manifest("error", primary=primary, error=str(exc))
-            self._update(state="error", message=str(exc))
+            self._update(generation, state="error", message=str(exc))
         except Exception as exc:  # noqa: BLE001 - a plugin bug must not kill the app
-            self._update(state="error", message=f"Download failed: {exc}")
+            self._update(generation, state="error", message=f"Download failed: {exc}")

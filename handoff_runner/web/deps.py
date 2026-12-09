@@ -33,6 +33,9 @@ model_downloads: ModelDownloadManager
 installer_lock: threading.Lock
 installer_state: dict[str, Any]
 installer_cancel: threading.Event
+# Bumped by every install start (under installer_lock); the worker of an
+# older generation must not publish state or finalize installation files.
+installer_generation: int
 services: list[Any] = []
 _service_lock = threading.RLock()
 
@@ -142,7 +145,7 @@ def _migrate_model_storage() -> None:
 def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
     global store, registry, manager, model_downloads, services
-    global installer_lock, installer_state, installer_cancel
+    global installer_lock, installer_state, installer_cancel, installer_generation
     global control
 
     # A re-import (the test harness does this) must not leave old service
@@ -170,6 +173,7 @@ def initialize() -> None:
     start_services()
 
     installer_lock = threading.Lock()
+    installer_generation = 0
     installer_state = {
         "state": "idle",
         "label": "",

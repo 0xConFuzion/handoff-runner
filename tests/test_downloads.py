@@ -419,3 +419,60 @@ class TestZipExtraction:
         bogus.write_text("definitely not an archive", encoding="utf-8")
         with pytest.raises(DownloadError, match="Unsupported archive format"):
             safe_extract(bogus, tmp_path / "out")
+
+
+# -- extraction cancellation ---------------------------------------------------------
+class TestExtractionCancellation:
+    def test_pre_set_event_cancels_tar_before_any_member(self, tmp_path):
+        archive = _make_tar(
+            tmp_path / "pkg.tar.gz",
+            files={"a.txt": b"alpha", "sub/b.txt": b"beta"},
+        )
+        cancel = threading.Event()
+        cancel.set()
+        out = tmp_path / "out"
+        with pytest.raises(DownloadCancelled, match="Extraction cancelled"):
+            safe_extract(archive, out, cancel_event=cancel)
+        assert list(out.rglob("*")) == []  # nothing was extracted
+
+    def test_pre_set_event_cancels_zip_before_any_member(self, tmp_path):
+        archive = _make_zip(
+            tmp_path / "pkg.zip", files={"c.txt": b"gamma", "dir/d.txt": b"delta"}
+        )
+        cancel = threading.Event()
+        cancel.set()
+        out = tmp_path / "out"
+        with pytest.raises(DownloadCancelled, match="Extraction cancelled"):
+            safe_extract(archive, out, cancel_event=cancel)
+        assert list(out.rglob("*")) == []  # nothing was extracted
+
+    def test_cancel_during_large_member_stops_extraction(self, tmp_path):
+        big = b"A" * (32 * 1024 * 1024)
+        archive = _make_tar(
+            tmp_path / "pkg.tar.gz",
+            files={"big.bin": big, "after.txt": b"later"},
+        )
+        cancel = threading.Event()
+        out = tmp_path / "out"
+        big_path = out / "big.bin"
+
+        def watcher():
+            # Cancel as soon as the large member starts landing on disk,
+            # exercising the per-chunk check (the member-level check has
+            # already passed for the member in flight).
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                if big_path.exists() and 0 < big_path.stat().st_size < len(big):
+                    cancel.set()
+                    return
+                time.sleep(0.0001)
+            cancel.set()
+
+        thread = threading.Thread(target=watcher, daemon=True)
+        thread.start()
+        with pytest.raises(DownloadCancelled, match="Extraction cancelled"):
+            safe_extract(archive, out, cancel_event=cancel)
+        thread.join(timeout=5)
+        # The in-flight member is partial; members after it never start.
+        assert 0 < big_path.stat().st_size < len(big)
+        assert not (out / "after.txt").exists()

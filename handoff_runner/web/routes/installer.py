@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
+from typing import Any
 
 from flask import Blueprint, jsonify, request
 
@@ -10,6 +11,7 @@ from handoff_runner.integrations import llama_installer
 from handoff_runner.integrations.downloads import DownloadCancelled
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.installer_state import (
+    _install_is_current,
     _installer_progress,
     _installer_snapshot,
     _update_installer,
@@ -18,19 +20,30 @@ from handoff_runner.web.installer_state import (
 bp = Blueprint("installer", __name__)
 
 
-def _run_install(variant: str) -> None:
+def _run_install(variant: str, generation: int) -> None:
+    def progress(payload: dict[str, Any]) -> None:
+        # Only the current generation may publish installer state.
+        if _install_is_current(generation):
+            _installer_progress(payload)
+
     try:
-        _update_installer(
-            state="resolving",
-            message="Resolving the latest llama.cpp release…",
-            label="llama.cpp",
+        progress(
+            {
+                "state": "resolving",
+                "message": "Resolving the latest llama.cpp release…",
+                "label": "llama.cpp",
+            }
         )
         manifest = llama_installer.install_variant(
             variant,
-            progress=_installer_progress,
+            progress=progress,
             cancel_event=deps.installer_cancel,
             force=True,
         )
+        # A delayed completion of a replaced operation must not update
+        # settings, stop the running model, or publish "done".
+        if not _install_is_current(generation):
+            return
         deps.store.set_settings(
             {
                 "llama_binary": manifest["binary"],
@@ -41,27 +54,31 @@ def _run_install(variant: str) -> None:
         )
         deps.manager.llama.stop()
         llama_installer.detect_gpu(force=True)
-        _update_installer(
-            state="done",
-            label=manifest.get("label") or variant,
-            variant=variant,
-            tag=manifest.get("tag") or "",
-            percent=100,
-            bytes=manifest.get("bytes") or 0,
-            total=manifest.get("bytes") or 0,
-            binary=manifest["binary"],
-            verification=manifest.get("verification") or {},
-            message="llama.cpp installed. Save settings to review the selected binary.",
+        progress(
+            {
+                "state": "done",
+                "label": manifest.get("label") or variant,
+                "variant": variant,
+                "tag": manifest.get("tag") or "",
+                "percent": 100,
+                "bytes": manifest.get("bytes") or 0,
+                "total": manifest.get("bytes") or 0,
+                "binary": manifest["binary"],
+                "verification": manifest.get("verification") or {},
+                "message": "llama.cpp installed. Save settings to review the selected binary.",
+            }
         )
     except DownloadCancelled:
-        _update_installer(
-            state="cancelled",
-            message="Install cancelled. Partial download data is kept for resume.",
+        progress(
+            {
+                "state": "cancelled",
+                "message": "Install cancelled. Partial download data is kept for resume.",
+            }
         )
     except llama_installer.InstallerError as exc:
-        _update_installer(state="error", message=str(exc))
+        progress({"state": "error", "message": str(exc)})
     except Exception as exc:
-        _update_installer(state="error", message=f"Install failed: {exc}")
+        progress({"state": "error", "message": f"Install failed: {exc}"})
 
 
 @bp.get("/api/llama/install-options")
@@ -86,14 +103,23 @@ def api_llama_install():
     if not variant:
         return helpers.error("Choose a llama.cpp variant to install.")
     with deps.installer_lock:
+        # "cancelling" counts as active: the previous worker is still
+        # unwinding its archive and extraction directory, so a replacement
+        # must wait until it reaches a terminal state.
         if deps.installer_state.get("state") in {
             "resolving",
             "downloading",
             "extracting",
             "verifying",
+            "cancelling",
         }:
             return helpers.error("A llama.cpp install is already in progress.", 409)
         # Reserve the state atomically so two requests cannot both start.
+        # The previous worker is done by now, so the shared cancel event is
+        # safe to reset for the new generation.
+        deps.installer_generation += 1
+        generation = deps.installer_generation
+        deps.installer_cancel.clear()
         deps.installer_state.update(
             state="resolving",
             label="llama.cpp",
@@ -108,10 +134,9 @@ def api_llama_install():
             binary="",
             started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         )
-    deps.installer_cancel.clear()
     deps.manager.publish("llama_install", _installer_snapshot())
     threading.Thread(
-        target=_run_install, args=(variant,), daemon=True, name="llama-install"
+        target=_run_install, args=(variant, generation), daemon=True, name="llama-install"
     ).start()
     return jsonify(_installer_snapshot()), 202
 
@@ -124,6 +149,7 @@ def api_llama_install_cancel():
             "downloading",
             "extracting",
             "verifying",
+            "cancelling",
         }
     if not active:
         return helpers.error("No llama.cpp install is in progress.", 409)

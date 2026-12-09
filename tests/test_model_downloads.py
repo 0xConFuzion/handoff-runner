@@ -217,3 +217,76 @@ def test_cancel_without_active_download_is_rejected():
 
     with pytest.raises(ModelSourceError, match="No model download"):
         manager.cancel()
+
+
+def test_start_while_cancelling_is_rejected(server, tmp_path):
+    """Cancel/restart cannot create two active download workers."""
+    manager = ModelDownloadManager(lambda *args: None)
+    manager.start(
+        FakeSource(_plan(server, url=server + "/slow")),
+        "acme/repo",
+        "model.gguf",
+        tmp_path,
+    )
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if manager.status()["state"] == "downloading":
+            break
+        time.sleep(0.02)
+    manager.cancel()
+    assert manager.status()["state"] == "cancelling"
+
+    # The previous worker is still unwinding: a replacement must be
+    # rejected, and re-cancelling must not fail.
+    manager.cancel()
+    with pytest.raises(ModelSourceError, match="already in progress"):
+        manager.start(
+            FakeSource(_plan(server)), "acme/repo", "model.gguf", tmp_path
+        )
+    status = _wait(manager, {"cancelled"})
+    assert "Partial data" in status["message"]
+
+    # Once the previous worker is terminal a new download may start.
+    manager.start(FakeSource(_plan(server)), "acme/repo", "model.gguf", tmp_path)
+    _wait(manager, {"done"})
+
+
+def test_stale_generation_cannot_publish_state_or_manifest(server, tmp_path):
+    """A delayed completion of an old generation is ignored.
+
+    The guard keeps generations from overlapping through the public API, so
+    the stale worker is driven directly, exactly as an abandoned thread
+    would run: its state publishes and manifest writes must be dropped
+    because a newer generation owns the manager.
+    """
+    events = []
+    manager = ModelDownloadManager(lambda kind, payload: events.append(payload))
+
+    manager.start(FakeSource(_plan(server)), "acme/repo", "model.gguf", tmp_path)
+    _wait(manager, {"done"})
+    manager.start(FakeSource(_plan(server)), "acme/repo", "model.gguf", tmp_path)
+    _wait(manager, {"done"})
+
+    destination = tmp_path / "fake" / "acme" / "repo" / "model.gguf"
+    manifest = json.loads(
+        (destination.parent / ".handoff-download.json").read_text()
+    )
+    fresh = manager.status()
+    events.clear()
+
+    manager._run(
+        FakeSource(_plan(server)),
+        "fake",
+        "acme/repo",
+        _plan(server),
+        tmp_path,
+        threading.Event(),
+        1,  # generation 1: superseded by the second start
+    )
+
+    assert manager.status() == fresh
+    assert events == []
+    assert (
+        json.loads((destination.parent / ".handoff-download.json").read_text())
+        == manifest
+    )

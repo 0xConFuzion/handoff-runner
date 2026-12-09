@@ -12,6 +12,12 @@ def _installer_snapshot() -> dict[str, Any]:
         return dict(deps.installer_state)
 
 
+def _install_is_current(generation: int) -> bool:
+    """Whether *generation* still owns the installer state."""
+    with deps.installer_lock:
+        return deps.installer_generation == generation
+
+
 def _update_installer(**updates: Any) -> dict[str, Any]:
     with deps.installer_lock:
         deps.installer_state.update(updates)
