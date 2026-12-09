@@ -96,6 +96,19 @@ out["planning_stderr"] = se.strip()[:200]
 rc, so, se = run("printf ok > /work/writable.txt", read_only=False)
 out["code_rc"] = rc
 out["code_file_in_container"] = Path("/work/writable.txt").exists()
+out["code_stderr"] = se.strip()[:500]
+out["code_stdout"] = so.strip()[:200]
+direct = subprocess.run(
+    ["sh", "-c", "printf direct > /work/direct.txt"],
+    capture_output=True, text=True,
+)
+out["direct_rc"] = direct.returncode
+out["direct_err"] = direct.stderr.strip()[:300]
+out["direct_file"] = Path("/work/direct.txt").exists()
+out["whoami"] = subprocess.run(
+    ["id"], capture_output=True, text=True
+).stdout.strip()
+out["workdir_mode"] = oct(workdir.stat().st_mode)
 
 # ...but the host data volume, the root, and the app code are not.
 rc, so, se = run(
