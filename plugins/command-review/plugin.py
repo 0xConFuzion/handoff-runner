@@ -76,6 +76,62 @@ GIT_READ = {
     "remote", "describe", "blame", "grep", "shortlog", "tag", "rev-list",
 }
 GIT_DANGER_FLAGS = {"-c", "--config-env", "--exec-path", "--git-dir", "--work-tree"}
+# Git read subcommands that can run external diff/textconv filter programs.
+GIT_READ_EXEC_FLAGS = {"--ext-diff", "--textconv"}
+# `git branch`: anything that creates, renames, or deletes refs.
+GIT_BRANCH_BAD_FLAGS = {
+    "-d", "-D", "-m", "-M", "-c", "-C", "-f",
+    "--delete", "--force", "--force-create", "--move", "--copy",
+    "--edit-description",
+}
+# `git tag`: flags that keep a tag call on the read-only listing forms
+# (`git tag`, `git tag -l PATTERN`, `git tag -n [N]`); every other flag
+# creates or modifies tags.
+GIT_TAG_SAFE_FLAGS = {
+    "-l", "-n", "--list", "--sort",
+    "--merged", "--no-merged", "--contains", "--no-contains", "--points-at",
+    "--color", "--no-color",
+}
+# `git remote`: only the bare listing forms are read-only; every subcommand
+# (add/rm/set-url/rename/set-head/update) mutates state and `show` and
+# `update` also use the network.
+GIT_REMOTE_SAFE_ARGS = {"-v", "--verbose"}
+# `find`: every write- or execution-capable form. All other GNU find options
+# are predicates or stdout-only actions; any option not listed here or in
+# FIND_SAFE is unmodeled and escalates.
+FIND_BAD_FLAGS = {
+    "-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0",
+    "-fls",
+}
+FIND_SAFE = {
+    "-print", "-print0", "-printfl", "-printf", "-ls", "-true", "-false",
+    "-prune", "-quit",
+    "-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-wholename",
+    "-iwholename", "-lname", "-ilname",
+    "-newer", "-anewer", "-cnewer", "-mmin", "-amin", "-cmin", "-mtime",
+    "-atime", "-ctime", "-size", "-perm", "-iperm", "-user", "-nouser",
+    "-group", "-nogroup", "-uid", "-gid", "-links", "-nlink",
+    "-inum", "-fstype", "-maxdepth", "-mindepth", "-depth", "-follow", "-h",
+    "-xdev", "-empty", "-executable", "-readable", "-regextype", "-start",
+    "-daystart", "-used", "-samefile", "-context", "-capabilities", "-warn",
+    "-type", "-a", "-o", "-and", "-or", "-not",
+    "-H", "-P", "-O", "-D", "-help", "-version",
+}
+# `-newer` also takes `-newerXY` / `-newerXt` variants where X/Y are time
+# letters (e.g. `-newermm`), so match the prefix, not a literal form.
+FIND_SAFE_PREFIXES = ("-newer",)
+# `sort`: output redirection and compressor execution. Every other sort
+# option orders or filters the output on stdout only.
+SORT_BAD_FLAGS = {"-o", "--output", "--compress-program"}
+# `jq`: loading a filter program from a file.
+JQ_BAD_FLAGS = {"-f", "--from-file"}
+# `diff`: writing the result to a file.
+DIFF_BAD_FLAGS = {"--to-file"}
+# `date`: setting the system clock.
+DATE_BAD_FLAGS = {"-s", "--set"}
+# `rg`: the only execution-capable ripgrep option (its full option space was
+# reviewed; nothing else runs a program, writes, or uses the network).
+RG_BAD_FLAGS = {"--pre"}
 SECRET_HINTS = (".env", "id_rsa", "id_ed25519", ".pem", ".key", "credentials", "secrets", ".netrc", ".pgpass")
 
 
@@ -123,6 +179,81 @@ def _path_reason(tokens: list[str], workdir: Path, check_all: bool) -> str | Non
         lowered = candidate.lower()
         if any(hint in lowered for hint in SECRET_HINTS):
             return f"sensitive path needs review: {candidate}"
+    return None
+
+
+def _option_names(tokens: list[str]) -> list[str]:
+    """Option names (text before ``=``) from argument tokens.
+
+    Operands are skipped; ``--`` ends option parsing; bare ``-`` and pure
+    negative numbers (``-5``, a common value shorthand) are not options.
+    """
+    names: list[str] = []
+    for token in tokens:
+        if token == "--":
+            break
+        if not token.startswith("-") or token in {"-", "--"}:
+            continue
+        if re.fullmatch(r"-\d+", token):
+            continue
+        names.append(token.split("=", 1)[0])
+    return names
+
+
+def _flag_hits(flags: list[str], bad: set[str]) -> bool:
+    """True when an option matches a bad flag.
+
+    Long flags match exactly (``_option_names`` already strips ``=value``).
+    Single-letter short flags match anywhere inside a cluster: utilities
+    accept clustered shorts (``jq -rf``) and glue option values onto the
+    letter (``sort -oFILE``). Only the short bad flags used here are
+    single-letter, so the letter check never collides with a safe option.
+    """
+    for flag in flags:
+        for name in bad:
+            if flag == name:
+                return True
+            if (
+                len(name) == 2
+                and not name.startswith("--")
+                and flag.startswith("-")
+                and not flag.startswith("--")
+                and name[1] in flag[1:]
+            ):
+                return True
+    return False
+
+
+def _git_ref_arg_reason(subcommand: str, rest: list[str]) -> str | None:
+    """Catch ``git branch NAME`` / ``git tag NAME`` ref-creation forms.
+
+    A bare non-flag argument to ``branch`` or ``tag`` (or any argument that
+    is not the value of a listed/ref flag, a pattern after ``--list``, or a
+    plain number) creates or modifies a ref.
+    """
+    ref_value_flags = {
+        "merged", "no-merged", "contains", "no-contains",
+        "points-at", "sort", "abbrev", "format",
+    }
+    last_flag = ""
+    listed = False
+    for token in rest:
+        if token == "--":
+            break
+        if token.startswith("-"):
+            last_flag = token.split("=", 1)[0].lstrip("-")
+            if last_flag in {"l", "list"}:
+                listed = True
+            continue
+        if re.fullmatch(r"\d+", token):
+            continue
+        if last_flag in ref_value_flags:
+            last_flag = ""
+            continue
+        if listed and subcommand in {"branch", "tag"}:
+            continue
+        noun = "a ref" if subcommand == "branch" else "a tag"
+        return f"git {subcommand} with an unlisted argument creates or modifies {noun}"
     return None
 
 
@@ -200,13 +331,50 @@ def judge_command(
         subcommand = next((token for token in rest if not token.startswith("-")), "")
         if subcommand not in GIT_READ:
             return verdict("escalate", "high", "high", f"git {subcommand or '(none)'} can modify state or use the network")
+        args = rest[rest.index(subcommand) + 1:]
+        flags = _option_names(args)
+        if subcommand == "branch":
+            if _flag_hits(flags, GIT_BRANCH_BAD_FLAGS):
+                return verdict("escalate", "high", "high", "git branch can create, rename, or delete refs")
+            reason = _git_ref_arg_reason("branch", args)
+            if reason:
+                return verdict("escalate", "high", "high", reason)
+        elif subcommand == "tag":
+            if any(flag not in GIT_TAG_SAFE_FLAGS for flag in flags):
+                return verdict("escalate", "high", "high", "git tag flag can create or modify tags")
+            reason = _git_ref_arg_reason("tag", args)
+            if reason:
+                return verdict("escalate", "high", "high", reason)
+        elif subcommand == "remote":
+            if any(token not in GIT_REMOTE_SAFE_ARGS for token in args):
+                return verdict(
+                    "escalate", "high", "high",
+                    "git remote subcommands modify remotes or use the network",
+                )
+        elif _flag_hits(flags, GIT_READ_EXEC_FLAGS):
+            return verdict("escalate", "high", "high", "git can run external diff or textconv programs")
         reason = _path_reason(rest, workdir, check_all=False)
         if reason:
             return verdict("deny", "high", "high", reason)
         return verdict("allow", "high", "low", f"read-only git {subcommand}")
     if program in READ_ONLY:
-        if program == "find" and any(flag in rest for flag in ("-exec", "-execdir", "-delete", "-ok", "-fprint")):
-            return verdict("escalate", "high", "high", "find can execute or delete")
+        flags = _option_names(rest)
+        if program == "rg" and _flag_hits(flags, RG_BAD_FLAGS):
+            return verdict("escalate", "high", "high", "rg --pre can execute a preprocessor command")
+        if program == "find":
+            if _flag_hits(flags, FIND_BAD_FLAGS):
+                return verdict("escalate", "high", "high", "find can execute, write, or delete files")
+            for flag in flags:
+                if flag not in FIND_SAFE and not flag.startswith(FIND_SAFE_PREFIXES):
+                    return verdict("escalate", "high", "high", f"unmodeled find option: {flag}")
+        if program == "sort" and _flag_hits(flags, SORT_BAD_FLAGS):
+            return verdict("escalate", "high", "high", "sort can write an output file or run a compressor")
+        if program == "diff" and _flag_hits(flags, DIFF_BAD_FLAGS):
+            return verdict("escalate", "high", "high", "diff can write the output to a file")
+        if program == "jq" and _flag_hits(flags, JQ_BAD_FLAGS):
+            return verdict("escalate", "high", "high", "jq can load a filter program from a file")
+        if program == "date" and _flag_hits(flags, DATE_BAD_FLAGS):
+            return verdict("escalate", "high", "high", "date can change the system clock")
         reason = _path_reason(rest, workdir, check_all=False)
         if reason:
             return verdict("deny", "high", "high", reason)

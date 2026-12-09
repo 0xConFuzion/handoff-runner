@@ -8,9 +8,14 @@ answered. It is disabled by default; enable it in **Plugins → Services**.
 1. **Deterministic judge** (no model). Parses with `shlex`, rejects shell
    features it does not model (pipes, redirects, substitutions, globs, env
    assignments), classifies the program, and checks every path-like argument
-   against the working directory. Read-only commands are allowed; destructive,
-   network, and unknown commands are escalated; writes are allowed only when
-   enabled and every target resolves inside the working directory.
+   against the working directory. A read-only command is allowed only when
+   every option it uses is modeled read-only; options that can execute
+   programs, write files, or reach the network — `rg --pre`, `sort -o`,
+   `find -exec`/`-fls`, `jq -f`, `date -s`, mutating `git branch`/`tag`/
+   `remote` forms — are escalated, and unmodeled options are escalated too.
+   Destructive, network, and unknown commands are escalated; writes are
+   allowed only when enabled and every target resolves inside the working
+   directory.
 2. **Local model reviewer** (optional). Only for commands the judge could not
    settle. Rates risk / authorization / correctness and returns strict JSON.
    It never auto-allows in `auto` mode.

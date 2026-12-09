@@ -147,6 +147,90 @@ class TestJudge:
     def test_risky_commands(self, review, tmp_path, command, expected):
         assert review.judge_command(command, workdir=tmp_path)["decision"] == expected
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # rg: preprocessor execution, any option position or = form.
+            "rg --pre ./payload.sh pattern .",
+            "rg --pre=sh pattern .",
+            "rg pattern . --pre cmd",
+            # git branch: ref creation, rename, deletion.
+            "git branch -D topic",
+            "git branch --force new",
+            "git branch --move old new",
+            "git branch topic",
+            "git branch --edit-description topic",
+            # git tag: creation and mutation; only listing forms are read-only.
+            "git tag v1.2.3",
+            "git tag -d old",
+            "git tag -a v1 -m msg",
+            "git tag --force v1",
+            # git remote: every subcommand mutates or uses the network.
+            "git remote remove origin",
+            "git remote update",
+            "git remote add origin https://example.com/x.git",
+            "git remote show origin",
+            # external diff / textconv execution on read subcommands.
+            "git diff --textconv a.txt b.txt",
+            "git diff --ext-diff a.txt b.txt",
+            "git log --ext-diff --oneline",
+            # sort: output redirection and compressor execution.
+            "sort -o notes.txt notes.txt",
+            "sort --output=notes.txt notes.txt",
+            "sort -oFILE notes.txt",
+            "sort notes.txt -o out.txt",
+            "sort --compress-program=gzip out in",
+            # find: write / execution / delete forms.
+            "find . -fls listing.txt",
+            "find . -fprint0 out.txt",
+            "find . -okdir dir chmod 755 dir",
+            "find . -delete",
+            "find . -name x -fls out.txt",
+            # jq: filter program loaded from a file.
+            "jq -f filter.jq data.json",
+            "jq -rf filter.jq data.json",
+            "jq --from-file f.jq d.json",
+            # diff: writing the result to a file.
+            "diff --to-file out.txt a.txt b.txt",
+            # date: setting the system clock.
+            "date -s '2020-01-01'",
+            "date --set=x",
+        ],
+    )
+    def test_option_sensitive_read_only_commands_escalate(self, review, tmp_path, command):
+        assert review.judge_command(command, workdir=tmp_path)["decision"] == "escalate"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "rg -uu pattern .",
+            "git branch -a -v",
+            "git branch --list main",
+            "git branch --merged main",
+            "git tag",
+            "git tag -l v1",
+            "git tag -n 2",
+            "git tag --merged main",
+            "git remote",
+            "git remote -v",
+            "git diff --no-ext-diff a.txt b.txt",
+            "sort -n -r notes.txt",
+            "find . -maxdepth 2 -type f -print",
+            "find . -name a -o -name b",
+            "jq -r '.a' data.json",
+            "date -u +%s",
+            "diff -u a.txt b.txt",
+        ],
+    )
+    def test_read_only_option_variants_still_allowed(self, review, tmp_path, command):
+        assert review.judge_command(command, workdir=tmp_path)["decision"] == "allow"
+
+    def test_symlink_escaping_the_workdir_is_denied(self, review, tmp_path):
+        outside = tmp_path.parent / f"outside-{tmp_path.name}.txt"
+        outside.write_text("secret", encoding="utf-8")
+        (tmp_path / "evil.txt").symlink_to(outside)
+        assert review.judge_command("cat evil.txt", workdir=tmp_path)["decision"] == "deny"
+
     def test_writes_escalate_by_default(self, review, tmp_path):
         assert review.judge_command("mkdir out", workdir=tmp_path)["decision"] == "escalate"
 
@@ -300,6 +384,42 @@ class TestApprovals:
         )
         assert manager.decisions == []
         assert _reviews(manager)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "rg --pre ./payload.sh pattern .",
+            "git branch -D topic",
+            "git tag v1.2.3",
+            "git remote remove origin",
+            "git remote update",
+            "sort -o notes.txt notes.txt",
+            "find . -fls listing.txt",
+            "jq -f filter.jq data.json",
+            "diff --to-file out.txt a.txt b.txt",
+            "date -s '2020-01-01'",
+            "git diff --textconv a.txt b.txt",
+            "sort --compress-program=gzip out in",
+            "git branch --force new",
+            "git tag -a v1 -m msg",
+            "find . -okdir dir chmod 755 dir",
+            "jq -rf filter.jq data.json",
+            "sort -oFILE notes.txt",
+            "git remote add origin https://example.com/x.git",
+        ],
+    )
+    def test_auto_never_allows_option_sensitive_commands(self, review, tmp_path, command):
+        # Auto mode must only act on proven-safe verdicts: these escalate
+        # verdicts must never produce a decide_approval(..., "allow").
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(
+            _approval(command), {"review_mode": "auto", "auto_max_per_run": "10"}
+        )
+        assert manager.decisions == []
+        published = _reviews(manager)
+        assert published[0]["verdict"]["decision"] == "escalate"
+        assert published[0]["verdict"]["source"] == "judge"
 
     def test_uncertain_commands_are_queued_for_the_model(self, review, tmp_path):
         service = _service(review, _ctx(FakeManager(), tmp_path))
