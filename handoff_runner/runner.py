@@ -378,13 +378,17 @@ class RunManager:
         """Take the operation gate non-blocking, or raise RunnerConflict.
 
         ``running_message`` is the conflict message for the caller when a run
-        start already holds the gate; a holder of ``"restore"`` always gets
-        the restore-specific message.
+        start already holds the gate.  A restore holding the gate yields the
+        restore-specific message: "A backup restore is in progress." to run
+        starters, "A restore is already in progress." to a concurrent
+        restore (the message the route-local lock used to produce).
         """
         if not self._op_gate.acquire(blocking=False):
             with self._lock:
                 current = self._op_holder
             if current == "restore":
+                if holder == "restore":
+                    raise RunnerConflict("A restore is already in progress.")
                 raise RunnerConflict("A backup restore is in progress.")
             raise RunnerConflict(running_message)
         with self._lock:

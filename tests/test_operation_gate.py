@@ -243,6 +243,28 @@ def test_restore_rejects_a_running_run(api_client, monkeypatch):
     assert app_module.manager.snapshot()["state"] == "idle"
 
 
+def test_restore_rejects_a_concurrent_restore(api_client, monkeypatch):
+    client, app_module, tmp_path = api_client
+    _work, info = _backup_folder(app_module, tmp_path)
+
+    release, result, worker = _paused_restore(
+        app_module, "run-000026-20261206", Path(info["path"]).name, monkeypatch
+    )
+    try:
+        # The message must be the one the old route-local lock produced.
+        response = client.post(
+            "/api/backups/run-000026-20261206/restore",
+            json={"snapshot": Path(info["path"]).name, "confirm": True},
+        )
+        assert response.status_code == 409
+        assert response.get_json()["error"] == "A restore is already in progress."
+    finally:
+        release.set()
+        worker.join(10)
+
+    assert result["response"].status_code == 200
+
+
 def test_restore_gate_rechecks_running_state_under_the_gate(api_client):
     """The plan's TOCTOU: a run that becomes active after the caller's own
     earlier is_running check must still be caught, because the recheck
