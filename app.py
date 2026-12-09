@@ -9,7 +9,7 @@ import webbrowser
 from flask import Flask
 
 from handoff_runner import config
-from handoff_runner.web import auth, deps
+from handoff_runner.web import auth, deployment, deps
 from handoff_runner.web.constants import MAX_REQUEST_BYTES
 from handoff_runner.web.helpers import raw_settings, resolve_dir
 
@@ -76,10 +76,12 @@ _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 @app.before_request
 def _guard_request():
     from flask import request, jsonify
-    # Host allowlist (DNS rebinding). Allow localhost/127.0.0.1 and the bound host.
-    host = (request.host or "").split(":")[0].lower()
-    allowed_hosts = {"127.0.0.1", "localhost", "::1", ""}
-    if host and host not in allowed_hosts:
+    # Host allowlist (DNS rebinding / spoofed Host).  Loopback names always
+    # pass; anything else must be explicitly approved for this deployment
+    # (--allow-host or HANDOFF_ALLOWED_HOSTS).  Binding 0.0.0.0/:: alone
+    # never widens the set.  Bracketed IPv6 is parsed correctly.
+    host, _port = deployment.parse_host_header(request.host)
+    if host and not deployment.is_allowed_host(host):
         return jsonify({"error": "Forbidden host."}), 400
     # Control-channel authentication. Every /api/* route — GET, mutating, and
     # the SSE stream — requires the operator's browser session, so a coding
@@ -103,14 +105,12 @@ def _guard_request():
             return jsonify({"error": "Expected Content-Type: application/json."}), 415
         # Session-aware CSRF protection: the Origin header must name this
         # exact deployment (scheme, host, and port), not merely a localhost
-        # hostname. Requests without an Origin (curl, server-side callers)
-        # are covered by the session requirement above.
+        # hostname, and must also match HANDOFF_EXPECTED_ORIGINS when that
+        # variable is set. Requests without an Origin (curl, server-side
+        # callers) are covered by the session requirement above.
         origin = request.headers.get("Origin")
-        if origin:
-            scheme = "https" if request.is_secure else "http"
-            expected_origin = f"{scheme}://{request.host}".lower()
-            if origin.strip().lower() != expected_origin:
-                return jsonify({"error": "Forbidden origin."}), 403
+        if origin and not deployment.origin_allowed(origin, request.is_secure, request.host):
+            return jsonify({"error": "Forbidden origin."}), 403
         sec = request.headers.get("Sec-Fetch-Site")
         if sec and sec not in {"same-origin", "same-site", "none"}:
             return jsonify({"error": "Forbidden origin."}), 403
@@ -188,15 +188,29 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-open", action="store_true", help="Don't open a browser.")
+    parser.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        metavar="HOST",
+        help="Approve an extra Host value (hostname or IP) for a deliberate "
+             "LAN deployment. Repeatable. Alternative: HANDOFF_ALLOWED_HOSTS=host1,host2.",
+    )
     args = parser.parse_args()
 
-    url = f"http://{args.host}:{args.port}"
+    deployment.configure(args.allow_host)
     # An unspecified bind address is not openable; hand the browser the
-    # loopback view of the same server instead.
-    browser_host = args.host if args.host not in {"0.0.0.0", "::", ""} else "127.0.0.1"
+    # loopback view of the same server instead (IPv6 hosts get brackets in
+    # the generated URL).
+    browser_host = deployment.loopback_browser_host(args.host)
+    url = f"http://{browser_host}:{args.port}"
     bootstrap_url = control.bootstrap_url(browser_host, args.port)
     print(f"\n  Handoff Runner {config.VERSION}")
     print(f"  {url}\n")
+    extra_hosts = deployment.allowed_hosts() - deployment.LOOPBACK_HOSTS
+    if extra_hosts:
+        print(f"  LAN opt-in: extra allowed Hosts: {', '.join(sorted(extra_hosts))}")
+        print("  (Every visitor still needs the one-time first-run sign-in.)\n")
     print(f"  First run: open this URL to sign in (single-use, expires in a few minutes):")
     print(f"  {bootstrap_url}\n")
     print(f"  Handoffs: {resolve_dir(raw_settings()['handoff_dir'])}")

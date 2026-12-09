@@ -4,8 +4,11 @@ services:
       context: .
       target: runtime
     image: handoff-runner:latest
+    # Loopback-only by default. To expose on the LAN deliberately, change
+    # this to "8765:8765" AND set HANDOFF_ALLOWED_HOSTS to the approved
+    # hostnames/IPs (the app rejects every other Host).
     ports:
-      - "8765:8765"
+      - "127.0.0.1:8765:8765"
     volumes:
       - ./data:/app/data
       - ./models:/app/models
@@ -21,8 +24,10 @@ services:
       context: .
       target: vulkan
     image: handoff-runner:vulkan
+    # Loopback-only by default; see the handoff-runner service above for the
+    # deliberate LAN opt-in.
     ports:
-      - "8766:8765"
+      - "127.0.0.1:8766:8765"
     devices:
       - /dev/dri:/dev/dri
     group_add:

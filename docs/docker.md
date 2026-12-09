@@ -16,7 +16,7 @@ and which optional integrations work out of the box.
 | OpenCode / other CLIs | Host install and sign-in | Install or mount them into the container |
 | Working directory | Any host path | Must be bind-mounted; set it in Settings |
 | Data | `./data`, `./models`, `./handoffs` | The same folders as volumes |
-| Network | `127.0.0.1` or `--host` | `-p 8765:8765` or host networking |
+| Network | `127.0.0.1`, or `--host 0.0.0.0` + explicit `--allow-host` | Published on `127.0.0.1` only by default |
 
 ## Bare metal
 
@@ -82,13 +82,35 @@ The image runs as uid/gid 1000 (`runner`). If your host user has a different id,
 run the service with `user: "${UID}:${GID}"` (or change the volumes' ownership) so
 backups, logs, and edited files are not created as another user.
 
+### Reaching the app from other machines (optional)
+
+`compose.yaml` publishes the ports on `127.0.0.1` only. To serve a LAN
+deliberately, publish on every interface and approve the Host values browsers
+will use - both changes are required:
+
+```yaml
+services:
+  handoff-runner:
+    ports:
+      - "8765:8765"            # was "127.0.0.1:8765:8765"
+    environment:
+      - HANDOFF_ALLOWED_HOSTS=mynas.lan,192.168.1.50
+```
+
+The app binds `0.0.0.0` inside the container either way (so the published
+port works); the Host guard and the one-time first-run session are what keep
+it operator-only. Without `HANDOFF_ALLOWED_HOSTS`, remote browsers are
+rejected even when the port is reachable.
+
 ## What is identical
 
 - The UI, queue, steps and sub-steps, engines, approval modes, history, and
   backups - the same SQLite database and the same folders.
-- The `--host`, `--port`, and `--no-open` flags.
-- The security posture: no authentication. Keep it on `127.0.0.1` or your LAN
-  in both setups.
+- The `--host`, `--port`, and `--no-open` flags, and `--allow-host` for a
+  deliberate LAN deployment.
+- The security posture: a one-time first-run sign-in gates every API and SSE
+  endpoint, and the Host guard keeps it loopback-only unless you explicitly
+  approve LAN hosts.
 
 ## Moving between them
 

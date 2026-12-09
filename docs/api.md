@@ -32,6 +32,20 @@ Mutating routes additionally enforce session-aware CSRF protection: the
 and port), and a foreign `Sec-Fetch-Site` is rejected with
 `{ "error": "Forbidden origin." }` and status `403`.
 
+Every request - authenticated or not - also passes a Host guard: the `Host`
+header (bracketed IPv6 included) must be a loopback name (`localhost`,
+`127.0.0.1`, `::1`) or a Host value explicitly approved for the deployment.
+Anything else is rejected with `{ "error": "Forbidden host." }` and status
+`400`. Approving extra Hosts is a deliberate LAN opt-in:
+
+- `--allow-host mynas.lan --allow-host 192.168.1.50` (repeatable), or
+- `HANDOFF_ALLOWED_HOSTS=mynas.lan,192.168.1.50`.
+
+Binding `0.0.0.0`/`::` never widens the allowlist, and an allowed Host is not
+authentication: unauthenticated requests still get `401`. The variable
+`HANDOFF_EXPECTED_ORIGINS=http://mynas.lan:8765` can additionally pin the
+origins that mutating requests may carry.
+
 While a run is active, privileged mutations and helper launches (settings
 saves, plugin reload/enable/config/actions, the llama.cpp server start/stop,
 model downloads, and `GET /api/opencode/models?refresh=1`) return:

@@ -30,6 +30,9 @@ RUN mkdir -p data models handoffs && chown -R runner:runner /app
 
 USER runner
 EXPOSE 8765
+# The container binds all of ITS interfaces so the published port works;
+# compose.yaml publishes only 127.0.0.1, and the app's Host allowlist plus
+# one-time first-run session keep it operator-only.
 CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8765", "--no-open"]
 
 # Optional GPU flavor: Mesa's Vulkan drivers for /dev/dri passthrough.

@@ -53,8 +53,14 @@ Handoffs live in `./handoffs/`; runtime data (queue, history, backups) lives in
 ```bash
 ./run.sh --no-open          # don't launch a browser
 ./run.sh --port 9000        # use a different port
-./run.sh --host 0.0.0.0     # reachable from other machines (read Safety first)
+./run.sh --host 0.0.0.0     # listen on every interface (read LAN below)
+./run.sh --host 0.0.0.0 --allow-host mynas.lan   # deliberate LAN opt-in
 ```
+
+LAN exposure is opt-in: binding `0.0.0.0` alone still rejects every Host
+except loopback names. Approve the hostnames/IPs you actually use with
+`--allow-host` (repeatable) or `HANDOFF_ALLOWED_HOSTS=host1,host2`; each
+visitor still needs the one-time first-run sign-in.
 
 Sample handoffs are included - try the whole flow safely with the **Preview (cat)** engine, which only prints each file.
 
@@ -76,7 +82,7 @@ Full setup for each engine: [docs/engines.md](docs/engines.md).
 
 This app executes commands on your machine. Treat handoffs as code.
 
-- **Operator-only control API.** The app signs in through a single-use first-run URL printed at startup; every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1` or a trusted private network (LAN).
+- **Operator-only control API.** The app signs in through a single-use first-run URL printed at startup; every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1`; LAN exposure is a deliberate `--allow-host` opt-in on top of that session.
 - **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended.
 - **Confinement.** With bubblewrap installed, commands can only write inside the working directory; the app's own code and plugins are mounted read-only there too.
 - **Backups.** Every handoff - and every sub-step by default - is snapshotted before it runs.

@@ -311,12 +311,15 @@ an explanation page that never contains the token.
 
 Defense in depth around the API:
 
-- **Host guard** – requests whose `Host` is not a loopback name (or empty, as
-  sent by some local clients) are rejected, so a network peer cannot use a
-  forwarded port to impersonate the local app.
+- **Host guard** (`web/deployment.py`) – the `Host` header (bracketed IPv6
+  parsed correctly) must be a loopback name or a value explicitly approved for
+  the deployment via `--allow-host` / `HANDOFF_ALLOWED_HOSTS`. Binding
+  `0.0.0.0`/`::` never widens the allowlist, an allowed Host is not
+  authentication, and a spoofed `Host` from a forwarded port cannot impersonate
+  the local app.
 - **Origin / Sec-Fetch guards** – mutating requests must come from this exact
-  deployment (`Origin` == `scheme://request.host`) and a foreign
-  `Sec-Fetch-Site` is rejected.
+  deployment (`Origin` == `scheme://request.host`, optionally pinned by
+  `HANDOFF_EXPECTED_ORIGINS`) and a foreign `Sec-Fetch-Site` is rejected.
 - **Run-conflict gate** – while a run is active, privileged mutations and
   helper launches (settings saves, plugin reload/enable/config/actions,
   llama-server start/stop, model downloads, `opencode models` refresh) return

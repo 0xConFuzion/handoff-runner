@@ -25,8 +25,25 @@ The launcher opens **http://127.0.0.1:8765** automatically.
 ```bash
 ./run.sh --no-open        # do not open a browser
 ./run.sh --port 9000      # choose a port
-./run.sh --host 0.0.0.0   # expose on the LAN (read the safety notes first)
+./run.sh --host 0.0.0.0   # listen on every interface (LAN opt-in below)
+./run.sh --host 0.0.0.0 --allow-host mynas.lan
 ```
+
+### Exposing on the LAN (optional)
+
+Binding `0.0.0.0` (or `::`) only makes the socket reachable; the app still
+rejects every request whose `Host` is not a loopback name. To serve a LAN
+deliberately, approve the hostnames or IPs you will actually browse with:
+
+- `--allow-host mynas.lan --allow-host 192.168.1.50` (repeatable), or
+- the environment variable `HANDOFF_ALLOWED_HOSTS=mynas.lan,192.168.1.50`.
+
+Approved hosts are printed at startup. The one-time first-run sign-in still
+applies to every visitor, and the printed URL points at loopback so your own
+browser always gets a session; LAN visitors open the first-run URL with their
+approved hostname (or you can hand them a second link from a fresh start).
+Optional: pin the exact origins you expect with
+`HANDOFF_EXPECTED_ORIGINS=http://mynas.lan:8765`.
 
 Runtime data is created in `./data/`:
 
