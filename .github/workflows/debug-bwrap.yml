@@ -1,0 +1,47 @@
+name: Debug bwrap
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: docker build -t smoke-debug -f Dockerfile .
+      - name: Probe outside container (host)
+        run: |
+          set +e
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>&1
+          docker info --format '{{.ServerVersion}} {{.SecurityOptions}}' 2>&1
+          uname -a
+      - name: Probe inside container
+        run: |
+          set +e
+          docker run --rm --security-opt seccomp:unconfined smoke-debug sh -c '
+            id
+            command -v bwrap; bwrap --version
+            echo "--- plain new ns ---"
+            unshare -U -r echo ns-ok 2>&1
+            echo "--- bwrap probe ---"
+            bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc -- /bin/true 2>&1; echo "bwrap_rc=$?"
+            echo "--- sysctls inside ---"
+            cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1
+            cat /proc/sys/kernel/unprivileged_userns_clone 2>&1
+            cat /proc/sys/user/max_user_namespaces 2>&1
+            uname -a
+          '
+      - name: Probe as root in container
+        run: |
+          set +e
+          docker run --rm --user root --security-opt seccomp:unconfined smoke-debug sh -c '
+            id
+            bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc -- /bin/true 2>&1; echo "bwrap_rc=$?"
+            echo "--- after setting inside ---"
+            sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>&1
+            su runner -s /bin/sh -c "bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc -- /bin/true" 2>&1; echo "bwrap2_rc=$?"
+          '
