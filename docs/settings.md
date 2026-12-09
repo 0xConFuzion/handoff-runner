@@ -197,8 +197,8 @@ The bubblewrap status is shown immediately below the confinement switch:
   switch is on.
 
 The switch and status apply inside Docker as well: the image includes
-bubblewrap and `compose.yaml` lifts the seccomp profile it needs (see
-[docker](docker.md)).
+bubblewrap and `compose.yaml` lifts the seccomp and AppArmor profiles it
+needs (see [docker](docker.md)).
 
 The System card also shows sandbox availability.
 

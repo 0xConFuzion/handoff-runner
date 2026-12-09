@@ -144,7 +144,10 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     host_work.mkdir()
 
     # --security-opt seccomp:unconfined mirrors compose.yaml; without it the
-    # probe above fails and the app would refuse confined runs.
+    # probe above fails and the app would refuse confined runs. AppArmor must
+    # be lifted too: on Ubuntu hosts Docker's docker-default profile denies the
+    # mount bubblewrap performs to make / a slave mount, which would fail every
+    # confined run with "Failed to make / slave: Permission denied".
     result = _docker(
         "run",
         "--rm",
@@ -152,6 +155,8 @@ def test_container_sandbox_confines_commands(image, tmp_path):
         "-v", f"{host_work}:/work",
         "--security-opt",
         "seccomp:unconfined",
+        "--security-opt",
+        "apparmor=unconfined",
         IMAGE,
         "python",
         "-c",

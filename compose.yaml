@@ -11,12 +11,14 @@ services:
       - "127.0.0.1:8765:8765"
     # The image ships bubblewrap, which confines each agent command to the
     # working directory. Docker's default seccomp profile blocks the user
-    # namespaces bubblewrap needs, so lift seccomp for this service
-    # (verified: unprivileged bubblewrap then runs fine as the image's
-    # non-root user). Without this option the app detects that the boundary
-    # cannot be built and refuses confined runs instead of running loose.
+    # namespaces bubblewrap needs, and on AppArmor hosts (Ubuntu) the default
+    # profile also denies the mount bubblewrap uses to make / a slave mount.
+    # Lift both for this service. Without them the app detects that the
+    # boundary cannot be built and refuses confined runs instead of running
+    # loose.
     security_opt:
       - seccomp:unconfined
+      - apparmor:unconfined
     volumes:
       - ./data:/app/data
       - ./models:/app/models
@@ -36,9 +38,10 @@ services:
     # deliberate LAN opt-in.
     ports:
       - "127.0.0.1:8766:8765"
-    # Same bubblewrap/seccomp rationale as the handoff-runner service above.
+    # Same bubblewrap rationale as the handoff-runner service above.
     security_opt:
       - seccomp:unconfined
+      - apparmor:unconfined
     devices:
       - /dev/dri:/dev/dri
     group_add:

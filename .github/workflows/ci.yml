@@ -41,9 +41,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m playwright install --with-deps chromium
-      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor,
-      # which stops bubblewrap from creating its sandbox inside the smoke
-      # container even with seccomp:unconfined. Lift it on this throwaway
-      # runner so the confinement test can prove the real boundary.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: pytest -m e2e -q
