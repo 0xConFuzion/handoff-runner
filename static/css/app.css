@@ -15,10 +15,20 @@
   --text-tertiary: #8a8a8f;
   --border: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.16);
-  --accent: #0071e3;
-  --accent-hover: #0077ed;
-  --accent-soft: rgba(0, 113, 227, 0.1);
+  /* Brand palette — mirrors static/img/logo.png */
+  --brand-surface: #16181d;
+  --brand-emerald: #10b981;
+  --brand-cyan: #06b6d4;
+  --brand-gradient: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+  /* Interactive accent: the logo emerald deepened so accent text and
+     accent-filled chips stay AA on light surfaces (5.5:1 on white). */
+  --accent: #047857;
+  --accent-hover: #036b4f;
+  --accent-soft: rgba(4, 120, 87, 0.1);
   --accent-ink: #ffffff;
+  /* Live / running indicators (nav pulse, connection, run badges). */
+  --live: #0e7490;
+  --live-soft: rgba(14, 116, 144, 0.12);
   --green: #248a3d;
   --green-bright: #34c759;
   --green-soft: rgba(52, 199, 89, 0.14);
@@ -62,9 +72,12 @@
   --text-tertiary: #b8b8bd;
   --border: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.2);
-  --accent: #2997ff;
-  --accent-hover: #409cff;
-  --accent-soft: rgba(10, 132, 255, 0.17);
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: rgba(52, 211, 153, 0.17);
+  --accent-ink: #06251b;
+  --live: #22d3ee;
+  --live-soft: rgba(34, 211, 238, 0.16);
   --green: #30d158;
   --green-bright: #30d158;
   --green-soft: rgba(48, 209, 88, 0.16);
@@ -113,15 +126,15 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
-    radial-gradient(900px 520px at 12% -12%, rgba(0, 113, 227, 0.1), transparent 62%),
-    radial-gradient(760px 480px at 102% 0%, rgba(90, 200, 250, 0.09), transparent 60%),
+    radial-gradient(900px 520px at 12% -12%, rgba(16, 185, 129, 0.1), transparent 62%),
+    radial-gradient(760px 480px at 102% 0%, rgba(6, 182, 212, 0.09), transparent 60%),
     linear-gradient(180deg, transparent 0%, var(--bg) 72%);
 }
 
 [data-theme="dark"] body::before {
   background:
-    radial-gradient(900px 520px at 12% -12%, rgba(10, 132, 255, 0.16), transparent 62%),
-    radial-gradient(760px 480px at 102% 0%, rgba(48, 209, 88, 0.05), transparent 60%),
+    radial-gradient(900px 520px at 12% -12%, rgba(16, 185, 129, 0.15), transparent 62%),
+    radial-gradient(760px 480px at 102% 0%, rgba(6, 182, 212, 0.08), transparent 60%),
     linear-gradient(180deg, transparent 0%, var(--bg) 72%);
 }
 
@@ -250,15 +263,21 @@ code {
   height: 30px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: var(--text);
-  color: var(--bg);
-  box-shadow: var(--shadow-sm);
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--brand-surface);
 }
 
-.brand-mark svg {
-  width: 18px;
-  height: 18px;
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+[data-theme="dark"] .brand-mark {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .brand-name {
@@ -323,8 +342,8 @@ code {
 }
 
 .live-dot.is-live {
-  background: var(--green-bright);
-  box-shadow: 0 0 0 3px var(--green-soft);
+  background: var(--brand-cyan);
+  box-shadow: 0 0 0 3px var(--live-soft);
   animation: pulse 2.2s var(--ease) infinite;
 }
 
@@ -353,7 +372,7 @@ code {
 }
 
 .conn.is-live .conn-dot {
-  background: var(--green-bright);
+  background: var(--brand-cyan);
 }
 
 .conn.is-live {
@@ -406,13 +425,16 @@ code {
 }
 
 .btn-primary {
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(0, 113, 227, 0.2);
+  background: var(--brand-gradient);
+  color: var(--brand-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(16, 185, 129, 0.24);
+  transition: background 0.2s var(--ease), color 0.2s var(--ease),
+    transform 0.15s var(--ease), box-shadow 0.2s var(--ease), opacity 0.2s,
+    filter 0.2s var(--ease);
 }
 
 .btn-primary:hover {
-  background: var(--accent-hover);
+  filter: brightness(1.07);
 }
 
 .btn-secondary {
@@ -1122,8 +1144,8 @@ code {
 }
 
 .pill.is-running {
-  background: var(--green-soft);
-  color: var(--green);
+  background: var(--live-soft);
+  color: var(--live);
 }
 
 .pill.is-success {
@@ -1167,9 +1189,9 @@ code {
   height: 100%;
   width: 0%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+  background: var(--brand-gradient);
   transition: width 0.5s var(--spring);
-  box-shadow: 0 0 12px var(--accent-soft);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.28);
 }
 
 .run-stats {
@@ -1755,7 +1777,7 @@ code {
 
 .engine-option.is-selected .engine-option-icon {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .engine-option-icon svg {
@@ -2898,6 +2920,12 @@ code {
 .queue-run-badge.is-failed .run-badge-dot { background: var(--red); }
 .queue-run-badge.is-cancelled { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
 .queue-run-badge.is-cancelled .run-badge-dot { background: var(--amber); }
+.queue-run-badge.is-running {
+  color: var(--live);
+  background: var(--live-soft);
+  border-color: transparent;
+}
+.queue-run-badge.is-running .run-badge-dot { background: var(--brand-cyan); }
 
 .badge.is-stale {
   color: var(--amber);
@@ -3071,7 +3099,7 @@ code {
   margin-left: 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 9.5px;
 }
 
@@ -4190,7 +4218,7 @@ code {
   width: 0;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+  background: var(--brand-gradient);
   transition: width 0.35s var(--spring);
 }
 
@@ -4401,7 +4429,7 @@ code {
   padding: 1px 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 8.5px;
   font-weight: 700;
   text-transform: uppercase;

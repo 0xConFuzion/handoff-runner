@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="static/img/logo-256.png" width="104" alt="Handoff Runner">
+</p>
+
 # Handoff Runner
 
 **Run your markdown handoffs in order, through any coding agent, and watch every step live.**
@@ -108,7 +112,7 @@ app.py          Flask app, JSON API, SSE stream, entry point
 handoff_runner/ core: config, sandbox, backups, store, runner, plugins, importers, engines
 plugins/        bundled OpenCode, Markdown Tasks, plan-then-code, Watchdog, Hugging Face, ModelScope, extensions
 templates/      index.html
-static/         app.css, app.js
+static/         app.css, app.js, img/ (logo and icons)
 tests/          pytest unit and Playwright end-to-end tests
 handoffs/       your markdown handoffs (samples included)
 data/           app.db, backups/, transient substep prompts
