@@ -87,7 +87,19 @@ def run(command, read_only):
         read_only=read_only,
         protected_paths=[data],
     )
-    assert wrapped is not None, "wrap_command returned None in the container"
+    if wrapped is None:
+        import shutil
+        binary = shutil.which("bwrap") or "bwrap"
+        probe = subprocess.run(
+            [binary, "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
+             "--proc", "/proc", "--", "/bin/true"],
+            capture_output=True, text=True,
+        )
+        raise AssertionError(
+            "wrap_command returned None in the container; "
+            f"binary={binary} probe_rc={probe.returncode} "
+            f"probe_err={probe.stderr.strip()[-400:]!r}"
+        )
     proc = subprocess.run(wrapped, capture_output=True, text=True, timeout=120)
     return proc.returncode, proc.stdout, proc.stderr
 

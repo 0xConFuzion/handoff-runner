@@ -55,3 +55,6 @@ jobs:
       - run: pytest -m e2e -q
         env:
           SMOKE_APPARMOR_PROFILE: handoff-runner
+      - name: Dump AppArmor denials
+        if: failure()
+        run: sudo dmesg | grep -iE 'apparmor="DENIED"|apparmor=.*operation' | tail -30 || true
