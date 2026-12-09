@@ -10,6 +10,7 @@ directory; no project data is touched.
 """
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -236,20 +237,60 @@ def test_all_malformed_steps_files_still_abort(env):
     assert env.manager.snapshot()["state"] == "idle"
 
 
-def test_container_run_uses_the_container_as_the_boundary(env, monkeypatch):
+def test_container_run_refuses_when_sandbox_cannot_be_built(env, monkeypatch):
     from handoff_runner import sandbox
 
     _queue_file(env, "single.md", "# Single\n", mode="single")
     monkeypatch.setattr(sandbox, "in_container", lambda: True)
+    monkeypatch.setattr(
+        sandbox, "_BWRAP", {"checked": True, "binary": "", "usable": False}
+    )
     options = _options(env)
+    options["engine"] = "cli"
+    options["command_template"] = "true"
     options["sandbox_runs"] = True
 
-    env.manager.start(["single.md"], options)
+    snapshot = env.manager.start(["single.md"], options)
     _wait_idle(env.manager)
 
     texts = _log_texts(env.manager)
-    assert any("container is the filesystem boundary" in text for text in texts)
-    assert not any("bubblewrap" in text for text in texts)
+    assert any(
+        "Sandbox was requested but could not be built" in text for text in texts
+    )
+    persisted = env.store.get_run(snapshot["run"]["id"])
+    assert persisted["status"] == "failed"
+    assert persisted["items"][0]["status"] == "failed"
+    assert "Sandbox unavailable" in persisted["items"][0]["note"]
+
+
+def test_container_run_confines_commands_when_bwrap_available(env, monkeypatch):
+    from handoff_runner import sandbox
+
+    binary = shutil.which("bwrap")
+    if not binary:
+        pytest.skip("bubblewrap is not installed")
+    _queue_file(env, "single.md", "# Single\n", mode="single")
+    monkeypatch.setattr(sandbox, "in_container", lambda: True)
+    monkeypatch.setattr(
+        sandbox, "_BWRAP", {"checked": True, "binary": binary, "usable": True}
+    )
+    options = _options(env)
+    options["engine"] = "cli"
+    options["command_template"] = "printf sandboxed > marker.txt"
+    options["sandbox_runs"] = True
+
+    snapshot = env.manager.start(["single.md"], options)
+    _wait_idle(env.manager)
+
+    # The container is NOT the boundary: the per-command wrap still applies.
+    texts = _log_texts(env.manager)
+    assert any("Filesystem sandbox active" in text for text in texts)
+    assert not any("container is the filesystem boundary" in text for text in texts)
+    persisted = env.store.get_run(snapshot["run"]["id"])
+    assert persisted["status"] == "success"
+    assert persisted["items"][0]["status"] == "success"
+    # The command ran inside the wrapped sandbox and wrote its workdir.
+    assert (env.tmp / "marker.txt").read_text(encoding="utf-8") == "sandboxed"
 
 
 def test_completed_tasks_are_skipped_by_default(env):

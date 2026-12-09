@@ -12,7 +12,7 @@ and which optional integrations work out of the box.
 | Update | `git pull` + pip | Pull or rebuild the image |
 | Python/Flask dependencies | On your host | Baked into the image |
 | GPU-accelerated llama.cpp | Native detection + managed install | Vulkan image with `/dev/dri`, or a host `llama-server` through **Local API** |
-| bubblewrap confinement | Works when installed | Not used - the container is the boundary |
+| bubblewrap confinement | Works when installed | Shipped in the image; compose enables it (see below) |
 | OpenCode / other CLIs | Host install and sign-in | Install or mount them into the container |
 | Working directory | Any host path | Must be bind-mounted; set it in Settings |
 | Data | `./data`, `./models`, `./handoffs` | The same folders as volumes |
@@ -56,14 +56,20 @@ docker compose up --build         # bare, http://127.0.0.1:8765
 docker compose --profile vulkan up -d handoff-runner-vulkan   # Vulkan, :8766
 ```
 
-In a container the app detects it is containerized and:
+The same per-command confinement works inside the container. The image
+ships bubblewrap, and `compose.yaml` runs the service with
+`seccomp:unconfined` because Docker's default seccomp profile blocks the
+user namespaces bubblewrap needs (verified: unprivileged bubblewrap then
+runs fine as the image's non-root user). With that in place each command is
+confined exactly as on bare metal - the working directory writable (or
+read-only for a planning pass), and the handoffs, data, backups, models,
+and the app's own code mounted read-only.
 
-- treats the container as the filesystem boundary,
-- hides the bubblewrap controls,
-- logs `Running in a container · the container is the filesystem boundary.`
-
-So there is no bubblewrap setup to do for Docker, and the image does not
-include it.
+So there is no bubblewrap setup to do for Docker. If you run the image
+without that option (for example a plain `docker run`), add
+`--security-opt seccomp:unconfined` yourself - otherwise the app detects
+that the boundary cannot be built and refuses confined runs instead of
+running them loose.
 
 ### One-time container setup
 
@@ -111,6 +117,9 @@ rejected even when the port is reachable.
 - The security posture: a one-time first-run sign-in gates every API and SSE
   endpoint, and the Host guard keeps it loopback-only unless you explicitly
   approve LAN hosts.
+- The sandbox: bubblewrap confines every command the same way in both
+  modes (the compose service lifts seccomp so it works inside the
+  container).
 
 ## Moving between them
 

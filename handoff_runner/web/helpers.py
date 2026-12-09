@@ -147,6 +147,10 @@ def queue_payload() -> list[dict]:
 def run_options() -> dict[str, Any]:
     settings = public_settings()
     raw = raw_settings()
+    models_dir = str(raw.get("models_dir") or "").strip()
+    models_path = Path(models_dir).expanduser() if models_dir else config.MODELS_DIR
+    if models_dir and not models_path.is_absolute():
+        models_path = config.BASE_DIR / models_path
     return {
         "engine": settings["engine"],
         "handoff_dir": settings["handoff_dir"],
@@ -163,6 +167,7 @@ def run_options() -> dict[str, Any]:
         "step_models_all_engines": settings["step_models_all_engines"],
         "backups_dir": str(config.BACKUPS_DIR),
         "data_dir": str(config.DATA_DIR),
+        "models_dir": str(models_path),
         "opencode_binary": settings["opencode_binary"],
         "opencode_model": settings["opencode_model"],
         "opencode_agent": settings["opencode_agent"],

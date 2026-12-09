@@ -9,9 +9,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/home/runner \
     PATH=/opt/venv/bin:$PATH
 
+# bubblewrap gives the app its per-command filesystem boundary, inside the
+# container as well as on bare metal; compose.yaml lifts the seccomp profile
+# Docker's default would use to block it.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        python3 python3-venv ca-certificates \
+        python3 python3-venv ca-certificates bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 
 RUN userdel -r ubuntu 2>/dev/null || true \
@@ -36,8 +39,8 @@ EXPOSE 8765
 CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8765", "--no-open"]
 
 # Optional GPU flavor: Mesa's Vulkan drivers for /dev/dri passthrough.
-# The app detects the container and uses the container as the boundary,
-# so bubblewrap is deliberately not installed.
+# Inherits bubblewrap from the base image, so agents stay confined
+# per-command exactly as in the bare image.
 FROM base AS vulkan
 USER root
 RUN apt-get update \

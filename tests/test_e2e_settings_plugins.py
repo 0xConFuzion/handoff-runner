@@ -149,7 +149,7 @@ def test_unchanged_edit_does_not_raise_the_dirty_guard(e2e_page):
     assert page.locator("#modalTitle").count() == 0
 
 
-def test_container_hides_bubblewrap_controls(e2e_page, monkeypatch):
+def test_container_shows_bubblewrap_controls(e2e_page, monkeypatch):
     from handoff_runner import sandbox
 
     monkeypatch.setattr(sandbox, "in_container", lambda: True)
@@ -157,12 +157,15 @@ def test_container_hides_bubblewrap_controls(e2e_page, monkeypatch):
     page.goto(e2e_page.base)
     page.click("#tabSettings")
     page.wait_for_selector("#sandboxRow", state="attached")
-    sandbox = page.evaluate(
+    state = page.evaluate(
         "() => fetch('/api/state').then((r) => r.json()).then((d) => d.sandbox)"
     )
-    assert sandbox["container"] is True
-    assert page.locator("#sandboxRow").is_hidden()
-    assert page.locator("#sandboxNote").is_hidden()
+    assert state["container"] is True
+    # Confinement is enforced per command inside containers as well, so the
+    # controls stay visible instead of being hidden.
+    assert page.locator("#sandboxRow").is_visible()
+    assert page.locator("#sandboxNote").is_visible()
+    assert "bubblewrap" in page.locator("#sandboxNote").inner_text()
 
 
 def test_configure_button_keeps_dirty_guard(e2e_page_temp):

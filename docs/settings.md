@@ -180,7 +180,10 @@ fails with `tool call denied`.
 The plan-then-code planning pass runs with `read_only=True`: `write_file` and
 `edit_file` are rejected, and commands run under the sandbox's read-only mode.
 `run_command` still honours `auto_safe`, so a planning model that asks to run a
-command prompts before anything executes.
+command prompts before anything executes. Command Review sees the same state:
+the read-only flag travels with the approval, and during a read-only pass it
+escalates commands that would write or build, so its auto mode cannot let a
+planning model past the boundary.
 
 `never` is the highest-risk setting. It gets the same amber warning treatment as
 OpenCode auto-approve, and should only be used on handoffs you trust.
@@ -192,6 +195,10 @@ The bubblewrap status is shown immediately below the confinement switch:
 - Green: **bubblewrap detected**. If the switch is on, commands run confined.
 - Amber: **bubblewrap was not found**. Runs continue unconfined even if the
   switch is on.
+
+The switch and status apply inside Docker as well: the image includes
+bubblewrap and `compose.yaml` lifts the seccomp profile it needs (see
+[docker](docker.md)).
 
 The System card also shows sandbox availability.
 

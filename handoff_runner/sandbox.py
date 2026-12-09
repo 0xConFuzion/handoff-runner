@@ -69,8 +69,8 @@ def _detect_container() -> bool:
 def in_container() -> bool:
     """Return True when the app runs inside a container (cached).
 
-    In a container the container itself is the filesystem boundary, so the
-    runner skips bubblewrap and the UI hides its controls.
+    Used for the System card's diagnostics; the runner applies the same
+    per-command bubblewrap boundary inside containers as on the host.
     """
     if _CONTAINER["checked"]:
         return bool(_CONTAINER["inside"])

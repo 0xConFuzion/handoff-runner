@@ -258,6 +258,39 @@ class TestApprovals:
         )
         assert manager.decisions == [("approval-1", "deny")]
 
+    def test_auto_allows_writes_during_writable_pass(self, review, tmp_path):
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(
+            _approval("touch notes.md", approval_id="approval-w"),
+            {
+                "review_mode": "auto",
+                "auto_max_per_run": "10",
+                "allow_workdir_writes": "1",
+            },
+        )
+        assert manager.decisions == [("approval-w", "allow")]
+
+    def test_auto_holds_writes_during_read_only_pass(self, review, tmp_path):
+        # The runner stamps approvals from a planning pass with read_only;
+        # auto mode must not let a write through on that basis.
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        approval = _approval("touch notes.md", approval_id="approval-ro")
+        approval["read_only"] = True
+        service._on_approval(
+            approval,
+            {
+                "review_mode": "auto",
+                "auto_max_per_run": "10",
+                "allow_workdir_writes": "1",
+            },
+        )
+        assert manager.decisions == []
+        published = _reviews(manager)
+        assert published[0]["verdict"]["decision"] == "escalate"
+        assert "read-only pass" in published[0]["verdict"]["reason"]
+
     def test_auto_does_not_allow_medium_confidence(self, review, tmp_path):
         manager = FakeManager()
         service = _service(review, _ctx(manager, tmp_path))

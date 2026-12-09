@@ -1210,7 +1210,7 @@ class ToolExecutor:
         wrapped: list[str] | None = None
         if self.sandbox_enabled:
             protected: list[Path] = [file_path.parent]
-            for key in ("data_dir", "backups_dir"):
+            for key in ("data_dir", "backups_dir", "models_dir"):
                 value = str(options.get(key) or "")
                 if value:
                     protected.append(Path(value))

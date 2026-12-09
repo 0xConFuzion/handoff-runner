@@ -2331,21 +2331,18 @@ function renderSettingsSafety() {
 
   const sandboxNote = $('#sandboxNote');
   const sandboxRow = $('#sandboxRow');
-  const inContainer = Boolean(S.sandbox && S.sandbox.container);
-  if (sandboxRow) sandboxRow.hidden = inContainer;
+  // The controls apply inside containers as well: the image ships bubblewrap
+  // and the app confines each command there, same as on bare metal.
+  if (sandboxRow) sandboxRow.hidden = false;
   if (sandboxNote) {
-    sandboxNote.hidden = inContainer;
-    if (inContainer) {
-      // The container is the boundary; bubblewrap controls are irrelevant.
+    const available = S.sandbox ? S.sandbox.available !== false : true;
+    const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
+    sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
+    sandboxNote.hidden = false;
+    if (available) {
+      sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
     } else {
-      const available = S.sandbox ? S.sandbox.available !== false : true;
-      const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
-      sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
-      if (available) {
-        sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
-      } else {
-        sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
-      }
+      sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
     }
   }
 }

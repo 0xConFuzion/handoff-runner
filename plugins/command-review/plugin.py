@@ -475,6 +475,7 @@ class CommandReviewService(BaseService):
             command,
             workdir=workdir,
             allow_workdir_writes=_truthy(config.get("allow_workdir_writes")),
+            read_only=_truthy(approval.get("read_only")),
         )
         self._record_verdict(approval, judged, mode)
         if mode == "auto" and self._auto_act(approval_id, judged, config):

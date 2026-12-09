@@ -769,6 +769,7 @@ class RunManager:
         call: Any,
         *,
         deadline: float | None = None,
+        read_only: bool = False,
     ) -> str:
         """Block until the user allows or denies one mutating tool call.
 
@@ -797,6 +798,7 @@ class RunManager:
                 "item_id": item.get("id"),
                 "tool_name": str(self._call_attribute(call, "name", "") or ""),
                 "summary": self._approval_summary(call),
+                "read_only": bool(read_only),
                 "arguments": copy.deepcopy(
                     self._call_attribute(call, "arguments", {}) or {}
                 ),
@@ -1208,14 +1210,7 @@ class RunManager:
             )
 
             if bool(options.get("sandbox_runs", True)):
-                if sandbox.in_container():
-                    self._log(
-                        None,
-                        "Running in a container · the container is the "
-                        "filesystem boundary.",
-                        "system",
-                    )
-                elif sandbox.bwrap_available():
+                if sandbox.bwrap_available():
                     self._log(
                         None,
                         f"Filesystem sandbox active · writes limited to {workdir}",
@@ -1475,7 +1470,7 @@ class RunManager:
             deadline=deadline,
             read_only=read_only,
             request_approval=lambda call: self.request_tool_approval(
-                item, call, deadline=deadline
+                item, call, deadline=deadline, read_only=read_only
             ),
             emit_tool_event=lambda event: self._emit_tool_event(item["id"], event),
             log_partial=lambda text, stream="stdout": self._log_partial(
@@ -1614,9 +1609,9 @@ class RunManager:
         )
         wrapped: list[str] | None = None
         sandbox_error = ""
-        if bool(options.get("sandbox_runs", True)) and not sandbox.in_container():
+        if bool(options.get("sandbox_runs", True)):
             protected = [file_path.parent]
-            for key in ("data_dir", "backups_dir"):
+            for key in ("data_dir", "backups_dir", "models_dir"):
                 value = str(options.get(key) or "")
                 if value:
                     protected.append(Path(value))
