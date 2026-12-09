@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from handoff_runner.agent.chat import ChatResult, StreamAssembler
+from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.store import now_iso
 
 ANSI_RE = re.compile(
@@ -280,7 +281,10 @@ class LlamaServer:
         self._publish_status()
         self._append_log(f"$ {shlex.join(args)}")
 
-        child_env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        # The server is a helper launched by the privileged Flask process, so
+        # it gets the same scrubbed environment as agent commands: the app's
+        # API keys and cloud credentials stay in the parent.
+        child_env = {**allowlisted_environ(), "PYTHONUNBUFFERED": "1"}
         library_dir = str(binary_path.parent)
         if os.name == "posix":
             key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"

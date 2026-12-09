@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from auth_util import authenticate
+
 PLAN = "# Plan\n\n- [ ] First task\n- [ ] Second task\n"
 
 
@@ -32,6 +34,7 @@ def client(tmp_path, monkeypatch):
         {"handoff_dir": str(handoffs), "workdir": str(tmp_path), "engine": "preview"}
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module, handoffs
     sys.modules.pop("app", None)
 

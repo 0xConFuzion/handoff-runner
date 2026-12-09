@@ -1,7 +1,62 @@
 # API reference
 
-All endpoints are local JSON endpoints. There is no authentication; bind the
-server to `127.0.0.1` unless you understand the exposure.
+All endpoints are local JSON endpoints. Bind the server to `127.0.0.1` unless
+you understand the exposure.
+
+## Authentication
+
+Every `/api/*` endpoint - GET, mutating, and the SSE stream - requires the
+operator's browser session. The only way to obtain one is the one-time
+first-run URL printed in the terminal when the app starts:
+
+- `GET /first-run?bootstrap=<token>` - exchange the token for a session and
+  sign the calling browser in.
+- `POST /api/auth/logout` - invalidate the session.
+
+The token is high-entropy, single-use (it rotates the moment it is consumed),
+and expires if not opened within a few minutes. It is never embedded in the
+HTML/JS payload, written to logs or handoffs, or passed to agent subprocesses,
+so the agents the app runs cannot mint a session or call the API. Sessions
+slide for 12 hours of activity; a signed-in browser keeps working across
+reloads. Requests without a session get:
+
+```json
+{ "error": "Authentication required. Open the first-run URL printed in the terminal where the app started." }
+```
+
+with status `401`. To script the API, capture the `Set-Cookie` from the
+first-run exchange (cookie name `hr_session`) and send it on every request.
+
+Mutating routes additionally enforce session-aware CSRF protection: the
+`Origin` header, when present, must name this exact deployment (scheme, host,
+and port), and a foreign `Sec-Fetch-Site` is rejected with
+`{ "error": "Forbidden origin." }` and status `403`.
+
+While a run is active, privileged mutations and helper launches (settings
+saves, plugin reload/enable/config/actions, the llama.cpp server start/stop,
+model downloads, and `GET /api/opencode/models?refresh=1`) return:
+
+```json
+{ "error": "A run is in progress. Privileged changes and helper launches are paused until it finishes; status, stream, approvals, and stop still work." }
+```
+
+with status `409`. Status reads, the SSE stream, approvals, and stop keep
+working so the operator can supervise and abort the run.
+
+### `GET /first-run?bootstrap=<token>`
+
+Exchanges the current one-time token for a session. On success returns `302`
+to `/` with `Set-Cookie: hr_session=...; HttpOnly; SameSite=Strict` (no
+`Secure` flag on loopback deployments; the session TTL is 12 hours sliding).
+A missing, wrong, expired, or already-used token renders an explanation page
+with status `403` and no cookie.
+
+### `POST /api/auth/logout`
+
+Deletes the caller's session. Returns `{ "ok": true }` with the session
+cookie cleared.
+
+## Errors
 
 Errors use:
 
@@ -9,7 +64,7 @@ Errors use:
 { "error": "Human-readable message" }
 ```
 
-with an appropriate HTTP status (400, 404, 409, or 500 from Flask).
+with an appropriate HTTP status (400, 401, 403, 404, 409, or 500 from Flask).
 
 ## State
 

@@ -53,8 +53,20 @@ def app_server(tmp_path):
         target=server.serve_forever, daemon=True, name="hr-e2e-import-server"
     )
     thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}", handoffs
+        # The urllib side of the tests needs the operator session too.
+        # Exchange one bootstrap token for a cookie; the browser pages each
+        # consume their own through the still-current token on ``app_module``.
+        import http.cookiejar
+
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar)
+        )
+        opener.open(f"{url}/first-run?{app_module.control.bootstrap_query()}").read()
+        cookie = "; ".join(f"{c.name}={c.value}" for c in jar)
+        yield url, handoffs, app_module, cookie
     finally:
         server.shutdown()
         server.server_close()
@@ -63,14 +75,23 @@ def app_server(tmp_path):
         sys.modules.pop("app", None)
 
 
+def _open_app(page, base_url: str, app_module) -> None:
+    """Sign the page in through its own one-time first-run URL, then load the app."""
+    page.goto(
+        f"{base_url}/first-run?{app_module.control.bootstrap_query()}",
+        wait_until="networkidle",
+    )
+    page.goto(base_url, wait_until="networkidle")
+
+
 def test_upload_previews_before_adding(app_server, tmp_path):
-    base_url, _handoffs = app_server
+    base_url, _handoffs, app_module, _cookie = app_server
     source = tmp_path / "uploaded.md"
     source.write_text(SOURCE, encoding="utf-8")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
-        page.goto(base_url, wait_until="networkidle")
+        _open_app(page, base_url, app_module)
         page.set_input_files("#fileInput", source)
 
         row = page.locator(".upload-row")
@@ -86,11 +107,14 @@ def test_upload_previews_before_adding(app_server, tmp_path):
 
 
 def test_upload_hides_step_detection_without_an_importer(app_server, tmp_path):
-    base_url, _handoffs = app_server
+    base_url, _handoffs, app_module, cookie = app_server
     request = urllib.request.Request(
         base_url + "/api/settings",
         data=json.dumps({"plugin.markdown-tasks.enabled": "0"}).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Cookie": cookie,
+        },
         method="POST",
     )
     urllib.request.urlopen(request).read()
@@ -100,7 +124,7 @@ def test_upload_hides_step_detection_without_an_importer(app_server, tmp_path):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
-        page.goto(base_url, wait_until="networkidle")
+        _open_app(page, base_url, app_module)
         page.set_input_files("#fileInput", source)
 
         row = page.locator(".upload-row")
@@ -117,13 +141,13 @@ def test_upload_hides_step_detection_without_an_importer(app_server, tmp_path):
 
 
 def test_import_preview_adds_selected_tasks(app_server):
-    base_url, handoffs = app_server
+    base_url, handoffs, app_module, _cookie = app_server
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
         console_errors = []
         page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
-        page.goto(base_url, wait_until="networkidle")
+        _open_app(page, base_url, app_module)
         page.locator("#importTasksBtn").click()
         page.locator("#importContent").fill(SOURCE)
         page.locator("#importSourceName").fill("plan.md")
@@ -148,7 +172,7 @@ def test_import_preview_adds_selected_tasks(app_server):
 
 
 def test_import_selected_tasks_as_one_substep_handoff(app_server):
-    base_url, handoffs = app_server
+    base_url, handoffs, app_module, _cookie = app_server
     source = """# Bundle
 
 - [ ] First bundled task
@@ -163,7 +187,7 @@ def test_import_selected_tasks_as_one_substep_handoff(app_server):
         page = browser.new_page()
         console_errors = []
         page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
-        page.goto(base_url, wait_until="networkidle")
+        _open_app(page, base_url, app_module)
         before = page.locator(".queue-item").count()
 
         page.locator("#importTasksBtn").click()

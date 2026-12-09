@@ -5,7 +5,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import backup, config, sandbox
+from handoff_runner import backup, binary_policy, config, sandbox
 from handoff_runner.engines import openai_api
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.settings_schema import (
@@ -29,8 +29,27 @@ def api_settings_get():
     )
 
 
+def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Path | None:
+    """Resolve a helper binary setting and enforce the trusted-binary policy.
+
+    Returns the canonical path when the value resolves, or ``None`` when it
+    resolves to nothing (kept as typed so the usual "not found" error fires
+    later).  Raises :class:`binary_policy.UntrustedBinaryError` when the file
+    lives under a folder the app controls (workdir, handoffs, data, backups,
+    models, app root).
+    """
+    roots = binary_policy.app_untrusted_roots(
+        workdir=str(current.get("workdir") or ""),
+        handoff_dir=str(current.get("handoff_dir") or ""),
+    )
+    return binary_policy.resolve_configured(value, roots, label=f"{key} binary")
+
+
 @bp.post("/api/settings")
 def api_settings_save():
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     try:
         data = request.get_json(silent=False)
     except Exception:  # noqa: BLE001
@@ -121,11 +140,21 @@ def api_settings_save():
             return helpers.error("The filesystem root cannot be used as a working directory.")
         updated["workdir"] = str(workdir)
 
-    if "llama_binary" in updated and updated["llama_binary"]:
-        binary = Path(updated["llama_binary"]).expanduser()
-        if not binary.is_file():
-            return helpers.error(f"llama-server not found at: {binary}")
-        updated["llama_binary"] = str(binary.resolve())
+    # Helper binaries are executed by this privileged process, so a value
+    # that resolves into an agent-writable or app-controlled folder is
+    # refused outright (the sandbox-to-control-API escape).
+    for key in ("opencode_binary", "llama_binary"):
+        if key not in updated or not updated[key]:
+            continue
+        try:
+            resolved = _validate_helper_binary(key, updated[key], current)
+        except binary_policy.UntrustedBinaryError as exc:
+            return helpers.error(str(exc))
+        if resolved is None:
+            continue  # stays as typed; runtime fails with "not found"
+        if key == "llama_binary" and not resolved.is_file():
+            return helpers.error(f"llama-server not found at: {resolved}")
+        updated[key] = str(resolved)
     if "model_path" in updated and updated["model_path"]:
         model = Path(updated["model_path"]).expanduser()
         if not model.is_file():

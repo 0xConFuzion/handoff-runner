@@ -13,6 +13,8 @@ import pytest
 
 from handoff_runner.plugin_api import ModelSourceError
 
+from auth_util import authenticate
+
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
@@ -36,6 +38,7 @@ def client(tmp_path, monkeypatch):
         }
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module, tmp_path
     sys.modules.pop("app", None)
 

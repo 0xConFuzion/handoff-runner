@@ -34,7 +34,21 @@ pip install -r requirements.txt
 ./run.sh
 ```
 
-The app opens at **http://127.0.0.1:8765**. Handoffs live in `./handoffs/`; runtime data (queue, history, backups) lives in `./data/`.
+At startup the app prints a **first-run URL** and opens it in your browser:
+
+```text
+  Handoff Runner 1.7.0
+  http://127.0.0.1:8765
+
+  First run: open this URL to sign in (single-use, expires in a few minutes):
+  http://127.0.0.1:8765/first-run?bootstrap=<token>
+```
+
+Opening that one-time link signs the browser in. Every API call - including
+reads - then requires the resulting session, so the coding agents the app runs
+cannot drive it. If you missed the link, restart the app to print a fresh one.
+Handoffs live in `./handoffs/`; runtime data (queue, history, backups) lives in
+`./data/`.
 
 ```bash
 ./run.sh --no-open          # don't launch a browser
@@ -62,9 +76,9 @@ Full setup for each engine: [docs/engines.md](docs/engines.md).
 
 This app executes commands on your machine. Treat handoffs as code.
 
-- **No authentication.** Keep it on `127.0.0.1` or a trusted private network (LAN).
+- **Operator-only control API.** The app signs in through a single-use first-run URL printed at startup; every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1` or a trusted private network (LAN).
 - **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended.
-- **Confinement.** With bubblewrap installed, commands can only write inside the working directory.
+- **Confinement.** With bubblewrap installed, commands can only write inside the working directory; the app's own code and plugins are mounted read-only there too.
 - **Backups.** Every handoff - and every sub-step by default - is snapshotted before it runs.
 - **Preview engine.** Validate queue order, streaming, and history without invoking a model.
 

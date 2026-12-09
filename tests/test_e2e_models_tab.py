@@ -10,6 +10,8 @@ import pytest
 
 from handoff_runner.plugin_api import ModelSourceError
 
+from auth_util import authenticate
+
 pytestmark = pytest.mark.e2e
 
 MODEL_REPOS = [
@@ -207,7 +209,9 @@ def test_models_tab_without_sources_still_works(e2e_page):
     page.wait_for_selector("#modelsLocalList", state="attached")
 
     # Direct API calls degrade with a clear error instead of crashing.
-    response = app.app.test_client().get("/api/model-sources/huggingface/search")
+    client = app.app.test_client()
+    authenticate(client, app)
+    response = client.get("/api/model-sources/huggingface/search")
     assert response.status_code == 409
 
 

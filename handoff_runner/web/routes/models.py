@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import config
+from handoff_runner import binary_policy, config
 from handoff_runner.engines import opencode, openai_api
 from handoff_runner.engines.llamacpp import LlamaError, scan_models
 from handoff_runner.web import deps, helpers
@@ -15,27 +15,54 @@ from handoff_runner.web import deps, helpers
 bp = Blueprint("models", __name__)
 
 
+def _untrusted_roots() -> tuple:
+    settings = helpers.raw_settings()
+    return binary_policy.app_untrusted_roots(
+        workdir=str(settings.get("workdir") or ""),
+        handoff_dir=str(settings.get("handoff_dir") or ""),
+    )
+
+
 @bp.get("/api/opencode/models")
 def api_opencode_models():
+    # A forced refresh launches the CLI; that is a helper launch and is
+    # paused while a run is active.  Cached reads stay available.
+    if request.args.get("refresh") == "1":
+        conflict = helpers.run_conflict()
+        if conflict:
+            return conflict
+    roots = _untrusted_roots()
     settings = helpers.raw_settings()
     binary = settings["opencode_binary"]
     force = request.args.get("refresh") == "1"
     try:
-        data = opencode.list_models(binary, force=force, provider="opencode-go")
+        data = opencode.list_models(
+            binary, force=force, provider="opencode-go", untrusted=roots
+        )
     except opencode.OpenCodeError as exc:
+        # The binary may itself be the problem (e.g. it sits under an
+        # untrusted folder), so the diagnostics must not raise again.
+        try:
+            binary_path = opencode.find_binary(binary, untrusted=roots)
+        except opencode.OpenCodeError:
+            binary_path = ""
+        try:
+            auth = opencode.auth_lines(binary, untrusted=roots)
+        except opencode.OpenCodeError:
+            auth = []
         return jsonify(
             {
                 "error": str(exc),
                 "models": [],
-                "auth": opencode.auth_lines(binary),
-                "binary": opencode.find_binary(binary),
+                "auth": auth,
+                "binary": binary_path,
             }
         ), 400
     return jsonify(
         {
             **data,
-            "auth": opencode.auth_lines(binary),
-            "binary": opencode.find_binary(binary),
+            "auth": opencode.auth_lines(binary, untrusted=roots),
+            "binary": opencode.find_binary(binary, untrusted=roots),
             "models": data["models"],
         }
     )
@@ -76,6 +103,9 @@ def api_llama_status():
 
 @bp.post("/api/llama/start")
 def api_llama_start():
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     data = request.get_json(silent=True) or {}
     cfg = llama_config()
     if data.get("model_path"):
@@ -97,6 +127,9 @@ def api_llama_start():
 
 @bp.post("/api/llama/stop")
 def api_llama_stop():
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     deps.manager.llama.stop()
     return jsonify(deps.manager.llama.status())
 

@@ -11,6 +11,8 @@ import sys
 
 import pytest
 
+from auth_util import authenticate
+
 CHECKBOX_DOC = """# Plan
 
 - [ ] First task
@@ -46,6 +48,7 @@ def client(tmp_path, monkeypatch):
         }
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module, handoffs
     sys.modules.pop("app", None)
 

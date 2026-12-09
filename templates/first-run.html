@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Handoff Runner — first run</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #f5f5f7; color: #1d1d1f; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #161618; color: #f5f5f7; }
+      .card { border-color: #333; }
+    }
+    .card {
+      max-width: 34rem; margin: 1.5rem; padding: 2rem 2.25rem; background: #fff;
+      border: 1px solid #e3e3e6; border-radius: 14px; box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+    }
+    h1 { margin: 0 0 .5rem; font-size: 1.35rem; }
+    p { margin: .75rem 0; color: inherit; opacity: .85; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: .9em; background: rgb(120 120 128 / 14%); padding: .1em .4em; border-radius: 5px;
+    }
+    .error { color: #b3261e; font-weight: 600; }
+    @media (prefers-color-scheme: dark) { .error { color: #ff6b64; } }
+    .mark { display: inline-block; width: 1.1em; height: 1.1em; border-radius: 3px; background: currentColor; opacity: .8; }
+  </style>
+</head>
+<body>
+  <main class="card" id="main">
+    <h1><span class="mark" aria-hidden="true"></span> Handoff Runner — operator check-in</h1>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% endif %}
+    <p>
+      This server is locked. Handoff Runner only accepts commands from an
+      operator session, so it cannot be driven by the coding agents it runs.
+    </p>
+    <p>
+      Open the <strong>first-run URL</strong> printed in the terminal where
+      <code>python -m app</code> (or <code>python app.py</code>) started. The
+      link is single-use: it signs this browser in and then stops working, and
+      it expires if not opened within a few minutes.
+    </p>
+    <p>
+      If you missed it, restart the app to print a fresh first-run URL.
+    </p>
+  </main>
+</body>
+</html>

@@ -11,6 +11,7 @@ handoff_runner/
   config.py     Filesystem paths, defaults, CLI/llama detection
   store.py      SQLite access: settings, queue, runs, items, logs
   runner.py     Core queue execution, subprocess lifecycle, cancellation
+  auth policy   web/auth.py (ControlChannel), envpolicy.py, binary_policy.py
   plugin_api.py Provider/importer/workflow/service interfaces and result types
   plugin_registry.py  Built-in + external extension discovery/validation/config
   task_import.py  Importer sources, rendering, safe writes, queue sync
@@ -22,7 +23,7 @@ handoff_runner/
   engines/      opencode.py, llamacpp.py, openai_api.py
   integrations/ downloads.py, llama_installer.py, huggingface.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, extensions
-templates/      Single-page shell
+templates/      Single-page shell + first-run check-in page
 static/         CSS design system and vanilla JS client
 ```
 
@@ -30,11 +31,17 @@ static/         CSS design system and vanilla JS client
 
 ```text
 Browser
+  │  GET /first-run?bootstrap=<token>   (once, at startup)
+  ▼
+ControlChannel (web/auth.py)
+  │  validates the single-use token, sets the hr_session cookie
+  │
   │  GET /api/state, /api/history, /api/system
-  │  POST queue/run/settings/files
+  │  POST queue/run/settings/files      (every request carries the session)
   ▼
 Flask app
-  │  validate + resolve paths
+  │  before_request: session check (401), Host/Origin/Sec-Fetch guards,
+  │  run-conflict 409 gate, then validate + resolve paths
   ▼
 Store (SQLite)
   │  queue, settings, run records, logs
@@ -279,7 +286,9 @@ download at a time. The UI can poll their status endpoints after a reconnect.
   `sandbox.ensure_inside`.
 - The filesystem root is rejected for handoff/workdir/model folders.
 - Bubblewrap, when available and enabled, mounts the machine read-only and makes
-  only the working directory (and CLI config dirs) writable.
+  only the working directory (and CLI config dirs) writable. The app's own code
+  is additionally mounted read-only (`--ro-bind`) so an agent cannot patch the
+  runner, its plugins, templates, or static assets from inside the sandbox.
 - Backups snapshot the working directory before each handoff.
 - `--auto` is explicit, confirmed in the UI, and marked unsafe.
 - Local-model tool calls are schema-validated before execution. Paths are
@@ -290,7 +299,38 @@ download at a time. The UI can poll their status endpoints after a reconnect.
 - Tool arguments and output are untrusted text; the UI renders them with
   `textContent`, never as HTML.
 
-There is no authentication. The intended deployment is `127.0.0.1`.
+## Control channel
+
+The control API is operator-only. `handoff_runner/web/auth.py`
+(`ControlChannel`) mints a high-entropy, single-use bootstrap token at startup
+(10-minute TTL); the app prints the resulting first-run URL in the terminal.
+Exchanging it at `GET /first-run` rotates the token and sets the `hr_session`
+cookie (HttpOnly, SameSite=Strict, 12-hour sliding). Every `/api/*` endpoint
+and the SSE stream require a valid session; the unauthenticated root URL serves
+an explanation page that never contains the token.
+
+Defense in depth around the API:
+
+- **Host guard** – requests whose `Host` is not a loopback name (or empty, as
+  sent by some local clients) are rejected, so a network peer cannot use a
+  forwarded port to impersonate the local app.
+- **Origin / Sec-Fetch guards** – mutating requests must come from this exact
+  deployment (`Origin` == `scheme://request.host`) and a foreign
+  `Sec-Fetch-Site` is rejected.
+- **Run-conflict gate** – while a run is active, privileged mutations and
+  helper launches (settings saves, plugin reload/enable/config/actions,
+  llama-server start/stop, model downloads, `opencode models` refresh) return
+  409. Status, stream, approvals, and stop stay open so the operator can still
+  supervise and abort.
+- **Binary policy** (`binary_policy.py`) – helper binaries configured in
+  settings are resolved canonically and rejected if they live under a folder
+  the app controls (workdir, handoff dir, data/backups/models dirs, the app
+  root), so an agent cannot point the app at code it wrote.
+- **Environment allowlist** (`envpolicy.py`) – every helper subprocess
+  (OpenCode CLI, llama-server, installer probes) runs with a scrubbed
+  environment; only a fixed allowlist plus `HANDOFF_`/`OPENCODE_`/`LLAMA_`
+  prefixed variables are passed through, so tokens, DSNs, and shell state
+  never reach agent commands.
 
 ## SSE
 

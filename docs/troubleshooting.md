@@ -1,5 +1,27 @@
 # Troubleshooting
 
+## The page says “operator check-in” / the API returns 401
+
+The app requires a browser session, obtained once from the first-run URL
+printed in the terminal at startup.
+
+- Open the **first-run URL** from the terminal output of the running app.
+  It is single-use and expires after a few minutes, so an old link will not
+  work.
+- If you missed it, stop the app and start it again; a fresh URL is printed
+  every startup. (`./run.sh --no-open` still prints the URL, it just does not
+  open a browser for you.)
+- A new browser, a private window, or a cleared cookie store needs a fresh
+  link again.
+- The token never appears in the page, logs, or agent output; if you suspect
+  you lost it, restart is the only way to get one.
+- A signed-in browser can be signed out with `POST /api/auth/logout`
+  (for example via `curl`), or simply by closing the browser and clearing its
+  cookies.
+- When a run is active, some actions (saving settings, reloading plugins,
+  starting/stopping llama-server, model downloads, model refresh) are paused
+  and show “A run is in progress…” — wait for the run to finish or stop it.
+
 ## The app opens but the page says “Could not reach the app”
 
 - Confirm the server is running and on the expected port.

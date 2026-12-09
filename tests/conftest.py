@@ -219,6 +219,23 @@ def _open_browser():
     return playwright, browser, page
 
 
+def _sign_in(page, app_module, url: str) -> None:
+    """Open the one-time first-run URL so the page holds the operator session.
+
+    The browser is the operator; everything it loads afterwards carries the
+    HttpOnly session cookie.  Tests that simulate an unauthenticated agent
+    caller open their own fresh context instead.
+    """
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    response = page.goto(app_module.control.bootstrap_url(parts.hostname, parts.port))
+    assert response is not None and response.ok, "bootstrap exchange failed"
+    # Leave the page at about:blank so each test's goto is a real navigation
+    # (init scripts, hash-only gotos, ...) exactly as before sessions existed.
+    page.goto("about:blank")
+
+
 @pytest.fixture()
 def e2e_page(e2e_app):
     """e2e_app plus a headless Chromium page.
@@ -227,6 +244,7 @@ def e2e_page(e2e_app):
     """
     playwright, browser, page = _open_browser()
     try:
+        _sign_in(page, e2e_app.app, e2e_app.url)
         yield SimpleNamespace(
             page=page,
             base=e2e_app.url,
@@ -245,6 +263,7 @@ def e2e_page_temp(e2e_app_temp):
     """e2e_page with the temp-plugins app variant."""
     playwright, browser, page = _open_browser()
     try:
+        _sign_in(page, e2e_app_temp.app, e2e_app_temp.url)
         yield SimpleNamespace(
             page=page,
             base=e2e_app_temp.url,

@@ -1,8 +1,17 @@
 """Bundled OpenCode provider plugin."""
 from __future__ import annotations
 
+from handoff_runner import binary_policy
 from handoff_runner.engines import opencode
 from handoff_runner.plugin_api import BaseProvider, ProviderContext, ProviderResult
+
+
+def _untrusted_roots(options: dict):
+    """App-controlled folders the CLI must not live in, from run options."""
+    return binary_policy.app_untrusted_roots(
+        workdir=str(options.get("workdir") or ""),
+        handoff_dir=str(options.get("handoff_dir") or ""),
+    )
 
 
 class OpenCodeProvider(BaseProvider):
@@ -70,6 +79,7 @@ class OpenCodeProvider(BaseProvider):
                 auto=bool(ctx.options.get("opencode_auto", True)),
                 attach_file=bool(ctx.options.get("opencode_attach_file", False)),
                 file_path=str(ctx.path),
+                untrusted=_untrusted_roots(ctx.options),
             )
         except (opencode.OpenCodeError, OSError) as exc:
             ctx.log(str(exc), "error")

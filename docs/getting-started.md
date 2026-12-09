@@ -37,6 +37,26 @@ data/backups/           Optional pre-handoff working-directory snapshots
 
 The database and backups are ignored by git.
 
+## Signing in (first run)
+
+The control API is operator-only. When the app starts it prints a
+**first-run URL** in the terminal and (unless you pass `--no-open`) opens it
+for you:
+
+```text
+  First run: open this URL to sign in (single-use, expires in a few minutes):
+  http://127.0.0.1:8765/first-run?bootstrap=<token>
+```
+
+- Opening the link signs **that browser** in and the link stops working.
+- The token expires if nobody opens it within a few minutes.
+- If you missed it, close the app and start it again to print a fresh link.
+
+Until a browser is signed in, opening the app shows a short "operator
+check-in" page instead of the UI. The link is the only way to get a session:
+it never appears in the app's HTML, logs, or the environment of the commands
+it runs, so the coding agents cannot sign themselves in or drive the API.
+
 ## First run
 
 The repository includes three sample handoffs. You can validate the whole

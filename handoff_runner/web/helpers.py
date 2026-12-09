@@ -220,6 +220,26 @@ def error(message: str, status: int = 400):
     return jsonify({"error": message}), status
 
 
+def run_conflict():
+    """Return a 409 response while a run is active, else ``None``.
+
+    Privileged mutations and helper launches (settings saves, plugin
+    reload/enable/config/actions, the llama.cpp server, installs, model
+    downloads, and OpenCode model refreshes) are paused during a run so the
+    agents cannot be steered mid-flight.  Status, the stream, approvals, and
+    stop keep working — the operator must still be able to supervise and
+    abort an in-flight run.
+    """
+    if deps.manager.is_running:
+        return error(
+            "A run is in progress. Privileged changes and helper launches are "
+            "paused until it finishes; status, stream, approvals, and stop "
+            "still work.",
+            409,
+        )
+    return None
+
+
 def _plugin_descriptors() -> list[dict[str, Any]]:
     settings = raw_settings()
     descriptors = deps.registry.descriptors_for(settings)

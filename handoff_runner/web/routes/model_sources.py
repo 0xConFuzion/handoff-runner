@@ -88,6 +88,9 @@ def api_model_source_detail(source_id: str, repo_id: str):
 
 @bp.post("/api/model-sources/<source_id>/download")
 def api_model_source_download(source_id: str):
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     source, error = _resolve(source_id)
     if error is not None:
         return error
@@ -119,6 +122,9 @@ def api_model_source_download_status(source_id: str):
 
 @bp.post("/api/model-sources/<source_id>/download/cancel")
 def api_model_source_download_cancel(source_id: str):
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     _source, error = _resolve(source_id, require_enabled=False)
     if error is not None:
         return error

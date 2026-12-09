@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from auth_util import authenticate
+
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
@@ -27,6 +29,7 @@ def client(tmp_path, monkeypatch):
         {"handoff_dir": str(handoffs), "workdir": str(tmp_path), "engine": "preview"}
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module
     sys.modules.pop("app", None)
 
@@ -45,13 +48,37 @@ def test_foreign_origin_is_rejected_on_mutating_api(client):
 
 def test_local_origin_is_allowed(client):
     test_client, _app = client
+    # The origin must name this exact deployment (scheme, host, port); the
+    # test client's requests arrive with Host: localhost.
     response = test_client.post(
         "/api/run/start",
         json={"filenames": []},
-        headers={"Origin": "http://127.0.0.1:8765"},
+        headers={"Origin": "http://localhost"},
     )
     # Empty selection is a validation error, not a CSRF rejection.
     assert response.status_code == 400
+
+
+def test_local_origin_on_another_port_is_rejected(client):
+    test_client, _app = client
+    response = test_client.post(
+        "/api/run/start",
+        json={},
+        headers={"Origin": "http://localhost:9999"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["error"] == "Forbidden origin."
+
+
+def test_local_ip_origin_for_a_different_host_is_rejected(client):
+    test_client, _app = client
+    response = test_client.post(
+        "/api/run/start",
+        json={},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["error"] == "Forbidden origin."
 
 
 def test_form_content_type_is_rejected(client):

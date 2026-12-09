@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from handoff_runner import config
+from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.integrations.downloads import (
     DownloadCancelled,
     DownloadError,
@@ -48,6 +49,11 @@ class InstallerError(RuntimeError):
 
 
 def _run(args: list[str], timeout: int = 8, env: dict[str, str] | None = None) -> str:
+    # Every helper the installer launches (nvidia-smi, llama-server, …) is
+    # scrubbed the same way agent commands are; callers may still pass an
+    # explicitly extended environment.
+    if env is None:
+        env = allowlisted_environ()
     try:
         result = subprocess.run(
             args,
@@ -196,7 +202,7 @@ def detect_gpu(force: bool = False) -> dict[str, Any]:
     if not gpu.get("vram_mb"):
         binary = config.find_llama_binary()
         if binary and Path(binary).is_file():
-            env = {**os.environ}
+            env = {**allowlisted_environ()}
             key = "DYLD_LIBRARY_PATH" if host["os"] == "macos" else "LD_LIBRARY_PATH"
             folder = str(Path(binary).parent)
             existing = env.get(key, "")
@@ -400,7 +406,7 @@ def _verify_binary(binary: Path, gpu_variant: bool) -> dict[str, Any]:
     result: dict[str, Any] = {"ok": False, "version": "", "devices": ""}
     if not binary.is_file():
         return result
-    child_env = {**os.environ}
+    child_env = {**allowlisted_environ()}
     library_dir = str(binary.parent)
     key = "DYLD_LIBRARY_PATH" if platform.system().lower() == "darwin" else "LD_LIBRARY_PATH"
     existing = child_env.get(key, "")

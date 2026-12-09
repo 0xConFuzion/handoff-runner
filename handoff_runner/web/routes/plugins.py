@@ -15,12 +15,21 @@ def api_plugins():
 
 @bp.post("/api/plugins/reload")
 def api_plugins_reload():
+    # Reloading imports plugin code into this privileged process.  It is an
+    # administrator operation (session required) and is paused while a run is
+    # active so the running agents cannot be steered by a fresh import.
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     deps.reload_plugins()
     return jsonify({"plugins": helpers._plugin_descriptors(), "errors": deps.registry.errors})
 
 
 @bp.post("/api/plugins/<plugin_id>/enable")
 def api_plugin_enable(plugin_id: str):
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     descriptor = next(
         (item for item in deps.registry.descriptors if item["id"] == plugin_id), None
     )
@@ -47,6 +56,9 @@ def api_plugin_enable(plugin_id: str):
 
 @bp.post("/api/plugins/<plugin_id>/config")
 def api_plugin_config(plugin_id: str):
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     descriptor = next(
         (item for item in deps.registry.descriptors if item["id"] == plugin_id), None
     )
@@ -100,6 +112,9 @@ def api_plugin_config(plugin_id: str):
 
 @bp.post("/api/plugins/<plugin_id>/action")
 def api_plugin_action(plugin_id: str):
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
     provider = deps.registry.provider(plugin_id)
     service = deps.registry.service(plugin_id) if provider is None else None
     if provider is None and service is None:

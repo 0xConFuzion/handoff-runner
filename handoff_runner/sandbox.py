@@ -18,6 +18,8 @@ import subprocess
 from pathlib import Path
 from typing import Iterable
 
+from handoff_runner import config
+
 # Config folders autonomous CLIs need to write to while they run.  Everything
 # else outside the working directory stays read-only inside the sandbox.
 TOOL_WRITABLE_DIRS: dict[str, tuple[str, ...]] = {
@@ -211,6 +213,20 @@ def wrap_command(
         args += ["--ro-bind", str(workdir_path), str(workdir_path)]
     else:
         args += ["--bind", str(workdir_path), str(workdir_path)]
+
+    # The application's own code and bundled plugins are administrator-owned.
+    # The default project layout puts the app inside the working directory, so
+    # without these the run could rewrite the very process that supervises it
+    # (plugin imports, settings defaults, shipped templates).  The binds come
+    # after the workdir bind so they also win there; a run whose workdir sits
+    # under an app folder keeps the writable workdir visible.
+    for name in ("plugins", "handoff_runner", "templates", "static"):
+        path = config.BASE_DIR / name
+        if not path.exists() or path == workdir_path:
+            continue
+        if is_inside(workdir_path, path):
+            continue
+        args += ["--ro-bind", str(path), str(path)]
 
     # Give the tool a writable home for its own config, even on a fresh install
     # where the folder does not exist yet.  Unknown custom commands get none:

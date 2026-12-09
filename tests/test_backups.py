@@ -26,6 +26,8 @@ from handoff_runner.backup import (
     restore_backup,
 )
 
+from auth_util import authenticate
+
 
 def _write(path: Path, text: str, mode: int | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -384,6 +386,7 @@ def api_client(tmp_path, monkeypatch):
         }
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module, tmp_path
     sys.modules.pop("app", None)
 

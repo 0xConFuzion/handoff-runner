@@ -23,10 +23,12 @@ from handoff_runner.plugin_api import ServiceContext
 from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager, select_retry_items
 from handoff_runner.store import Store
+from handoff_runner.web.auth import ControlChannel
 
 store: Store
 registry: PluginRegistry
 manager: RunManager
+control: ControlChannel
 model_downloads: ModelDownloadManager
 installer_lock: threading.Lock
 restore_lock: threading.Lock
@@ -142,11 +144,17 @@ def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
     global store, registry, manager, model_downloads, services
     global installer_lock, installer_state, installer_cancel, restore_lock
+    global control
 
     # A re-import (the test harness does this) must not leave old service
     # threads running against the previous singletons.
     stop_services()
     services = []
+
+    # A fresh one-time bootstrap token per app import: each process start
+    # prints a new first-run URL, and old sessions from another process are
+    # meaningless anyway (in-memory, process-local).
+    control = ControlChannel()
 
     store = Store(config.DB_PATH)
     store.ensure_settings(config.default_settings())

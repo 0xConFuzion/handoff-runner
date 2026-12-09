@@ -9,7 +9,7 @@ import webbrowser
 from flask import Flask
 
 from handoff_runner import config
-from handoff_runner.web import deps
+from handoff_runner.web import auth, deps
 from handoff_runner.web.constants import MAX_REQUEST_BYTES
 from handoff_runner.web.helpers import raw_settings, resolve_dir
 
@@ -67,6 +67,7 @@ model_downloads = deps.model_downloads
 installer_lock = deps.installer_lock
 installer_state = deps.installer_state
 installer_cancel = deps.installer_cancel
+control = deps.control
 
 app = _create_app()
 
@@ -80,23 +81,80 @@ def _guard_request():
     allowed_hosts = {"127.0.0.1", "localhost", "::1", ""}
     if host and host not in allowed_hosts:
         return jsonify({"error": "Forbidden host."}), 400
+    # Control-channel authentication. Every /api/* route — GET, mutating, and
+    # the SSE stream — requires the operator's browser session, so a coding
+    # agent that can reach loopback can neither read nor mutate the app and
+    # cannot mint its own session (the only issuer is the one-time first-run
+    # URL, which is single-use and never reaches agent-visible surfaces).
+    if request.path.startswith("/api/"):
+        if not control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
+            return (
+                jsonify({
+                    "error": "Authentication required. Open the first-run URL "
+                             "printed in the terminal where the app started."
+                }),
+                401,
+            )
     if request.method in _MUTATING_METHODS and request.path.startswith("/api/"):
         # Reject the CSRF-capable "simple" content types; JSON is required for
         # bodies, while bodyless calls (rescan, stop, cancel, ...) stay allowed.
         ct = (request.content_type or "").lower()
         if ct.startswith(("application/x-www-form-urlencoded", "multipart/form-data", "text/plain")):
             return jsonify({"error": "Expected Content-Type: application/json."}), 415
-        # Origin / Sec-Fetch-Site check (best-effort; allow same-origin and no Origin)
+        # Session-aware CSRF protection: the Origin header must name this
+        # exact deployment (scheme, host, and port), not merely a localhost
+        # hostname. Requests without an Origin (curl, server-side callers)
+        # are covered by the session requirement above.
         origin = request.headers.get("Origin")
         if origin:
-            from urllib.parse import urlparse
-            ohost = (urlparse(origin).hostname or "").lower()
-            if ohost and ohost not in {"127.0.0.1", "localhost", "::1"}:
+            scheme = "https" if request.is_secure else "http"
+            expected_origin = f"{scheme}://{request.host}".lower()
+            if origin.strip().lower() != expected_origin:
                 return jsonify({"error": "Forbidden origin."}), 403
         sec = request.headers.get("Sec-Fetch-Site")
         if sec and sec not in {"same-origin", "same-site", "none"}:
             return jsonify({"error": "Forbidden origin."}), 403
     return None
+
+@app.get("/first-run")
+def first_run():
+    """Exchange the one-time bootstrap token for an operator session.
+
+    The token arrives only as a query parameter of the URL the operator read
+    from the terminal; it is rotated the moment it is consumed, and the
+    resulting session cookie is HttpOnly + SameSite=Strict so pages and
+    agent processes can neither read nor replay it.
+    """
+    from flask import make_response, redirect, render_template, request
+    session_id = control.consume_bootstrap(request.args.get("bootstrap"))
+    if not session_id:
+        return (
+            render_template(
+                "first-run.html",
+                version=config.VERSION,
+                error="That first-run link is invalid, expired, or was already used.",
+            ),
+            403,
+        )
+    response = make_response(redirect("/"))
+    response.set_cookie(
+        auth.COOKIE_NAME,
+        session_id,
+        max_age=auth.SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="Strict",
+        path="/",
+    )
+    return response
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout():
+    from flask import make_response, jsonify, request
+    control.logout(request.cookies.get(auth.COOKIE_NAME))
+    response = make_response(jsonify({"ok": True}))
+    response.delete_cookie(auth.COOKIE_NAME, path="/")
+    return response
 
 @app.after_request
 def _security_headers(response):
@@ -133,13 +191,19 @@ def main() -> None:
     args = parser.parse_args()
 
     url = f"http://{args.host}:{args.port}"
+    # An unspecified bind address is not openable; hand the browser the
+    # loopback view of the same server instead.
+    browser_host = args.host if args.host not in {"0.0.0.0", "::", ""} else "127.0.0.1"
+    bootstrap_url = control.bootstrap_url(browser_host, args.port)
     print(f"\n  Handoff Runner {config.VERSION}")
     print(f"  {url}\n")
+    print(f"  First run: open this URL to sign in (single-use, expires in a few minutes):")
+    print(f"  {bootstrap_url}\n")
     print(f"  Handoffs: {resolve_dir(raw_settings()['handoff_dir'])}")
     print(f"  Engine:   {raw_settings()['engine']}\n")
 
     if not args.no_open:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        threading.Timer(1.0, lambda: webbrowser.open(bootstrap_url)).start()
 
     try:
         app.run(

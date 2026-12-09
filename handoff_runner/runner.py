@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import config, sandbox, task_import
+from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
 from handoff_runner.backup import (
     create_backup,
     prune_backups_from_settings,
@@ -183,30 +184,10 @@ def _write_private_text(path: Path, text: str) -> None:
                 pass
 
 
-# Environment variables a coding agent legitimately needs. Everything else in
-# the parent environment (API keys, tokens, cloud credentials) is withheld.
-ENV_ALLOWLIST = (
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL",
-    "LC_CTYPE", "TERM", "COLORTERM", "TMPDIR", "TZ", "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-    "VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "SSL_CERT_FILE",
-    "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "no_proxy",
-)
-
-
-def allowlisted_environ() -> dict[str, str]:
-    """Return the parent environment filtered to the agent allowlist."""
-    env: dict[str, str] = {}
-    for key in ENV_ALLOWLIST:
-        value = os.environ.get(key)
-        if value is not None:
-            env[key] = value
-    # Keep anything the user explicitly exported for handoffs.
-    for key, value in os.environ.items():
-        if key.startswith(("HANDOFF_", "OPENCODE_", "LLAMA_")):
-            env[key] = value
-    return env
+# Environment variables a coding agent legitimately needs. The policy itself
+# lives in ``handoff_runner.envpolicy`` (imported above and re-exported here)
+# so helper subprocesses outside the runner — opencode model listings, the
+# llama.cpp server, the installer — can share the same filtering.
 
 
 REDACTED = "••••••"

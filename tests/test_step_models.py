@@ -22,6 +22,8 @@ from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager, RunnerError
 from handoff_runner.store import Store
 
+from auth_util import authenticate
+
 ROOT = Path(__file__).resolve().parents[1]
 
 THREE_TASKS = """\
@@ -431,6 +433,7 @@ def client(tmp_path, monkeypatch):
         {"handoff_dir": str(handoffs), "workdir": str(tmp_path), "engine": "preview"}
     )
     with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
         yield test_client, app_module, handoffs
     sys.modules.pop("app", None)
 
