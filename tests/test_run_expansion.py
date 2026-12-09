@@ -277,7 +277,7 @@ def test_container_run_refuses_when_sandbox_cannot_be_built(env, monkeypatch):
     assert any(
         "Sandbox was requested but could not be built" in text for text in texts
     )
-    persisted = env.store.get_run(snapshot["run"]["id"])
+    persisted = _wait_run_finished(env.store, snapshot["run"]["id"])
     assert persisted["status"] == "failed"
     assert persisted["items"][0]["status"] == "failed"
     assert "Sandbox unavailable" in persisted["items"][0]["note"]
@@ -306,7 +306,7 @@ def test_container_run_confines_commands_when_bwrap_available(env, monkeypatch):
     texts = _log_texts(env.manager)
     assert any("Filesystem sandbox active" in text for text in texts)
     assert not any("container is the filesystem boundary" in text for text in texts)
-    persisted = env.store.get_run(snapshot["run"]["id"])
+    persisted = _wait_run_finished(env.store, snapshot["run"]["id"])
     assert persisted["status"] == "success"
     assert persisted["items"][0]["status"] == "success"
     # The command ran inside the wrapped sandbox and wrote its workdir.
