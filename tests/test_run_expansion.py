@@ -102,6 +102,26 @@ def _start(env, filenames, **option_kwargs):
     return snapshot
 
 
+def _wait_run_finished(store: Store, run_id: str, timeout: float = 10.0) -> dict:
+    """Return the persisted run once its row reaches a terminal status.
+
+    ``_wait_idle`` only guarantees the in-memory manager is idle; the worker
+    persists the final status a moment later, so reading the row straight
+    away can still see ``running`` on a loaded CI runner.
+    """
+    terminal = ("success", "failed", "cancelled")
+    deadline = time.monotonic() + timeout
+    run = store.get_run(run_id)
+    while time.monotonic() < deadline:
+        run = store.get_run(run_id)
+        if run["status"] in terminal:
+            return run
+        time.sleep(0.01)
+    raise AssertionError(
+        f"run {run_id} did not finish; status is {run['status']!r}"
+    )
+
+
 def _log_texts(manager: RunManager) -> list[str]:
     return [entry["text"] for entry in manager.snapshot()["logs"]]
 
@@ -133,7 +153,7 @@ def test_three_task_document_creates_parent_and_children(env):
     assert all(child["source_start"] is not None for child in children)
     assert all(child["source_end"] is not None for child in children)
 
-    persisted = env.store.get_run(run["id"])
+    persisted = _wait_run_finished(env.store, run["id"])
     assert persisted["total_items"] == 1
     assert persisted["total_steps"] == 3
     assert [(item["step_index"], item["title"]) for item in persisted["items"]] == [
@@ -204,7 +224,7 @@ def test_malformed_steps_file_fails_that_item_and_runs_the_rest(env):
     # One failed single item plus three executed steps.
     assert run["total_steps"] == 4
 
-    persisted = env.store.get_run(run["id"])
+    persisted = _wait_run_finished(env.store, run["id"])
     assert persisted["status"] == "failed"
     bad = next(item for item in persisted["items"] if item["filename"] == "empty.md")
     assert bad["parent_id"] is None
