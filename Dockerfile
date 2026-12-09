@@ -10,8 +10,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/opt/venv/bin:$PATH
 
 # bubblewrap gives the app its per-command filesystem boundary, inside the
-# container as well as on bare metal; compose.yaml lifts the seccomp profile
-# Docker's default would use to block it.
+# container as well as on bare metal. compose.yaml lifts the seccomp profile
+# Docker's default would use to block it, and AppArmor too (or, for hardened
+# deployments, applies deploy/apparmor/handoff-runner instead).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates bubblewrap \
