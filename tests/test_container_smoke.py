@@ -205,3 +205,43 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     assert out["root_file_in_container"] is False
     assert out["app_blocked"] is True
     assert out["app_file_in_container"] is False
+
+
+@pytest.mark.e2e
+def test_probe_matrix(image):
+    """TEMP diagnostics: which docker flags let bwrap work on this host."""
+    import subprocess
+
+    combos = [
+        ("seccomp", ["--security-opt", "seccomp:unconfined"]),
+        (
+            "seccomp+apparmor",
+            ["--security-opt", "seccomp:unconfined",
+             "--security-opt", "apparmor=unconfined"],
+        ),
+        (
+            "seccomp+cap_sys_admin",
+            ["--security-opt", "seccomp:unconfined", "--cap-add", "SYS_ADMIN"],
+        ),
+        (
+            "seccomp+apparmor+cap",
+            ["--security-opt", "seccomp:unconfined",
+             "--security-opt", "apparmor=unconfined", "--cap-add", "SYS_ADMIN"],
+        ),
+    ]
+    script = (
+        "bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc -- /bin/true "
+        "2>&1; echo rc=$?; unshare -Ur true 2>&1; echo unshare_rc=$?"
+    )
+    lines = []
+    for setting in ("1", "0"):
+        proc = subprocess.run(
+            ["sudo", "sysctl", "-w",
+             f"kernel.apparmor_restrict_unprivileged_userns={setting}"],
+            capture_output=True, text=True,
+        )
+        lines.append(f"sysctl->{setting}: {proc.stdout.strip() or proc.stderr.strip()}")
+        for name, opts in combos:
+            result = _docker("run", "--rm", *opts, image, "sh", "-c", script)
+            lines.append(f"  {name}: {result.stdout.strip()!r}")
+    raise AssertionError("\n".join(lines))
