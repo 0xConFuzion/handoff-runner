@@ -303,4 +303,6 @@ The default settings choose a detected CLI when possible. The **Preview (cat)**
 preset is the safest way to test the queue.
 
 Treat `--auto`, custom command templates, and handoffs themselves as executable
-code. The app is designed for `127.0.0.1`; there is no authentication.
+code. The app is designed for `127.0.0.1` and a single operator: the control
+API still requires the one-time first-run sign-in printed in the terminal (see
+[architecture](architecture.md)), so do not expose it to other users.

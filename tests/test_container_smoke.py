@@ -17,6 +17,7 @@ skips when Docker is not available.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,6 +26,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "handoff-runner-step3-smoke:latest"
+
+# compose.yaml runs the container with apparmor=unconfined. CI loads the
+# shipped hardened profile (deploy/apparmor/handoff-runner) and points this at
+# it, so the profile itself is exercised on a real AppArmor host.
+APPARMOR_PROFILE = os.environ.get("SMOKE_APPARMOR_PROFILE", "unconfined")
 
 
 def _docker(*args: str) -> subprocess.CompletedProcess:
@@ -81,7 +87,19 @@ def run(command, read_only):
         read_only=read_only,
         protected_paths=[data],
     )
-    assert wrapped is not None, "wrap_command returned None in the container"
+    if wrapped is None:
+        import shutil
+        binary = shutil.which("bwrap") or "bwrap"
+        probe = subprocess.run(
+            [binary, "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
+             "--proc", "/proc", "--", "/bin/true"],
+            capture_output=True, text=True,
+        )
+        raise AssertionError(
+            "wrap_command returned None in the container; "
+            f"binary={binary} probe_rc={probe.returncode} "
+            f"probe_err={probe.stderr.strip()[-400:]!r}"
+        )
     proc = subprocess.run(wrapped, capture_output=True, text=True, timeout=120)
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -152,9 +170,11 @@ def test_container_sandbox_confines_commands(image, tmp_path):
 
     # --security-opt seccomp:unconfined mirrors compose.yaml; without it the
     # probe above fails and the app would refuse confined runs. AppArmor must
-    # be lifted too: on Ubuntu hosts Docker's docker-default profile denies the
-    # mount bubblewrap performs to make / a slave mount, which would fail every
-    # confined run with "Failed to make / slave: Permission denied".
+    # be lifted or relaxed too: on Ubuntu hosts Docker's docker-default profile
+    # denies the mount bubblewrap performs to make / a slave mount, which
+    # fails every confined run with "Failed to make / slave: Permission
+    # denied". The default is unconfined; CI sets SMOKE_APPARMOR_PROFILE to the
+    # hardened profile from deploy/apparmor/.
     result = _docker(
         "run",
         "--rm",
@@ -163,7 +183,7 @@ def test_container_sandbox_confines_commands(image, tmp_path):
         "--security-opt",
         "seccomp:unconfined",
         "--security-opt",
-        "apparmor=unconfined",
+        f"apparmor={APPARMOR_PROFILE}",
         IMAGE,
         "python",
         "-c",
