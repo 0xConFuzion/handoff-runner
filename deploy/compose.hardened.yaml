@@ -1,0 +1,23 @@
+# Hardened overlay: keep AppArmor enforcing with the shipped profile instead of
+# running the container unconfined.
+#
+# Load the profile first (once per boot, as root), then start with both files:
+#   sudo apparmor_parser -r deploy/apparmor/handoff-runner
+#   docker compose -f compose.yaml -f deploy/compose.hardened.yaml up -d --build
+#
+# `!override` replaces compose.yaml's security_opt list rather than appending
+# to it (Compose v2.24+); without it the container would receive both
+# apparmor=unconfined and apparmor=handoff-runner.
+#
+# The profile allows bubblewrap its mount namespace while keeping Docker's
+# docker-default restrictions; see deploy/apparmor/handoff-runner.
+services:
+  handoff-runner:
+    security_opt: !override
+      - seccomp:unconfined
+      - apparmor=handoff-runner
+
+  handoff-runner-vulkan:
+    security_opt: !override
+      - seccomp:unconfined
+      - apparmor=handoff-runner

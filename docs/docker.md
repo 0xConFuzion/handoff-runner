@@ -73,6 +73,28 @@ without those options (for example a plain `docker run`), add
 yourself - otherwise the app detects that the boundary cannot be built and
 refuses confined runs instead of running them loose.
 
+### Hardened AppArmor profile
+
+`apparmor=unconfined` restores the sandbox but drops Docker's AppArmor
+profile. If you want AppArmor left enforcing, the repository ships a profile
+at `deploy/apparmor/handoff-runner`: it is Docker's `docker-default` with the
+mount denial replaced by an allowance (bubblewrap needs to make `/` a slave
+mount), while the `/sys`, `/proc/sys` and ptrace restrictions stay in place.
+AppArmor is deny-by-default, so the profile cannot be reduced to "mount and
+userns only" - the remaining rules are what let the container run at all.
+
+Load it once per boot, then use the overlay:
+
+```bash
+sudo apparmor_parser -r deploy/apparmor/handoff-runner
+docker compose -f compose.yaml -f deploy/compose.hardened.yaml up -d --build
+```
+
+`deploy/compose.hardened.yaml` uses Compose's `!override` tag (Compose v2.24+)
+so `security_opt` is replaced rather than appended. The shipped profile
+mirrors Docker's template at the time of writing - after a Docker upgrade,
+diff it against `profiles/apparmor/template.go` in that release.
+
 ### One-time container setup
 
 The image's defaults (`/app/handoffs`, `/app/models`, `/app/data`) are already
