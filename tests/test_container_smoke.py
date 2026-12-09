@@ -181,16 +181,16 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     out = json.loads(_last_line(result))
 
     # The image is a container with a working bubblewrap.
-    assert out["in_container"] is True
-    assert out["bwrap_available"] is True
+    assert out["in_container"] is True, json.dumps(out)
+    assert out["bwrap_available"] is True, json.dumps(out)
 
     # 1. A planning command cannot create a workdir file.
-    assert out["planning_blocked"] is True
-    assert out["planning_file_in_container"] is False
-    assert not (host_work / "pwn-planned").exists()
+    assert out["planning_blocked"] is True, json.dumps(out)
+    assert out["planning_file_in_container"] is False, json.dumps(out)
+    assert not (host_work / "pwn-planned").exists(), json.dumps(out)
 
     # 2. A code command writes the intended workdir (host sees it too).
-    assert out["code_rc"] == 0
+    assert out["code_rc"] == 0, json.dumps(out)
     assert out["code_file_in_container"] is True
     assert (host_work / "writable.txt").read_text(encoding="utf-8") == "ok"
 
