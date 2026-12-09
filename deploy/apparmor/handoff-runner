@@ -51,9 +51,13 @@ profile "handoff-runner" flags=(attach_disconnected,mediate_deleted) {
   file,
   umount,
 
-  # The one deliberate difference from docker-default: bubblewrap needs to
-  # bind-mount and to make / a slave mount inside its own mount namespace.
+  # The deliberate differences from docker-default: bubblewrap needs to
+  # bind-mount and make / a slave mount inside its own mount namespace, remount
+  # its new root, and pivot_root into it. AppArmor mediates each of these under
+  # the mount class, and pivot_root is default-deny once any mount rule exists.
   mount,
+  remount,
+  pivot_root,
 
   deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
   # deny write to files not in /proc/<number>/** or /proc/sys/**
