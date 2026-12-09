@@ -155,6 +155,12 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     host_data.mkdir()
     host_work = tmp_path / "host-work"
     host_work.mkdir()
+    # Some runners map the container's uid outside the host uid that owns the
+    # tmp dir (user-namespaced Docker), which would make these mounts
+    # unwritable for ordinary reasons and hide what the sandbox itself does.
+    # Open them up so bubblewrap is the only boundary under test.
+    host_data.chmod(0o777)
+    host_work.chmod(0o777)
 
     # --security-opt seccomp:unconfined mirrors compose.yaml; without it the
     # probe above fails and the app would refuse confined runs. AppArmor must
