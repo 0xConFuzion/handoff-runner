@@ -4986,6 +4986,53 @@ code {
   overflow-wrap: anywhere;
 }
 
+.approval-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--code-bg);
+}
+
+.approval-verdict-badge {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.approval-verdict-badge.is-allow {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.approval-verdict-badge.is-deny {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.approval-verdict-badge.is-escalate {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.approval-verdict-body {
+  min-width: 0;
+}
+
+.approval-verdict-body p {
+  margin: 0;
+}
+
+.approval-verdict-body .muted {
+  margin-bottom: 2px;
+  font-size: 11px;
+}
+
 .approval-actions {
   display: flex;
   justify-content: flex-end;

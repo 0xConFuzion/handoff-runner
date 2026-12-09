@@ -51,6 +51,7 @@ put shared context under a heading above the list. Return only the markdown.
 const S = {
   files: [],
   runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null },
+  pendingReview: null,
   settings: {},
   detected: [],
   llama: {},
@@ -1305,12 +1306,25 @@ function renderRunner() {
   updateDocumentTitle();
 }
 
+function previousApprovalId() {
+  return S.runner.pending_approval ? S.runner.pending_approval.id : null;
+}
+
+function setPendingApproval(approval, previousId) {
+  S.runner.pending_approval = approval || null;
+  const nextId = approval ? approval.id : null;
+  // A resolved approval or a new run's approval never inherits the verdict
+  // of the previous one; it appears only via its own review event.
+  if (nextId !== previousId) S.pendingReview = null;
+}
+
 function renderApproval() {
   const banner = $('#approvalBanner');
   if (!banner) return;
   const pending = S.runner.pending_approval;
   if (!pending) {
     banner.hidden = true;
+    S.pendingReview = null;
     return;
   }
   banner.hidden = false;
@@ -1339,10 +1353,44 @@ function renderApproval() {
   if (detail.length > 8000) detail = detail.slice(0, 8000) + '\n…';
   const pre = $('#approvalArgs');
   if (pre) pre.textContent = detail;
+  renderApprovalVerdict(pending);
   ['#approvalAllowBtn', '#approvalRunBtn', '#approvalDenyBtn'].forEach((selector) => {
     const button = $(selector);
     if (button) button.disabled = false;
   });
+}
+
+function renderApprovalVerdict(pending) {
+  const box = $('#approvalVerdict');
+  if (!box) return;
+  // Re-check the id: S.pendingReview may hold a verdict for an older
+  // approval if the pending card changed between events.
+  const review = S.pendingReview;
+  const verdict = review && pending && review.approval_id === pending.id && review.verdict ? review.verdict : null;
+  if (!verdict) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const badge = $('#approvalVerdictBadge');
+  badge.textContent = {
+    allow: 'Review says: safe to allow',
+    deny: 'Review says: do not run',
+    escalate: 'Review says: your call',
+  }[verdict.decision] || 'Review verdict';
+  badge.classList.toggle('is-allow', verdict.decision === 'allow');
+  badge.classList.toggle('is-deny', verdict.decision === 'deny');
+  badge.classList.toggle('is-escalate', verdict.decision === 'escalate');
+  const meta = $('#approvalVerdictMeta');
+  if (meta) {
+    meta.textContent = [
+      verdict.risk + ' risk',
+      verdict.confidence + ' confidence',
+      verdict.source === 'model' ? 'local model' : 'deterministic judge',
+    ].join(' · ');
+  }
+  const reason = $('#approvalVerdictReason');
+  if (reason) reason.textContent = verdict.reason || '';
 }
 
 async function decideApproval(decision) {
@@ -1357,7 +1405,7 @@ async function decideApproval(decision) {
       method: 'POST',
       body: { id: pending.id, decision },
     });
-    S.runner.pending_approval = data.pending_approval || null;
+    setPendingApproval(data.pending_approval || null, pending.id);
     renderApproval();
   } catch (error) {
     toast(error.message, 'error');
@@ -1696,12 +1744,14 @@ function connectEvents() {
     const data = JSON.parse(event.data);
     const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
     const previousRunId = S.runner.run ? S.runner.run.id : null;
+    const previousId = previousApprovalId();
     S.runner = {
       state: data.state,
       run: data.run,
       current_item_id: data.current_item_id,
-      pending_approval: data.pending_approval || null,
+      pending_approval: null,
     };
+    setPendingApproval(data.pending_approval || null, previousId);
     if (data.state === 'idle') clearPartialLines();
     if (data.state === 'running' && data.run && data.run.id !== previousRunId) {
       rebuildTerminal([]);
@@ -1771,7 +1821,20 @@ function connectEvents() {
 
   source.addEventListener('approval', (event) => {
     const data = JSON.parse(event.data);
-    S.runner.pending_approval = data || null;
+    setPendingApproval(data, previousApprovalId());
+    renderApproval();
+  });
+
+  source.addEventListener('review', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    if (!data || data.kind !== 'approval' || !data.approval_id) return;
+    const pending = S.runner.pending_approval;
+    // Only the currently pending approval may show a verdict. A verdict for
+    // an already-resolved or superseded approval must never leak into the
+    // next approval card, even if it arrives late.
+    if (!pending || pending.id !== data.approval_id) return;
+    S.pendingReview = data;
     renderApproval();
   });
 
@@ -1818,12 +1881,14 @@ function connectEvents() {
 
 function applyRunnerSnapshot(data, rebuild) {
   const wasRunning = S.runner.state === 'running' || S.runner.state === 'stopping';
+  const previousId = previousApprovalId();
   S.runner = {
     state: data.state,
     run: data.run,
     current_item_id: data.current_item_id,
-    pending_approval: data.pending_approval || null,
+    pending_approval: null,
   };
+  setPendingApproval(data.pending_approval || null, previousId);
   if (rebuild) rebuildTerminal(data.logs || []);
   renderRunner();
   renderHero();
@@ -3482,6 +3547,27 @@ function serviceStatusLine(status) {
   return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
 }
 
+function commandReviewStatusLine(status) {
+  if (!status) return '';
+  const bits = [status.running ? 'Running' : 'Stopped'];
+  if (status.reviewed) bits.push(status.reviewed + ' reviewed');
+  if (status.auto_allowed) bits.push(status.auto_allowed + ' auto-allowed');
+  if (status.auto_denied) bits.push(status.auto_denied + ' auto-denied');
+  if (status.escalated) bits.push(status.escalated + ' escalated');
+  bits.push('model: ' + (status.model || 'unknown'));
+  if (status.last_verdict) {
+    const verdict = status.last_verdict;
+    bits.push('last: ' + verdict.decision + ' (' + verdict.risk + ' risk, ' +
+      (verdict.source === 'model' ? 'local model' : 'judge') + ') · ' + relativeTime(verdict.at));
+  }
+  if (status.last_triage) {
+    const triage = status.last_triage;
+    bits.push('triage: ' + triage.severity + ' ' + triage.category + (triage.real ? '' : ' (expected)'));
+  }
+  if (status.last_error) bits.push('error: ' + status.last_error);
+  return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
+}
+
 function pluginRow(descriptor) {
   const isService = descriptor.kind === 'service';
   const isModelSource = descriptor.kind === 'model_source';
@@ -3503,7 +3589,8 @@ function pluginRow(descriptor) {
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
-      (isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
+      (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
+       isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
@@ -5289,7 +5376,10 @@ async function refreshState() {
   try {
     const data = await api('/api/state');
     S.files = data.files || [];
-    S.runner = data.runner || { state: 'idle', run: null, current_item_id: null, pending_approval: null };
+    const previousId = previousApprovalId();
+    const runnerData = data.runner || { state: 'idle', run: null, current_item_id: null, pending_approval: null };
+    S.runner = { ...runnerData, pending_approval: null };
+    setPendingApproval(runnerData.pending_approval || null, previousId);
     S.settings = data.settings || {};
     S.detected = data.detected || [];
     S.llama = data.llama || {};

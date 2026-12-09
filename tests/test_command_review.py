@@ -490,6 +490,17 @@ class TestTriage:
         service._on_item({"item": item}, config)
         assert service._jobs.qsize() == 1
 
+    def test_triage_update_publishes_service_status(self, review, tmp_path):
+        # The web client's service row relies on a forced status publish
+        # after the triage summary changes, not on the 2 s throttle.
+        manager = FakeManager(self._snapshot())
+        service = _service(review, _ctx(manager, tmp_path))
+        item = self._snapshot()["run"]["items"][0]
+        service._on_item({"item": item}, {"triage_failures": "1"})
+        statuses = [data for event, data in manager.published if event == "service"]
+        assert statuses, "triage update must publish service status"
+        assert "pytest -q" in statuses[-1]["status"]["last_triage"]["summary"]
+
 
 # -- lifecycle ---------------------------------------------------------------------
 class TestLifecycle:
@@ -523,3 +534,94 @@ class TestLifecycle:
         url, model, key = service._model_endpoint({})
         assert url == "http://127.0.0.1:9090/v1/chat/completions"
         assert model == "local" and key == ""
+
+
+# -- delayed model verdicts ----------------------------------------------------
+_MODEL_JSON = {
+    "decision": "allow",
+    "confidence": "high",
+    "risk": "low",
+    "reason": "the model reviewed it",
+    "authorization": "neutral",
+    "correctness": "ok",
+}
+
+
+class TestModelVerdicts:
+    def _job(self, approval_id="approval-m1"):
+        return {
+            "kind": "approval",
+            "approval_id": approval_id,
+            "item_id": 5,
+            "command": "mytool --x",
+            "judged": None,
+            "context": "",
+        }
+
+    def _service_with_model(self, review, tmp_path, snapshot, model_json=None):
+        manager = FakeManager(snapshot)
+        service = _service(review, _ctx(manager, tmp_path))
+        service._ask_model = (
+            lambda prompt, timeout, config: dict(model_json or _MODEL_JSON)
+        )
+        return manager, service
+
+    @staticmethod
+    def _running_snapshot(pending_id):
+        return {
+            "state": "running",
+            "run": None,
+            "logs": [],
+            "pending_approval": {"id": pending_id} if pending_id else None,
+        }
+
+    def test_model_verdict_is_published_while_approval_is_pending(self, review, tmp_path):
+        manager, service = self._service_with_model(
+            review, tmp_path, self._running_snapshot("approval-m1")
+        )
+        service._run_model_job(self._job())
+        events = _reviews(manager)
+        assert [event["approval_id"] for event in events] == ["approval-m1"]
+        assert events[0]["verdict"]["source"] == "model"
+        assert events[0]["verdict"]["decision"] == "allow"
+        assert service.status({})["model_verdicts"] == 1
+        statuses = [data for event, data in manager.published if event == "service"]
+        assert statuses and statuses[-1]["status"]["model_verdicts"] == 1
+
+    def test_stale_model_verdict_is_dropped(self, review, tmp_path):
+        # The human decided (or the run moved on) before the model answered:
+        # the verdict must not be published and must not count.
+        manager, service = self._service_with_model(
+            review, tmp_path, self._running_snapshot("approval-next")
+        )
+        service._run_model_job(self._job("approval-m1"))
+        assert _reviews(manager) == []
+        assert service.status({})["model_verdicts"] == 0
+
+    def test_model_verdict_is_dropped_when_nothing_is_pending(self, review, tmp_path):
+        manager, service = self._service_with_model(
+            review, tmp_path, self._running_snapshot(None)
+        )
+        service._run_model_job(self._job())
+        assert _reviews(manager) == []
+        assert service.status({})["model_verdicts"] == 0
+
+    def test_model_too_destructive_verdict_is_downgraded_to_deny(self, review, tmp_path):
+        manager, service = self._service_with_model(
+            review,
+            tmp_path,
+            self._running_snapshot("approval-m1"),
+            model_json={**_MODEL_JSON, "decision": "allow", "risk": "too_destructive"},
+        )
+        service._run_model_job(self._job())
+        assert _reviews(manager)[0]["verdict"]["decision"] == "deny"
+
+    def test_high_risk_allow_needs_explicit_authorization(self, review, tmp_path):
+        manager, service = self._service_with_model(
+            review,
+            tmp_path,
+            self._running_snapshot("approval-m1"),
+            model_json={**_MODEL_JSON, "decision": "allow", "risk": "high"},
+        )
+        service._run_model_job(self._job())
+        assert _reviews(manager)[0]["verdict"]["decision"] == "escalate"

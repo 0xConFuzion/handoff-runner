@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -13,6 +14,8 @@ class MockOpenAIServer:
     Each entry in *responses* is a list of event dictionaries for one request.
     ``reject_tools_once`` makes the first request that contains ``tools`` fail
     with HTTP 400 so the retry-without-tools path can be exercised.
+    ``delay`` makes every response wait that many seconds, so tests can rely
+    on an earlier scripted event being visible before a later one arrives.
     """
 
     def __init__(
@@ -23,12 +26,14 @@ class MockOpenAIServer:
         reject_tools_once: bool = False,
         status_code: int | None = None,
         send_done: bool = True,
+        delay: float | None = None,
     ) -> None:
         self.responses = list(responses or [])
         self.mode = mode
         self.reject_tools_once = reject_tools_once
         self.status_code = status_code
         self.send_done = send_done
+        self.delay = delay
         self.requests: list[dict[str, Any]] = []
         self.rejected = False
         self._server: ThreadingHTTPServer | None = None
@@ -80,6 +85,9 @@ class MockOpenAIServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+
+                if owner.delay is not None:
+                    time.sleep(owner.delay)
 
                 events = owner.responses.pop(0) if owner.responses else []
                 if owner.mode == "json":

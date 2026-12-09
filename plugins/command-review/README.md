@@ -50,5 +50,13 @@ explanation (deterministic first, model-enhanced when available) published as a
 - The sandbox remains the real boundary; this plugin only decides when to
   interrupt you.
 
-The approval card UI for showing verdicts is a follow-up in the web client;
-the plugin already publishes `review` events for it.
+## Web client
+
+Verdicts appear on the approval card: a badge with the decision (allow /
+deny / escalate), the risk, confidence, and source (deterministic judge or
+local model), and the reason. A delayed model verdict updates the card only
+while the same approval is still pending; it never leaks into a later
+approval. The plugin row under **Plugins → Services** shows review health:
+reviewed / auto-allowed / auto-denied / escalated counts, model availability,
+the last verdict, the last triage, and errors — without exposing command
+text.

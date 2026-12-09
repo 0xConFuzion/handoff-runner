@@ -707,6 +707,7 @@ class CommandReviewService(BaseService):
         self._publish_review({"kind": "failure", "item_id": item.get("id"),
                               "run_id": run.get("id"), "command": command,
                               "triage": summary})
+        self._publish_status(force=True)
         self._enqueue_model_job(
             {"kind": "failure", "item": item, "command": command,
              "context": self._log_tail(snapshot, item.get("id"), 10)}
@@ -822,6 +823,7 @@ class CommandReviewService(BaseService):
                  "item_id": job.get("item_id"), "command": job.get("command"),
                  "verdict": model_verdict}
             )
+            self._publish_status(force=True)
         elif job["kind"] == "failure":
             parsed = self._ask_model(
                 TRIAGE_PROMPT.format(
@@ -854,6 +856,7 @@ class CommandReviewService(BaseService):
                 {"kind": "failure", "item_id": job["item"].get("id"),
                  "command": job.get("command"), "triage": summary}
             )
+            self._publish_status(force=True)
 
     def _ask_model(self, prompt: str, timeout: float, config: dict[str, Any]) -> dict[str, Any] | None:
         endpoint = self._model_endpoint(config)

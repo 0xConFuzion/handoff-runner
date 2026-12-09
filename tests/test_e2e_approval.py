@@ -164,6 +164,158 @@ def test_approval_deny_leaves_the_workspace_untouched(e2e_page):
     assert "denied" in notes.lower()
 
 
+def _model_review_response(payload: dict) -> dict:
+    """One json-mode response: a model review as the completion body."""
+    return {
+        "choices": [{"message": {"content": json.dumps(payload)}}]
+    }
+
+
+def test_review_verdicts_track_the_pending_approval(e2e_page):
+    """Judge and model verdicts appear on the matching approval card only.
+
+    Approval 1 (``printf hello > cmd.txt``) is escalated by the judge and
+    the delayed local-model verdict then updates the same card.  Approval 2
+    (``dd``) is denied by the judge; the first approval's model verdict must
+    never leak onto its card.  The service row shows review health and the
+    triage without exposing command text.
+    """
+    page, app = e2e_page.page, e2e_page.app
+    workdir = e2e_page.tmp / "work"
+    workdir.mkdir(exist_ok=True)
+    handoff = e2e_page.handoffs / "approval.md"
+    handoff.write_text(
+        "# Review check\nCreate cmd.txt, then stop.\n", encoding="utf-8"
+    )
+    agent = MockOpenAIServer(
+        [
+            _command_turn("printf hello > cmd.txt"),
+            _command_turn("dd if=/dev/zero of=big.img bs=1M count=1"),
+            _final_turn("Stopped before dd ran."),
+        ],
+        mode="sse",
+    )
+    model = MockOpenAIServer(
+        [
+            [
+                _model_review_response(
+                    {
+                        "decision": "allow",
+                        "confidence": "high",
+                        "risk": "low",
+                        "reason": "one small file inside the workdir",
+                        "authorization": "neutral",
+                        "correctness": "ok",
+                    }
+                )
+            ],
+            [
+                _model_review_response(
+                    {
+                        "real": True,
+                        "severity": "warning",
+                        "summary": "denied by the operator before it ran",
+                        "category": "expected",
+                    }
+                )
+            ],
+        ],
+        mode="json",
+        delay=1.5,
+    )
+    with agent, model:
+        _seed_api(app, agent, workdir)
+        app.store.set_settings(
+            {
+                "plugin.command-review.enabled": "1",
+                "plugin.command-review.model_url": model.base_url,
+            }
+        )
+        app.deps.apply_service_state()
+        page.goto(e2e_page.base)
+        page.wait_for_selector(
+            '.queue-item[data-filename="approval.md"]', state="visible"
+        )
+
+        page.click("#globalRunBtn")
+        page.wait_for_selector("#approvalBanner:not([hidden])")
+        assert "run_command" in page.locator("#approvalTitle").inner_text()
+        assert "printf hello" in page.locator("#approvalArgs").inner_text()
+        verdict = page.locator("#approvalVerdict")
+
+        # First the deterministic judge's verdict on the approval card...
+        page.wait_for_function(
+            "() => {"
+            " const badge = document.querySelector('#approvalVerdictBadge');"
+            " return !!badge && badge.textContent.includes('your call');"
+            "}"
+        )
+        assert "unmodeled shell syntax" in verdict.inner_text()
+        assert "deterministic judge" in verdict.inner_text()
+
+        # ...then the delayed model verdict updates the same card.
+        page.wait_for_function(
+            "() => {"
+            " const badge = document.querySelector('#approvalVerdictBadge');"
+            " return !!badge && badge.textContent.includes('safe to allow');"
+            "}"
+        )
+        assert "local model" in verdict.inner_text()
+        assert "one small file inside the workdir" in verdict.inner_text()
+
+        page.click("#approvalAllowBtn")
+
+        # Second approval: its own verdict only — the first approval's
+        # model verdict must not leak across.
+        page.wait_for_function(
+            "() => {"
+            " const el = document.querySelector('#approvalArgs');"
+            " return !!el && el.textContent.includes('dd if=/dev/zero');"
+            "}"
+        )
+        page.wait_for_function(
+            "() => {"
+            " const badge = document.querySelector('#approvalVerdictBadge');"
+            " return !!badge && badge.textContent.includes('do not run');"
+            "}"
+        )
+        assert "safe to allow" not in verdict.inner_text()
+        assert "dd is not auto-reviewable" in verdict.inner_text()
+
+        page.click("#approvalDenyBtn")
+        page.wait_for_selector("#runPill.is-failed")
+        wait_for_terminal(page, "Stopped before dd ran.")
+
+        # The service row shows review health and the model-enhanced
+        # triage, without exposing command text.
+        page.wait_for_function(
+            "() => {"
+            " const rows = document.querySelectorAll('#pluginServices .plugin-row');"
+            " for (const row of rows) {"
+            "   if (!row.textContent.includes('Command Review')) continue;"
+            "   const line = row.querySelector('.plugin-status');"
+            "   return !!line && line.textContent.includes('triage: warning expected');"
+            " }"
+            " return false;"
+            "}"
+        )
+        text = page.locator(
+            "#pluginServices .plugin-row", has_text="Command Review"
+        ).locator(".plugin-status").inner_text()
+        assert "Running" in text
+        assert "2 reviewed" in text
+        assert "model: ready" in text
+        assert "last: deny (too_destructive risk, judge)" in text
+        assert "triage: warning expected" in text
+        assert "dd" not in text
+        assert "printf" not in text
+
+    assert (workdir / "cmd.txt").read_text(encoding="utf-8") == "hello"
+    assert not (workdir / "big.img").exists()
+    last = app.store.last_run()
+    assert last["status"] == "failed"
+
+
 def test_stop_while_approval_is_pending(e2e_page):
     page, app = e2e_page.page, e2e_page.app
     workdir, _handoff = _prepare(e2e_page)

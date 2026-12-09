@@ -677,6 +677,7 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `snapshot` | state, run, logs, current_item_id, pending_approval |
 | `status` | state, run, current_item_id, pending_approval |
 | `approval` | the pending approval object, or `null` when resolved |
+| `review` | service plugin review event: `{"kind":"approval","approval_id","item_id","command","verdict"}` or `{"kind":"failure","item_id","run_id","command","triage"}` |
 | `tool` | structured tool event (`kind`, `text`, `name`, `item_id`, …) |
 | `item` | item, completed_items, completed_steps, current_item_id |
 | `log` | run log entry (tool lines use `"stream": "tool"`) |
@@ -685,6 +686,7 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `llama_log` | local model log line |
 | `llama_install` | managed llama.cpp install progress |
 | `model_download` | model download progress (any model source) |
+| `service` | service plugin status: `{"id","status"}` (throttled to 2 s; forced on state changes) |
 
 A `: ping` comment is sent during idle periods.
 
