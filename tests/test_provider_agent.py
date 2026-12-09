@@ -293,6 +293,39 @@ def test_approval_broker_allow(tmp_path: Path) -> None:
     assert manager.snapshot()["pending_approval"] is None
 
 
+def test_decided_approval_is_not_reported_as_pending(tmp_path: Path) -> None:
+    """A recorded decision removes the approval from every snapshot.
+
+    ``decide_approval`` records the decision first; the worker clears
+    ``_pending_approval`` only on its next tick.  A snapshot taken in that
+    window (such as the response of POST /api/run/approval) must report no
+    pending approval, or a client that applies the response could resurrect
+    the resolved card on top of the next one.
+    """
+    manager = _approval_manager(tmp_path)
+    with manager._approval_lock:
+        manager._pending_approval = {
+            "id": "approval-1",
+            "item_id": 1,
+            "tool_name": "write_file",
+            "summary": "out.txt",
+            "read_only": False,
+            "arguments": {"path": "out.txt"},
+            "deadline": time.monotonic() + 300.0,
+            "decision": "allow",
+        }
+        manager._approval_event = threading.Event()
+        manager._approval_decision = "allow"
+
+    assert manager.snapshot()["pending_approval"] is None
+    assert manager._status_payload()["pending_approval"] is None
+
+    with manager._approval_lock:
+        manager._pending_approval["decision"] = None
+    assert manager.snapshot()["pending_approval"]["id"] == "approval-1"
+    assert manager._status_payload()["pending_approval"]["id"] == "approval-1"
+
+
 def test_approval_broker_deny(tmp_path: Path) -> None:
     manager = _approval_manager(tmp_path)
     box: list[str] = []

@@ -1401,12 +1401,13 @@ async function decideApproval(decision) {
     .filter(Boolean);
   buttons.forEach((button) => { button.disabled = true; });
   try {
-    const data = await api('/api/run/approval', {
+    await api('/api/run/approval', {
       method: 'POST',
       body: { id: pending.id, decision },
     });
-    setPendingApproval(data.pending_approval || null, pending.id);
-    renderApproval();
+    // The response snapshot is not applied here: it can be taken before the
+    // worker thread has advanced, so it could resurrect the resolved card or
+    // hide the next approval. The SSE stream owns pending approvals.
   } catch (error) {
     toast(error.message, 'error');
     buttons.forEach((button) => { button.disabled = false; });

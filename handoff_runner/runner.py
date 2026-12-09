@@ -347,13 +347,14 @@ class RunManager:
 
     # -- public API -------------------------------------------------------
     def snapshot(self) -> dict:
+        pending = self._visible_pending_approval()
         with self._lock:
             return {
                 "state": self._state,
                 "run": copy.deepcopy(self._run),
                 "logs": list(self._logs),
                 "current_item_id": self._current_item_id,
-                "pending_approval": copy.deepcopy(self._pending_approval),
+                "pending_approval": pending,
             }
 
     @property
@@ -718,6 +719,7 @@ class RunManager:
 
     # -- internals --------------------------------------------------------
     def _status_payload(self) -> dict:
+        pending = self._visible_pending_approval()
         with self._lock:
             return {
                 "state": self._state,
@@ -727,7 +729,7 @@ class RunManager:
                 "completed_steps": (
                     self._run.get("completed_steps", 0) if self._run else 0
                 ),
-                "pending_approval": copy.deepcopy(self._pending_approval),
+                "pending_approval": pending,
             }
 
     @staticmethod
@@ -741,6 +743,20 @@ class RunManager:
         return handoff_dir / item["filename"]
 
     # -- tool approvals ---------------------------------------------------
+    def _visible_pending_approval(self) -> dict | None:
+        """Pending approval as clients and plugins should see it.
+
+        A recorded decision makes the approval resolved: the worker clears
+        it on its next tick, but any snapshot taken in that window (for
+        example the response of an approval decision) must not report it as
+        pending, or a client could resurrect the resolved card.
+        """
+        with self._approval_lock:
+            pending = self._pending_approval
+            if pending is not None and pending.get("decision") is not None:
+                return None
+            return copy.deepcopy(pending)
+
     def _pending_approval_snapshot(self) -> dict | None:
         with self._approval_lock:
             return copy.deepcopy(self._pending_approval)
