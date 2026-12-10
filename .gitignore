@@ -20,6 +20,9 @@ handoffs/*
 models/*
 !models/.gitkeep
 
+# Per-machine model profiles (see docs/model-profiles.example.json)
+data/model-profiles.json
+
 # Editor / OS noise
 .DS_Store
 .idea/

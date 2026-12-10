@@ -53,6 +53,7 @@ const S = {
   runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null },
   pendingReview: null,
   settings: {},
+  modelProfiles: {},
   detected: [],
   llama: {},
   llamaLastLog: '',
@@ -2293,9 +2294,62 @@ function populateSettings(force = false) {
   renderModelDownload(S.modelDownload);
   updateEnginePanels();
   renderRetentionControls();
+  loadModelProfiles();
   S.settingsPopulated = true;
   captureSettingsSnapshot();
   setDirty(false);
+}
+
+async function loadModelProfiles() {
+  let data;
+  try {
+    data = await api('/api/model-profiles');
+  } catch (error) {
+    return; // Profiles are optional.
+  }
+  S.modelProfiles = data.profiles || {};
+  const select = $('#modelProfileSelect');
+  if (!select) return;
+  const chosen = select.value;
+  select.innerHTML = '<option value="">Custom / saved settings</option>';
+  Object.entries(S.modelProfiles).forEach(([id, profile]) => {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = profile.label && profile.label !== id ? profile.label + ' · ' + id : id;
+    select.appendChild(option);
+  });
+  if (chosen && S.modelProfiles[chosen]) select.value = chosen;
+  else if (data.active && S.modelProfiles[data.active]) select.value = data.active;
+
+  const hint = $('#modelProfileHint');
+  if (!hint) return;
+  const errors = data.errors || [];
+  if (errors.length) {
+    hint.textContent = 'Profile file: ' + errors[0];
+  } else if (data.active && S.modelProfiles[data.active]) {
+    hint.textContent = 'Active profile "' + data.active + '" applies at startup. File: ' + (data.path || '');
+  } else {
+    hint.textContent = 'Profiles fill the engine and model fields. They live in data/model-profiles.json, which git ignores.';
+  }
+}
+
+function applyModelProfile(profile) {
+  const form = $('#settingsForm');
+  if (!form || !profile) return;
+  const values = Object.assign({}, profile.settings || {});
+  if (profile.engine) values.engine = profile.engine;
+  Object.entries(values).forEach(([key, value]) => {
+    const element = form.elements[key];
+    if (!element) return;
+    if (element.type === 'checkbox') element.checked = String(value) === '1' || value === true;
+    else element.value = value == null ? '' : value;
+  });
+  if (values.engine) setEngineUI(values.engine);
+  refreshDirty();
+  renderSettingsSafety();
+  renderLlama();
+  renderApiMeta();
+  updateEnginePanels();
 }
 
 function renderRetentionControls() {
@@ -4843,6 +4897,15 @@ function bindStaticEvents() {
     event.preventDefault();
     await saveSettings();
   });
+  const profileSelect = $('#modelProfileSelect');
+  if (profileSelect) {
+    profileSelect.addEventListener('change', (event) => {
+      const profile = (S.modelProfiles || {})[event.target.value];
+      if (profile) applyModelProfile(profile);
+    });
+  }
+  const profileReload = $('#modelProfileReload');
+  if (profileReload) profileReload.addEventListener('click', () => loadModelProfiles());
   $('#discardBtn').addEventListener('click', discardSettings);
   $('#enginePicker').addEventListener('click', (event) => {
     const button = event.target.closest('.engine-option[data-engine]');

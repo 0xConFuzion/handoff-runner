@@ -15,6 +15,52 @@ Changes are guarded:
 
 ## Execution engine
 
+### Model profiles
+
+A profile is a named set of engine and model settings kept in a file that git
+ignores, so every machine can use its own paths without touching the repo:
+
+```text
+data/model-profiles.json
+```
+
+Set `HANDOFF_MODEL_PROFILES` to an absolute path to keep the file elsewhere
+(for example a dotfiles checkout). Start from
+[`docs/model-profiles.example.json`](model-profiles.example.json). The file is
+optional; without it the engine and model fields work as before.
+
+```json
+{
+  "active": "local-16gb",
+  "profiles": {
+    "local-16gb": {
+      "label": "Radeon 16 GB",
+      "engine": "local",
+      "settings": {
+        "model_path": "/models/coder-14b.gguf",
+        "local_plan_model": "/models/planner-8b.gguf",
+        "llama_ctx": 16384,
+        "llama_extra_args": "-fa on --cache-reuse 256"
+      }
+    }
+  }
+}
+```
+
+- The **Model profile** selector at the top of Execution engine fills the form
+  from a profile; nothing is saved until you press **Save settings**, and
+  **Reload profiles** re-reads the file without restarting the app.
+- An `active` profile is applied at startup whenever the file's content changed
+  since the last start. Later UI edits stick until the file changes again. This
+  is how one checkout can serve, for example, a 16 GB desktop and a CPU-only
+  laptop with separate files.
+- Profiles may set the engine plus model, plan-model, binary, context, GPU
+  layer, thread, and generation fields. Workspace, safety, and secret settings
+  (including `api_key`) are ignored, so the file is safe to keep out of git and
+  to share between machines.
+- Unknown keys, invalid numbers, and undefined `active` names are reported by
+  `GET /api/model-profiles` and shown under the selector; the app still starts.
+
 ### OpenCode Go
 
 | Setting | Meaning |

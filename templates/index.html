@@ -377,6 +377,17 @@
 
           <input type="hidden" id="engineInput" name="engine" value="opencode">
           <div class="engine-layout" id="engineBody">
+            <div class="field-row model-profile-row">
+              <label class="field">
+                <span>Model profile <em>optional, per machine</em></span>
+                <select id="modelProfileSelect" aria-label="Model profile">
+                  <option value="">Custom / saved settings</option>
+                </select>
+              </label>
+              <button class="btn btn-secondary btn-small field-button" id="modelProfileReload" type="button">Reload profiles</button>
+            </div>
+            <p class="hint" id="modelProfileHint">Profiles fill the engine and model fields. They live in <code>data/model-profiles.json</code>, which git ignores.</p>
+
             <div class="engine-picker" id="enginePicker" role="tablist" aria-label="Execution engine">
               <button class="engine-option" type="button" data-engine="preview" aria-pressed="false">
                 <span class="engine-option-icon" data-icon="eye" aria-hidden="true"></span>

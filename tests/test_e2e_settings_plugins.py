@@ -271,3 +271,59 @@ def test_plugin_config_modal(e2e_page_temp):
     page.get_by_text("Disabled echo-tool.", exact=True).wait_for(timeout=30_000)
     assert row.evaluate("el => el.classList.contains('is-disabled')")
     assert app.store.get_settings()["plugin.echo-tool.enabled"] == "0"
+
+
+# -- (c) per-machine model profiles ------------------------------------------
+
+
+def test_model_profile_fills_fields_and_saves(e2e_page):
+    import json
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "preview"})
+
+    data_dir = e2e_page.config.DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "model-profiles.json").write_text(
+        json.dumps(
+            {
+                "profiles": {
+                    "lmstudio": {
+                        "label": "LM Studio",
+                        "engine": "api",
+                        "settings": {
+                            "api_base_url": "http://127.0.0.1:1234",
+                            "api_model": "qwen3-coder",
+                            "api_plan_model": "qwen3-8b",
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#modelProfileSelect")
+    page.click("#modelProfileReload")
+    page.wait_for_function(
+        "document.querySelector('#modelProfileSelect option[value=lmstudio]') !== null"
+    )
+
+    page.check("[name=plan_then_code]")
+    page.select_option("#modelProfileSelect", "lmstudio")
+
+    assert page.input_value("#engineInput") == "api"
+    assert page.input_value("[name=api_model]") == "qwen3-coder"
+    assert page.locator("[name=api_plan_model]").is_visible()
+    assert page.input_value("[name=api_plan_model]") == "qwen3-8b"
+
+    page.click("#saveBtn")
+    page.wait_for_function(
+        "document.querySelector('#saveState').textContent === 'All changes saved'"
+    )
+    saved = app.store.get_settings()
+    assert saved["engine"] == "api"
+    assert saved["api_model"] == "qwen3-coder"
+    assert saved["api_plan_model"] == "qwen3-8b"
