@@ -13,7 +13,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from handoff_runner import backup, config
+from handoff_runner import backup, config, model_profiles
 from handoff_runner.integrations.model_downloads import (
     ModelDownloadManager,
     migrate_model_storage,
@@ -167,6 +167,10 @@ def initialize() -> None:
     except Exception:  # noqa: BLE001 - startup must survive a bad backup folder
         pass
     registry = PluginRegistry()
+    try:
+        model_profiles.apply_active_profile(store, registry)
+    except Exception:  # noqa: BLE001 - a bad profile file must not block startup
+        pass
     manager = RunManager(store, registry)
     model_downloads = ModelDownloadManager(manager.publish)
     _migrate_model_storage()

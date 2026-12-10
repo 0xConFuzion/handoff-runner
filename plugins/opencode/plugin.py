@@ -20,9 +20,11 @@ class OpenCodeProvider(BaseProvider):
     version = "1.0.0"
     description = "OpenCode CLI with opencode-go subscription models."
     model_key = "opencode_model"
+    plan_model_key = "opencode_plan_model"
     config_schema = [
         {"key": "opencode_binary", "label": "opencode binary", "type": "text", "placeholder": "opencode"},
         {"key": "opencode_model", "label": "Go model", "type": "text", "options_source": "opencode_models"},
+        {"key": "opencode_plan_model", "label": "Plan model", "type": "text", "optional": True, "options_source": "opencode_models"},
         {"key": "opencode_agent", "label": "Agent", "type": "text", "optional": True},
         {"key": "opencode_plan_agent", "label": "Plan agent", "type": "text", "optional": True},
         {"key": "opencode_auto", "label": "Auto-approve tool actions", "type": "switch"},

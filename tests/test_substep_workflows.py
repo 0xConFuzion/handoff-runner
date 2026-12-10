@@ -44,6 +44,8 @@ class WorkflowRecordingProvider(BaseProvider):
     name = "Workflow recording provider"
     version = "1.0.0"
     description = "Records workflow passes for tests (test only)."
+    model_key = "test_model"
+    plan_model_key = "test_plan_model"
     config_schema = []
 
     def __init__(self) -> None:
@@ -65,6 +67,7 @@ class WorkflowRecordingProvider(BaseProvider):
         entry = {
             "filename": ctx.item["filename"],
             "step_index": ctx.item.get("step_index"),
+            "model": ctx.options.get("test_model", ""),
             "path": ctx.path,
             "exists": ctx.path.exists(),
             "text": (
@@ -210,3 +213,32 @@ def test_top_level_plan_is_written_to_handoffs_and_queued_disabled(env):
     assert plan_path.name in rows
     assert rows[plan_path.name]["enabled"] is False
     assert rows["single.md"]["enabled"] is True
+
+
+def test_plan_pass_uses_the_configured_plan_model(env):
+    _queue_file(env, "single.md", SINGLE, mode="single")
+
+    options = _options(env)
+    options.update(
+        {
+            "test_model": "coder-big.gguf",
+            "test_plan_model": "planner-small.gguf",
+        }
+    )
+    env.manager.start(["single.md"], options)
+    _wait_idle(env.manager)
+
+    assert env.provider.plan_calls[0]["model"] == "planner-small.gguf"
+    assert env.provider.code_calls[0]["model"] == "coder-big.gguf"
+
+
+def test_plan_pass_falls_back_to_the_run_model(env):
+    _queue_file(env, "single.md", SINGLE, mode="single")
+
+    options = _options(env)
+    options.update({"test_model": "coder-big.gguf", "test_plan_model": ""})
+    env.manager.start(["single.md"], options)
+    _wait_idle(env.manager)
+
+    assert env.provider.plan_calls[0]["model"] == "coder-big.gguf"
+    assert env.provider.code_calls[0]["model"] == "coder-big.gguf"

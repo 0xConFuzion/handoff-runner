@@ -94,6 +94,37 @@ def test_text_only_success(workdir: Path) -> None:
     assert client.calls[0]["kwargs"]["tool_choice"] == "auto"
 
 
+def test_each_model_turn_reports_timing(workdir: Path) -> None:
+    first = tool_turn("write_file", {"path": "x.txt", "content": "hello"})
+    first.timing = {"wall_ms": 1200.0, "prompt_tokens": 100, "completion_tokens": 20}
+    second = text_turn("Created x.txt.")
+    second.timing = {"wall_ms": 800.0, "prompt_tokens": 120, "completion_tokens": 10}
+    seen: list[tuple[int, dict[str, Any]]] = []
+
+    result = AgentLoop(
+        ScriptedClient([first, second]),
+        make_executor(workdir),
+        on_timing=lambda step, timing: seen.append((step, timing)),
+    ).run(messages())
+
+    assert result.status == "success"
+    assert [step for step, _timing in seen] == [1, 2]
+    assert [timing["wall_ms"] for _step, timing in seen] == [1200.0, 800.0]
+    assert result.timings == [first.timing, second.timing]
+
+
+def test_timing_is_optional_for_clients_that_do_not_report_it(workdir: Path) -> None:
+    seen: list[tuple[int, dict[str, Any]]] = []
+    result = AgentLoop(
+        ScriptedClient([text_turn("done")]),
+        make_executor(workdir),
+        on_timing=lambda step, timing: seen.append((step, timing)),
+    ).run(messages())
+
+    assert seen == []
+    assert result.timings == []
+
+
 def test_tool_then_final(workdir: Path) -> None:
     client = ScriptedClient(
         [

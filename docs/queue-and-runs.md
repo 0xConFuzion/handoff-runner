@@ -287,4 +287,9 @@ CLI. For the local engines:
   llama.cpp server and press **Load models**. The app does not start or stop
   that server.
 
+With **Plan first, then code** enabled, set a **Plan model** on the engine to
+run the planning pass with a smaller, faster model. The managed llama.cpp
+server swaps between the plan and code models; the Local API server must be
+able to serve both ids itself.
+
 See [Engines](engines.md) and [Settings](settings.md) for the full setup.

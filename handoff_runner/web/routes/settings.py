@@ -5,7 +5,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import backup, binary_policy, config, sandbox
+from handoff_runner import backup, binary_policy, config, model_profiles, sandbox
 from handoff_runner.engines import openai_api
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.settings_schema import (
@@ -27,6 +27,11 @@ def api_settings_get():
             "sandbox": {"available": sandbox.bwrap_available()},
         }
     )
+
+
+@bp.get("/api/model-profiles")
+def api_model_profiles():
+    return jsonify(model_profiles.load())
 
 
 def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Path | None:

@@ -64,6 +64,8 @@ class ChatResult:
     #: parser instead of expecting native calls.
     tools_unsupported: bool = False
     reasoning: str = ""
+    #: Per-turn timing from the HTTP client (see ``agent.timing.TurnTimer``).
+    timing: dict[str, Any] | None = None
 
     @property
     def has_tool_calls(self) -> bool:
@@ -127,13 +129,16 @@ class StreamAssembler:
     OpenAI-compatible servers stream a single call over many events.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_first_output: Callable[[], None] | None = None) -> None:
         self._content: list[str] = []
         self._fragments: dict[int, dict[str, str]] = {}
         self._finish_reason = ""
         self._usage: dict[str, Any] | None = None
+        self._timings: dict[str, Any] | None = None
         self._saw_message_tool_calls = False
         self._reasoning: list[str] = []
+        self._on_first_output = on_first_output
+        self._saw_output = False
         self.reasoning_delta = ""
 
     # -- ingestion --------------------------------------------------------
@@ -145,6 +150,9 @@ class StreamAssembler:
         usage = event.get("usage")
         if isinstance(usage, dict):
             self._usage = usage
+        timings = event.get("timings")
+        if isinstance(timings, dict):
+            self._timings = timings
 
         choices = event.get("choices") or []
         if not isinstance(choices, list) or not choices:
@@ -163,12 +171,14 @@ class StreamAssembler:
         message = message if isinstance(message, dict) else None
 
         piece = ""
+        produced = False
         # Most servers use delta while streaming, message when non-streaming.
         source = delta if delta else message
         if source is not None:
             piece = content_to_text(source.get("content"))
             if piece:
                 self._content.append(piece)
+                produced = True
             reasoning = source.get("reasoning_content")
             if reasoning is None:
                 reasoning = source.get("reasoning")
@@ -178,20 +188,26 @@ class StreamAssembler:
             if reasoning_piece:
                 self._reasoning.append(reasoning_piece)
                 self.reasoning_delta = reasoning_piece
+                produced = True
             calls = source.get("tool_calls")
             if isinstance(calls, list) and calls:
                 self._consume_calls(calls, complete=source is message)
+                produced = True
 
         # A few servers send ``delta: {}`` with the final ``message`` carrying
         # the tool calls.  Pick those up without duplicating content.
         if delta and message:
             if not delta.get("tool_calls") and isinstance(message.get("tool_calls"), list):
                 self._consume_calls(message["tool_calls"], complete=True)
+                produced = True
             if not content_to_text(delta.get("content")):
                 extra = content_to_text(message.get("content"))
                 if extra:
                     self._content.append(extra)
                     piece += extra
+                    produced = True
+        if produced:
+            self._note_output()
         return piece
 
     def _consume_calls(self, calls: list[Any], *, complete: bool) -> None:
@@ -220,6 +236,17 @@ class StreamAssembler:
                 fragment["arguments"] += _arguments_text(arguments)
             if complete:
                 self._saw_message_tool_calls = True
+
+    def _note_output(self) -> None:
+        if self._saw_output:
+            return
+        self._saw_output = True
+        if self._on_first_output is not None:
+            self._on_first_output()
+
+    def server_timings(self) -> dict[str, Any] | None:
+        """The last ``timings`` object the server sent, if any."""
+        return self._timings
 
     # -- result -----------------------------------------------------------
     def tool_calls(self) -> list[ToolCall]:

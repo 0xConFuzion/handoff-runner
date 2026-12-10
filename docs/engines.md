@@ -63,6 +63,7 @@ opencode run --model <model> [--agent <agent>] [--auto] --file <path> "Read the 
 | Go model | `provider/model` |
 | Agent | Optional agent name for the code pass |
 | Plan agent | Agent used for the read-only planning pass |
+| Plan model | Optional `provider/model` used only for the planning pass |
 | Auto-approve | Adds `--auto`; requires confirmation in the UI |
 | Attach file | Uses `--file` instead of inlining long content |
 
@@ -70,12 +71,16 @@ opencode run --model <model> [--agent <agent>] [--auto] --file <path> "Read the 
 
 When **Plan first, then code** is enabled, the runner:
 
-1. Executes a read-only planning pass with the **Plan agent**.
+1. Executes a read-only planning pass with the **Plan agent**, using the
+   **Plan model** when one is set.
 2. Saves the result as `plan-<timestamp>-<name>.md`.
-3. Executes the generated handoff with the normal agent.
+3. Executes the generated handoff with the normal agent and model.
 
 The generated file is added to the queue disabled, so a later **Run queue** does
 not repeat it.
+
+Every engine has an optional **Plan model** field that appears when
+**Plan first, then code** is enabled. Leaving it blank uses the normal model.
 
 ## Custom CLI
 
@@ -91,6 +96,10 @@ Placeholders are replaced with shell-quoted values using `shlex.quote`:
 | `{dir}` | Directory containing the handoff |
 | `{workdir}` | Configured working directory |
 | `{model}` | Effective model for this handoff or sub-step (see below) |
+
+With **Plan first, then code** enabled, the planning pass substitutes the
+**Plan model** here (and in `HANDOFF_MODEL`); the coding pass uses the normal
+model.
 
 Examples:
 
@@ -191,7 +200,9 @@ cmake --build llama.cpp/build --config Release -t llama-server
 ### Configure
 
 1. Set **llama-server binary**.
-2. Set **Model file** (or press **Scan models**).
+2. Set **Model file** (or press **Scan models**), and optionally a **Plan
+   model** — a smaller GGUF loaded only for the planning pass. Switching models
+   stops and restarts the managed server, so keep both files on fast storage.
 3. Adjust port, context, GPU layers, threads, or extra arguments if needed.
 4. Press **Start** in the model status card.
 
@@ -229,6 +240,15 @@ and commands use the same process supervisor and sandbox as queue runs.
 - Approvals appear in the Runner as **Allow**, **Allow for this run**, and
   **Deny**. **Allow for this run** is in-memory only.
 - Tool activity is logged with `→ tool · target` / `← result` lines.
+- At the default **Normal** detail level every model turn ends with a timing
+  line such as
+  `⏱ step 2 · 2.4s · 1.2k→180 tok · prefill 900ms · 62 tok/s · ttft 1.5s`,
+  and the handoff ends with an `⏱ N steps · …` total. llama.cpp reports its own
+  prefill/decode split; other OpenAI-compatible servers report token usage and
+  the client fills in wall time and time to first output.
+- When the managed server has to load a different model (for example between
+  the plan and code passes), it logs `Model loaded in Xs` before the first
+  timing line, so swap cost is separate from generation time.
 
 Servers that support native OpenAI tool calls stream `delta.tool_calls`.
 Servers that reject `tools` are retried once without them, and common textual
@@ -238,7 +258,10 @@ formats (Qwen, Hermes, Mistral, Llama) are parsed. See
 ### Plan-then-code
 
 The local engine uses the same planning prompt. The model is asked to work
-read-only and to return a complete markdown handoff. The planning pass uses a
+read-only and to return a complete markdown handoff. When a **Plan model** is
+set, the runner swaps the managed server to it for this pass and back to the
+code model afterwards; the Runner log shows
+`Plan pass model: <path>` so the switch is visible. The planning pass uses a
 read-only tool executor: `write_file` and `edit_file` are rejected, and
 `run_command` still honours the approval mode. Bubblewrap confinement, if
 enabled and available, provides the hard read-only guarantee; otherwise the
@@ -255,6 +278,9 @@ an OpenAI-compatible API.
 - **Base URL** — for example `http://127.0.0.1:1234` (LM Studio) or
   `http://127.0.0.1:11434` (Ollama). `/v1` is added automatically.
 - **Model** — press **Load models** to query `/v1/models`, or type an id.
+- **Plan model** — optional second id for the planning pass. The app never
+  starts or stops this server, so the endpoint must be able to switch or serve
+  that model itself.
 - **API key** — optional bearer token, stored server-side and never returned to
   the browser.
 - **System prompt / temperature / max tokens** — sent with each handoff.

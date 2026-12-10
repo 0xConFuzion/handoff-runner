@@ -778,6 +778,30 @@ Clear all history. Returns 409 while any run is active.
 }
 ```
 
+### `GET /api/model-profiles`
+
+Reads the per-machine profile file (`data/model-profiles.json` by default; git
+ignores it). Unknown or invalid entries are reported, never fatal.
+
+```json
+{
+  "path": "/app/data/model-profiles.json",
+  "active": "local-16gb",
+  "profiles": {
+    "local-16gb": {
+      "label": "Radeon 16 GB",
+      "engine": "local",
+      "settings": { "model_path": "/models/coder.gguf" }
+    }
+  },
+  "errors": []
+}
+```
+
+When the file names an `active` profile and its content changed since the last
+start, the settings above are copied into the settings table during startup.
+See [Settings](settings.md#model-profiles).
+
 ### `POST /api/settings`
 
 Partial update of allowed settings. Boolean values may be JSON booleans. Numeric

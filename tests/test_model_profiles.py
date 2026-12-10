@@ -1,0 +1,218 @@
+"""Per-machine model profiles: parsing, startup application, and API."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from handoff_runner import config, model_profiles
+from handoff_runner.store import Store
+
+MINIMAL = {
+    "active": "small",
+    "profiles": {
+        "small": {
+            "label": "Small",
+            "engine": "local",
+            "settings": {
+                "model_path": "/models/coder.gguf",
+                "local_plan_model": "/models/planner.gguf",
+                "llama_ctx": 16384,
+                "llama_gpu_layers": 99,
+            },
+        },
+        "remote": {
+            "engine": "api",
+            "api_base_url": "http://127.0.0.1:1234",
+            "api_model": "qwen3-coder",
+        },
+    },
+}
+
+
+class FakeRegistry:
+    def __init__(self, engines: set[str]) -> None:
+        self.engines = engines
+
+    def provider(self, provider_id: str):
+        return object() if provider_id in self.engines else None
+
+
+@pytest.fixture()
+def profile_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("HANDOFF_MODEL_PROFILES", raising=False)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    return tmp_path / "model-profiles.json"
+
+
+@pytest.fixture()
+def store(tmp_path):
+    return Store(tmp_path / "app.db")
+
+
+def _write(target: Path, data: dict) -> None:
+    target.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_missing_file_is_empty(profile_file):
+    data = model_profiles.load()
+
+    assert data["active"] == ""
+    assert data["profiles"] == {}
+    assert data["errors"] == []
+
+
+def test_load_normalises_numbers_booleans_and_unknown_keys(profile_file):
+    _write(
+        profile_file,
+        {
+            "active": "mixed",
+            "profiles": {
+                "mixed": {
+                    "engine": "local",
+                    "settings": {
+                        "llama_ctx": 8192,
+                        "llama_gpu_layers": 99,
+                        "llama_extra_args": " -fa on ",
+                        "local_plan_model": None,
+                        "api_key": "secret",
+                        "nonsense": "x",
+                    },
+                }
+            },
+        },
+    )
+
+    data = model_profiles.load()
+    settings = data["profiles"]["mixed"]["settings"]
+
+    assert settings["llama_ctx"] == "8192"
+    assert settings["llama_gpu_layers"] == "99"
+    assert settings["llama_extra_args"] == "-fa on"
+    assert "local_plan_model" not in settings
+    assert "api_key" not in settings
+    assert any("api_key" in message for message in data["errors"])
+    assert any("nonsense" in message for message in data["errors"])
+
+
+def test_invalid_json_is_reported(profile_file):
+    profile_file.write_text("{not json", encoding="utf-8")
+
+    data = model_profiles.load()
+
+    assert data["profiles"] == {}
+    assert data["errors"] and "invalid JSON" in data["errors"][0]
+
+
+def test_undefined_active_profile_is_cleared(profile_file):
+    _write(profile_file, {"active": "ghost", "profiles": {"real": {"settings": {}}}})
+
+    data = model_profiles.load()
+
+    assert data["active"] == ""
+    assert any("ghost" in message for message in data["errors"])
+
+
+def test_active_profile_is_applied_once(profile_file, store):
+    _write(profile_file, MINIMAL)
+    registry = FakeRegistry({"local", "api"})
+
+    assert model_profiles.apply_active_profile(store, registry) == "small"
+
+    settings = store.get_settings()
+    assert settings["engine"] == "local"
+    assert settings["model_path"] == "/models/coder.gguf"
+    assert settings["local_plan_model"] == "/models/planner.gguf"
+    assert settings[model_profiles.APPLIED_MARKER]
+
+    assert model_profiles.apply_active_profile(store, registry) is None
+
+
+def test_editing_the_file_reapplies_the_active_profile(profile_file, store):
+    _write(profile_file, MINIMAL)
+    registry = FakeRegistry({"local", "api"})
+    model_profiles.apply_active_profile(store, registry)
+
+    changed = json.loads(profile_file.read_text(encoding="utf-8"))
+    changed["profiles"]["small"]["settings"]["model_path"] = "/models/other.gguf"
+    _write(profile_file, changed)
+
+    assert model_profiles.apply_active_profile(store, registry) == "small"
+    assert store.get_settings()["model_path"] == "/models/other.gguf"
+
+
+def test_unknown_engine_is_not_applied(profile_file, store):
+    _write(profile_file, MINIMAL)
+    registry = FakeRegistry({"api"})
+
+    assert model_profiles.apply_active_profile(store, registry) is None
+    assert "model_path" not in store.get_settings()
+
+
+def test_flat_profile_shorthand(profile_file):
+    _write(
+        profile_file,
+        {
+            "profiles": {
+                "flat": {"engine": "cli", "cli_model": "fast", "cli_plan_model": "tiny"}
+            }
+        },
+    )
+
+    profile = model_profiles.load()["profiles"]["flat"]
+
+    assert profile["engine"] == "cli"
+    assert profile["settings"] == {"cli_model": "fast", "cli_plan_model": "tiny"}
+
+
+@pytest.fixture()
+def api_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "data" / "app.db")
+    monkeypatch.setattr(config, "HANDOFFS_DIR", tmp_path / "handoffs")
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr(config, "BACKUPS_DIR", tmp_path / "data" / "backups")
+    monkeypatch.setattr(config, "TOOLS_DIR", tmp_path / "data" / "tools")
+    monkeypatch.delenv("HANDOFF_MODEL_PROFILES", raising=False)
+
+    sys.modules.pop("app", None)
+    import app as app_module
+
+    app_module.store.set_settings(
+        {
+            "handoff_dir": str(tmp_path / "handoffs"),
+            "workdir": str(tmp_path),
+            "engine": "preview",
+        }
+    )
+    from tests.auth_util import authenticate
+
+    with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
+        yield test_client, app_module, tmp_path
+    sys.modules.pop("app", None)
+
+
+def test_api_exposes_profiles(api_client):
+    client, _app_module, tmp_path = api_client
+    target = tmp_path / "data" / "model-profiles.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _write(target, MINIMAL)
+
+    response = client.get("/api/model-profiles")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["active"] == "small"
+    assert set(payload["profiles"]) == {"small", "remote"}
+    assert payload["profiles"]["small"]["engine"] == "local"
+
+
+def test_profiles_are_not_committed_but_the_example_is():
+    root = Path(__file__).resolve().parents[1]
+    ignore = (root / ".gitignore").read_text(encoding="utf-8")
+
+    assert "data/model-profiles.json" in ignore
+    assert (root / "docs" / "model-profiles.example.json").is_file()

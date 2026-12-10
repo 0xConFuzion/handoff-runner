@@ -12,6 +12,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from handoff_runner.agent.chat import ChatResult, StreamAssembler
+from handoff_runner.agent.timing import TurnTimer
 from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
 
 
@@ -134,6 +135,7 @@ def chat_stream(
         )
         return urllib.request.urlopen(request, timeout=timeout)
 
+    timer = TurnTimer()
     tools_unsupported = False
     try:
         response = send()
@@ -165,7 +167,7 @@ def chat_stream(
             raise LlamaCancelled("Stopped by user") from exc
         raise LlamaError(f"Could not reach the local API: {exc}") from exc
 
-    assembler = StreamAssembler()
+    assembler = StreamAssembler(on_first_output=timer.mark)
     try:
         with response:
             content_type = ""
@@ -207,6 +209,7 @@ def chat_stream(
             raise LlamaCancelled("Stopped by user")
         result = assembler.result()
         result.tools_unsupported = tools_unsupported
+        result.timing = timer.summary(result.usage, assembler.server_timings())
         return result
     except LlamaCancelled:
         raise

@@ -135,9 +135,11 @@ def default_settings() -> dict[str, str]:
         # Custom CLI engine
         "command_template": template,
         "cli_model": "",
+        "cli_plan_model": "",
         # OpenCode engine
         "opencode_binary": installed.get("opencode", {}).get("path", "opencode"),
         "opencode_model": "",
+        "opencode_plan_model": "",
         "opencode_agent": "",
         "opencode_plan_agent": "plan",
         "opencode_auto": "1",
@@ -146,6 +148,7 @@ def default_settings() -> dict[str, str]:
         "llama_binary": find_llama_binary(),
         "models_dir": str(MODELS_DIR),
         "model_path": "",
+        "local_plan_model": "",
         "llama_port": "8090",
         "llama_ctx": "8192",
         "llama_gpu_layers": "auto",
@@ -159,6 +162,7 @@ def default_settings() -> dict[str, str]:
         # Existing OpenAI-compatible local API (LM Studio, Ollama, vLLM, …)
         "api_base_url": "http://127.0.0.1:1234",
         "api_model": "",
+        "api_plan_model": "",
         "api_key": "",
         "api_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
         "api_temperature": "0.3",

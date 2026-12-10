@@ -15,6 +15,52 @@ Changes are guarded:
 
 ## Execution engine
 
+### Model profiles
+
+A profile is a named set of engine and model settings kept in a file that git
+ignores, so every machine can use its own paths without touching the repo:
+
+```text
+data/model-profiles.json
+```
+
+Set `HANDOFF_MODEL_PROFILES` to an absolute path to keep the file elsewhere
+(for example a dotfiles checkout). Start from
+[`docs/model-profiles.example.json`](model-profiles.example.json). The file is
+optional; without it the engine and model fields work as before.
+
+```json
+{
+  "active": "local-16gb",
+  "profiles": {
+    "local-16gb": {
+      "label": "Radeon 16 GB",
+      "engine": "local",
+      "settings": {
+        "model_path": "/models/coder-14b.gguf",
+        "local_plan_model": "/models/planner-8b.gguf",
+        "llama_ctx": 16384,
+        "llama_extra_args": "-fa on --cache-reuse 256"
+      }
+    }
+  }
+}
+```
+
+- The **Model profile** selector at the top of Execution engine fills the form
+  from a profile; nothing is saved until you press **Save settings**, and
+  **Reload profiles** re-reads the file without restarting the app.
+- An `active` profile is applied at startup whenever the file's content changed
+  since the last start. Later UI edits stick until the file changes again. This
+  is how one checkout can serve, for example, a 16 GB desktop and a CPU-only
+  laptop with separate files.
+- Profiles may set the engine plus model, plan-model, binary, context, GPU
+  layer, thread, and generation fields. Workspace, safety, and secret settings
+  (including `api_key`) are ignored, so the file is safe to keep out of git and
+  to share between machines.
+- Unknown keys, invalid numbers, and undefined `active` names are reported by
+  `GET /api/model-profiles` and shown under the selector; the app still starts.
+
 ### OpenCode Go
 
 | Setting | Meaning |
@@ -23,6 +69,7 @@ Changes are guarded:
 | Go model | `provider/model` from `opencode models` |
 | Agent | Agent used for the code pass |
 | Plan agent | Agent used for the read-only planning pass |
+| Plan model | Optional `provider/model` used only for the planning pass |
 | Auto-approve tool actions | Adds `--auto` |
 | Attach file instead of inlining | Uses `--file` |
 
@@ -36,7 +83,8 @@ signed in, the note explains what to run.
 
 The switch itself uses an amber track when enabled.
 
-**Plan agent** is only shown when **Plan first, then code** is on.
+**Plan agent** and **Plan model** are only shown when **Plan first, then code**
+is on.
 
 ### Custom CLI
 
@@ -74,6 +122,8 @@ Basic fields:
 
 - llama-server binary
 - Model file
+- Plan model (optional, plan-then-code only; a smaller GGUF that is loaded for
+  the planning pass and swapped back out for coding)
 - Models folder
 - Port
 - Context
@@ -91,6 +141,7 @@ run starts with the new configuration.
 | --- | --- |
 | Base URL | OpenAI-compatible server root; `/v1` is added when missing |
 | Model | Id from `/v1/models` or typed manually |
+| Plan model | Optional id used for the planning pass; the server must serve it |
 | API key | Optional bearer token; stored server-side, never returned to the browser |
 | System prompt | Sent with every handoff |
 | Temperature / Max tokens | Generation controls |
@@ -112,7 +163,9 @@ and existing llama.cpp servers.
 | Back up before each handoff | Snapshot the workdir before every item |
 | Back up before each sub-step | `backup_per_substep` (default on): also snapshot before every task in a steps handoff |
 | Per-step model overrides | `enable_step_models` (default off): let a handoff and its sub-steps choose a different model |
-| Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions || Confine agents to the working directory | Use bubblewrap |
+| Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions |
+| Live output detail | `quiet`, `normal`, or `verbose`: how much agent activity is shown |
+| Confine agents to the working directory | Use bubblewrap |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
@@ -122,6 +175,10 @@ folder.
 **Per-step model overrides** shows a model field on a handoff row and on each
 previewed sub-step. A blank field means "use the model from Settings"; an
 override applies only to that handoff or task and is saved in the queue.
+
+A **Plan model** is separate from per-step overrides: it replaces the model
+only for the read-only planning pass, and the coding pass still uses the run or
+step model.
 
 - Overrides are available for engines that expose a model setting (OpenCode Go,
   Custom CLI, Local API, and Local llama.cpp). Other engines hide the fields.
@@ -137,6 +194,23 @@ override applies only to that handoff or task and is saved in the queue.
   instead of being handed to the running engine. A step shows an
   `ignored · <engine>` badge in that case.
 - Model names are limited to 200 characters.
+
+### Per-step timing
+
+At the **Normal** and **Verbose** live-output levels the local engines log a
+timing line after every model turn:
+
+```text
+⏱ step 2 · 2.4s · 1.2k→180 tok · prefill 900ms · 62 tok/s · ttft 1.5s
+```
+
+- Wall time and time to first output are measured by the app.
+- llama.cpp also reports prefill and decode time; other OpenAI-compatible
+  servers report token usage, and the app derives rates from those counts.
+- A handoff ends with a total such as `⏱ 5 steps · 18.2s · …`, and a managed
+  llama.cpp model reload logs `Model loaded in Xs` first, so model swaps can be
+  told apart from generation time.
+- **Quiet** suppresses all of these lines.
 
 ### Sub-step backups
 
