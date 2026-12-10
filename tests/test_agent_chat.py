@@ -4,6 +4,58 @@ from __future__ import annotations
 from handoff_runner.agent.chat import ChatResult, StreamAssembler, ToolCall
 
 
+def test_stream_assembler_marks_first_output_once_and_keeps_timings() -> None:
+    marks: list[str] = []
+    assembler = StreamAssembler(on_first_output=lambda: marks.append("first"))
+
+    assembler.consume({"choices": [{"delta": {}}]})
+    assert marks == []
+
+    assembler.consume({"choices": [{"delta": {"reasoning_content": "think"}}]})
+    assert marks == ["first"]
+
+    timings = {"prompt_n": 10, "predicted_n": 2}
+    assembler.consume(
+        {
+            "choices": [{"delta": {"content": "hi"}}],
+            "timings": timings,
+        }
+    )
+
+    assert marks == ["first"]
+    assert assembler.server_timings() == timings
+    result = assembler.result()
+    assert result.content == "hi"
+    assert result.reasoning == "think"
+
+
+def test_stream_assembler_marks_tool_calls_as_output() -> None:
+    marks: list[str] = []
+    assembler = StreamAssembler(on_first_output=lambda: marks.append("first"))
+    assembler.consume(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "function": {
+                                    "name": "read_file",
+                                    "arguments": '{"path":"x"}',
+                                },
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    assert marks == ["first"]
+    assert assembler.tool_calls()[0].name == "read_file"
+
+
 def test_tool_call_message_round_trip() -> None:
     call = ToolCall(id="call_1", name="read_file", arguments='{"path":"x"}')
     message = call.to_message()

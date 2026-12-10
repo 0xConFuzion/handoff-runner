@@ -34,6 +34,8 @@ class AgentResult:
     tool_calls: int = 0
     denied: int = 0
     messages: list[dict[str, Any]] | None = None
+    #: One timing dict per model turn, in step order (see ``agent.timing``).
+    timings: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -54,6 +56,7 @@ class AgentLoop:
         stop_event: Any | None = None,
         on_text: Callable[[str], None] | None = None,
         on_step: Callable[[int, int], None] | None = None,
+        on_timing: Callable[[int, dict[str, Any]], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
         approval: Callable[[ParsedToolCall], Any] | Any | None = None,
         approve_all: bool = False,
@@ -72,6 +75,7 @@ class AgentLoop:
         self.stop_event = stop_event
         self.on_text = on_text
         self.on_step = on_step
+        self.on_timing = on_timing
         self.on_reasoning = on_reasoning
         self.approval = approval
         self.approve_all = bool(approve_all)
@@ -93,6 +97,7 @@ class AgentLoop:
         #: Once a server rejects ``tools`` we stop sending them for the rest of
         #: the run and rely on the textual parser (avoids a 400 on every step).
         self._tools_unsupported = False
+        self._timings: list[dict[str, Any]] = []
 
     # -- public API -------------------------------------------------------
     def run(self, messages: list[dict[str, Any]], **overrides: Any) -> AgentResult:
@@ -103,6 +108,7 @@ class AgentLoop:
             "stop_event",
             "on_text",
             "on_step",
+            "on_timing",
             "on_reasoning",
             "approval",
             "approve_all",
@@ -118,6 +124,7 @@ class AgentLoop:
                 else:
                     setattr(self, key, overrides[key])
 
+        self._timings = []
         steps = 0
         executed_any = False
         tool_call_count = 0
@@ -165,6 +172,10 @@ class AgentLoop:
                 result = _coerce_chat_result(result)
             if getattr(result, "tools_unsupported", False):
                 self._tools_unsupported = True
+            if result.timing:
+                self._timings.append(result.timing)
+                if self.on_timing is not None:
+                    self.on_timing(step, result.timing)
             if result.content and not self._chunk_text:
                 self._emit_text(result.content)
 
@@ -523,6 +534,7 @@ class AgentLoop:
             tool_calls=tool_calls,
             denied=denied,
             messages=messages,
+            timings=list(self._timings),
         )
 
     @staticmethod
@@ -563,6 +575,7 @@ def _coerce_chat_result(value: Any) -> ChatResult:
             finish_reason=str(value.get("finish_reason") or "stop"),
             usage=value.get("usage"),
             assistant_message=value.get("assistant_message") or {},
+            timing=value.get("timing"),
         )
     return ChatResult(content=str(value or ""))
 

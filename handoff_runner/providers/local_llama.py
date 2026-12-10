@@ -1,6 +1,7 @@
 """Managed local llama.cpp provider."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
@@ -62,6 +63,8 @@ class LocalLlamaProvider(BaseProvider):
             "extra_args": str(ctx.options.get("llama_extra_args") or ""),
         }
         ctx.log("Loading local model if needed…", "system")
+        before = ctx.llama.status()
+        started = time.monotonic()
         try:
             ctx.llama.ensure_running(config, ctx.stop_event)
         except LlamaCancelled:
@@ -70,6 +73,14 @@ class LocalLlamaProvider(BaseProvider):
         except LlamaError as exc:
             ctx.log(str(exc), "error")
             return ProviderResult("failed", None, str(exc))
+        elapsed = time.monotonic() - started
+        after = ctx.llama.status()
+        reloaded = (
+            before.get("pid") != after.get("pid")
+            or before.get("model") != after.get("model")
+        )
+        if reloaded:
+            ctx.log(f"Model loaded in {elapsed:.1f}s", "system")
         if ctx.stop_event.is_set():
             return ProviderResult("cancelled", None, "Stopped by user")
         ctx.log("Model ready — sending handoff.", "system")

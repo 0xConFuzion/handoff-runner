@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from handoff_runner.agent.chat import ChatResult, StreamAssembler
+from handoff_runner.agent.timing import TurnTimer
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.store import now_iso
 
@@ -459,6 +460,7 @@ class LlamaServer:
             )
             return urllib.request.urlopen(request, timeout=timeout)
 
+        timer = TurnTimer()
         tools_unsupported = False
         try:
             response = send()
@@ -492,7 +494,7 @@ class LlamaServer:
                 raise LlamaCancelled("Stopped by user") from exc
             raise LlamaError(f"Lost connection to llama-server: {exc}") from exc
 
-        assembler = StreamAssembler()
+        assembler = StreamAssembler(on_first_output=timer.mark)
         try:
             with response:
                 content_type = ""
@@ -536,6 +538,7 @@ class LlamaServer:
                 raise LlamaCancelled("Stopped by user")
             result = assembler.result()
             result.tools_unsupported = tools_unsupported
+            result.timing = timer.summary(result.usage, assembler.server_timings())
             return result
         except LlamaCancelled:
             raise

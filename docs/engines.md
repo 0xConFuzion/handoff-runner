@@ -240,6 +240,15 @@ and commands use the same process supervisor and sandbox as queue runs.
 - Approvals appear in the Runner as **Allow**, **Allow for this run**, and
   **Deny**. **Allow for this run** is in-memory only.
 - Tool activity is logged with `→ tool · target` / `← result` lines.
+- At the default **Normal** detail level every model turn ends with a timing
+  line such as
+  `⏱ step 2 · 2.4s · 1.2k→180 tok · prefill 900ms · 62 tok/s · ttft 1.5s`,
+  and the handoff ends with an `⏱ N steps · …` total. llama.cpp reports its own
+  prefill/decode split; other OpenAI-compatible servers report token usage and
+  the client fills in wall time and time to first output.
+- When the managed server has to load a different model (for example between
+  the plan and code passes), it logs `Model loaded in Xs` before the first
+  timing line, so swap cost is separate from generation time.
 
 Servers that support native OpenAI tool calls stream `delta.tool_calls`.
 Servers that reject `tools` are retried once without them, and common textual

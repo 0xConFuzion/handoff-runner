@@ -24,7 +24,7 @@ Handoff Runner keeps that workflow in one local window - a queue you control, en
 
 - **An ordered queue with real sub-steps.** Drop in `.md` handoffs, reorder them, and run the whole queue or a single row. A handoff can expand into sequential sub-steps, each with its own model override.
 - **Five engines, one workflow.** Safe preview, OpenCode Go, any custom CLI, managed local llama.cpp, or an existing OpenAI-compatible server. Swap engines without changing your handoffs, give plan-then-code runs a separate, faster planning model on any engine, and keep per-machine model paths in a gitignored profile file.
-- **A live runner.** Streamed terminal output, step and file progress, tool activity, stop/retry controls, and per-step retry when something fails.
+- **A live runner.** Streamed terminal output, step and file progress, tool activity, stop/retry controls, per-step token and timing lines (wall time, prefill/decode, tok/s), and per-step retry when something fails.
 - **History you can use.** Every run with its full log, per-file notes, lazy-loaded detail, export, re-run, and deletion.
 - **Safety that's explicit.** Path confinement, optional bubblewrap isolation, per-step backups, and three tool-approval modes.
 - **Pluggable by design.** Providers, importers, workflows, and background services live in `plugins/` behind a simple manifest - including the bundled Watchdog that can notify you when a run needs attention.

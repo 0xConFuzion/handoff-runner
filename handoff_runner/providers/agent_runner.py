@@ -4,6 +4,12 @@ from __future__ import annotations
 from typing import Any
 
 from handoff_runner.agent.loop import AgentLoop
+from handoff_runner.agent.timing import (
+    append,
+    format_step,
+    format_totals,
+    totals_summary,
+)
 from handoff_runner.agent.tools import ToolExecutor
 from handoff_runner.plugin_api import ProviderContext, ProviderResult
 from handoff_runner.providers.common import LineEmitter
@@ -52,9 +58,16 @@ def run_agent_loop(
         on_tool_event=ctx.emit_tool_event,
     )
     level = detail_level(ctx.options)
+    timing_total: dict[str, Any] = {}
     on_step = None
+    on_timing = None
     if level in {"normal", "verbose"}:
         on_step = lambda step, total: ctx.log(f"· step {step}/{total}", "system")
+
+        def on_timing(step: int, timing: dict[str, Any]) -> None:
+            append(timing_total, timing)
+            ctx.log(format_step(step, timing), "system")
+
     reasoning = None
     if level == "verbose":
         reasoning = LineEmitter(lambda text: ctx.log(text, "thinking"), None)
@@ -66,6 +79,7 @@ def run_agent_loop(
         stop_event=ctx.stop_event,
         on_text=emitter.feed,
         on_step=on_step,
+        on_timing=on_timing,
         on_reasoning=reasoning.feed if reasoning else None,
         approval=ctx.request_approval,
         approve_all=ctx.approval_mode == "always",
@@ -75,6 +89,9 @@ def run_agent_loop(
     if reasoning is not None:
         reasoning.finish()
     emitter.finish()
+    totals = format_totals(totals_summary(timing_total))
+    if totals:
+        ctx.log(totals, "system")
 
     if result.status == "cancelled":
         return ProviderResult("cancelled", None, result.note or "Stopped by user")

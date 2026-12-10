@@ -163,7 +163,9 @@ and existing llama.cpp servers.
 | Back up before each handoff | Snapshot the workdir before every item |
 | Back up before each sub-step | `backup_per_substep` (default on): also snapshot before every task in a steps handoff |
 | Per-step model overrides | `enable_step_models` (default off): let a handoff and its sub-steps choose a different model |
-| Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions || Confine agents to the working directory | Use bubblewrap |
+| Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions |
+| Live output detail | `quiet`, `normal`, or `verbose`: how much agent activity is shown |
+| Confine agents to the working directory | Use bubblewrap |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
@@ -192,6 +194,23 @@ step model.
   instead of being handed to the running engine. A step shows an
   `ignored · <engine>` badge in that case.
 - Model names are limited to 200 characters.
+
+### Per-step timing
+
+At the **Normal** and **Verbose** live-output levels the local engines log a
+timing line after every model turn:
+
+```text
+⏱ step 2 · 2.4s · 1.2k→180 tok · prefill 900ms · 62 tok/s · ttft 1.5s
+```
+
+- Wall time and time to first output are measured by the app.
+- llama.cpp also reports prefill and decode time; other OpenAI-compatible
+  servers report token usage, and the app derives rates from those counts.
+- A handoff ends with a total such as `⏱ 5 steps · 18.2s · …`, and a managed
+  llama.cpp model reload logs `Model loaded in Xs` first, so model swaps can be
+  told apart from generation time.
+- **Quiet** suppresses all of these lines.
 
 ### Sub-step backups
 

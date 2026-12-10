@@ -344,3 +344,48 @@ def test_incident_regression_malformed_markup_fails_loudly(
     assert result.status == "failed"
     assert "invalid tool call" in result.note
     assert result.tool_calls == 0
+
+
+def test_openai_api_reports_turn_timing() -> None:
+    events = [delta(content="ok"), delta(finish_reason="stop")]
+    events[-1]["usage"] = {"prompt_tokens": 12, "completion_tokens": 3}
+    events[-1]["timings"] = {
+        "prompt_n": 12,
+        "prompt_ms": 40.0,
+        "prompt_per_second": 300.0,
+        "predicted_n": 3,
+        "predicted_ms": 60.0,
+        "predicted_per_second": 50.0,
+    }
+    with MockOpenAIServer([events], mode="sse") as server:
+        result = openai_api.chat_stream(server.base_url, "m", "hi")
+
+    timing = result.timing
+    assert timing is not None
+    assert timing["source"] == "server"
+    assert timing["ttft_ms"] is not None
+    assert timing["wall_ms"] >= timing["ttft_ms"]
+    assert timing["prompt_tokens"] == 12
+    assert timing["completion_tokens"] == 3
+    assert timing["prefill_ms"] == 40.0
+    assert timing["decode_tps"] == 50.0
+
+
+def test_llamacpp_reports_turn_timing() -> None:
+    events = [delta(content="ok"), delta(finish_reason="stop")]
+    events[-1]["usage"] = {"prompt_tokens": 8, "completion_tokens": 2}
+    with MockOpenAIServer([events], mode="sse") as mock:
+        server = LlamaServer(lambda *_args: None)
+        server._state = "running"
+        server._port = mock.port
+        try:
+            result = server.chat_stream("hi")
+        finally:
+            server.stop()
+
+    timing = result.timing
+    assert timing is not None
+    assert timing["source"] == "usage"
+    assert timing["prompt_tokens"] == 8
+    assert timing["completion_tokens"] == 2
+    assert timing["wall_ms"] >= 0

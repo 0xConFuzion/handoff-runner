@@ -64,6 +64,7 @@ def _context(
     deadline: float | None = None,
     approvals: list[str] | None = None,
     events: list[dict] | None = None,
+    logs: list[tuple[str, str]] | None = None,
 ) -> ProviderContext:
     approvals = approvals if approvals is not None else []
     events = events if events is not None else []
@@ -71,6 +72,10 @@ def _context(
     def request_approval(call: ParsedToolCall) -> str:
         approvals.append(call.name)
         return "allow"
+
+    def log(text: str, stream: str = "stdout") -> None:
+        if logs is not None:
+            logs.append((text, stream))
 
     return ProviderContext(
         run_id=1,
@@ -87,7 +92,7 @@ def _context(
         },
         stop_event=threading.Event(),
         llama=None,
-        log=lambda _text, _stream="stdout": None,
+        log=log,
         process_runner=lambda *_args, **_kwargs: ("success", 0, None),
         max_steps=5,
         deadline=deadline,
@@ -388,3 +393,20 @@ def test_log_partial_is_broadcast_but_not_persisted(tmp_path: Path) -> None:
     assert message["event"] == "log_partial"
     assert message["data"]["text"] == "half a line"
     assert manager.snapshot()["logs"] == []
+
+
+def test_agent_logs_per_step_and_total_timing(workspace) -> None:
+    workdir, handoff = workspace
+    logs: list[tuple[str, str]] = []
+    with MockOpenAIServer(
+        [_write_turn("out.txt", "hello"), _final_turn("Created out.txt.")],
+        mode="sse",
+    ) as server:
+        ctx = _context(server, workdir, handoff, logs=logs)
+        result = LocalApiProvider().run(ctx)
+
+    assert result.status == "success"
+    lines = [text for text, _stream in logs]
+    assert any(line.startswith("⏱ step 1 ·") for line in lines)
+    assert any(line.startswith("⏱ step 2 ·") for line in lines)
+    assert any(line.startswith("⏱ 2 steps ·") for line in lines)
