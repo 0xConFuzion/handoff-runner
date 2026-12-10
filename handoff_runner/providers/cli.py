@@ -11,6 +11,7 @@ class CliProvider(BaseProvider):
     version = "1.0.0"
     description = "Run any shell command template with shell-quoted handoff placeholders."
     model_key = "cli_model"
+    plan_model_key = "cli_plan_model"
     config_schema = [
         {
             "key": "command_template",
@@ -28,6 +29,11 @@ class CliProvider(BaseProvider):
         {
             "key": "cli_model",
             "label": "Model (optional)",
+            "type": "text",
+        },
+        {
+            "key": "cli_plan_model",
+            "label": "Plan model (optional)",
             "type": "text",
         },
     ]

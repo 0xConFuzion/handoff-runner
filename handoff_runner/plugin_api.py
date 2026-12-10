@@ -280,11 +280,20 @@ class BaseProvider:
     version = "1.0.0"
     description = ""
     model_key = ""
+    # Optional setting key holding a model for read-only plan-then-code
+    # passes. Empty means the provider has no separate plan model.
+    plan_model_key = ""
     config_schema: list[dict[str, Any]] = []
     config_actions: list[dict[str, Any]] = []
 
     def validate(self, options: dict[str, Any]) -> None:
         return
+
+    def plan_model(self, options: dict[str, Any]) -> str:
+        """Return the model to use for a planning pass, or "" for the default."""
+        if not self.plan_model_key:
+            return ""
+        return str(options.get(self.plan_model_key) or "").strip()
 
     def label(self, options: dict[str, Any]) -> str:
         return self.name

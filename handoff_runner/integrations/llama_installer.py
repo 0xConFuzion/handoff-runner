@@ -231,7 +231,17 @@ def detect_gpu(force: bool = False) -> dict[str, Any]:
                 major = 12
             recommended = "cuda13-bundled" if major >= 13 else "cuda12-bundled"
     elif gpu.get("vendor") == "amd":
-        recommended = "rocm" if rocm else ("vulkan" if vulkan else "cpu")
+        # ROCm pays off on CDNA/Instinct parts; on consumer Radeon (RDNA,
+        # including gfx12xx) the Vulkan backend is typically faster and uses
+        # far less power, and ROCm builds still hit rocBLASLt gaps there.
+        name = str(gpu.get("name") or "").lower()
+        datacenter = "instinct" in name or bool(re.search(r"\bmi\d{3}\b", name))
+        if rocm and datacenter:
+            recommended = "rocm"
+        elif vulkan:
+            recommended = "vulkan"
+        else:
+            recommended = "rocm" if rocm else "cpu"
     elif gpu.get("vendor") == "intel":
         recommended = "vulkan" if vulkan else "cpu"
     else:

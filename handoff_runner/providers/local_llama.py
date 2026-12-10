@@ -15,9 +15,11 @@ class LocalLlamaProvider(BaseProvider):
     version = "1.0.0"
     description = "Run a managed llama.cpp server with a local GGUF model."
     model_key = "model_path"
+    plan_model_key = "local_plan_model"
     config_schema = [
         {"key": "llama_binary", "label": "llama-server binary", "type": "path"},
         {"key": "model_path", "label": "Model file", "type": "path"},
+        {"key": "local_plan_model", "label": "Plan model", "type": "path", "optional": True},
         {"key": "models_dir", "label": "Models folder", "type": "path"},
         {"key": "llama_port", "label": "Port", "type": "number"},
         {"key": "llama_ctx", "label": "Context", "type": "number"},
@@ -38,6 +40,11 @@ class LocalLlamaProvider(BaseProvider):
         model = Path(str(options.get("model_path") or "")).expanduser()
         if not model.is_file():
             raise ValueError("Choose a valid GGUF model file in Settings.")
+        plan_model = str(options.get("local_plan_model") or "").strip()
+        if plan_model and not Path(plan_model).expanduser().is_file():
+            raise ValueError(
+                "The plan model was not found. Set a valid GGUF path or clear it."
+            )
 
     def label(self, options: dict) -> str:
         model = Path(str(options.get("model_path") or "")).expanduser()

@@ -170,6 +170,20 @@ opencode models
 - Watch the local model card and the Runner terminal for the last log line.
 - On CPU-only machines, set GPU layers to `0`.
 - If the model is too large for RAM, reduce context or choose a smaller file.
+- On a Radeon GPU with both ROCm and Vulkan installed, the **Vulkan** variant is
+  usually faster and uses much less power; ROCm is the better pick for Instinct
+  cards. If a ROCm build behaves oddly on RDNA4 (`gfx120x`), try Vulkan or set
+  `ROCBLAS_USE_HIPBLASLT=0` in the environment before starting the app.
+- Flash attention, quantized KV cache, and prefix reuse are not added by the
+  app. For faster local runs, add extra args such as
+  `-fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256`.
+
+## The local model reloads between plan and code
+
+With **Plan first, then code** and a **Plan model** set, the managed
+`llama-server` restarts between passes so only one model is resident. That is
+expected. To avoid reloads, leave the plan model blank, or point the Local API
+engine at a server that can host both models.
 
 ## Bubblewrap is unavailable
 

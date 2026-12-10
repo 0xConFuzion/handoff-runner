@@ -23,6 +23,7 @@ Changes are guarded:
 | Go model | `provider/model` from `opencode models` |
 | Agent | Agent used for the code pass |
 | Plan agent | Agent used for the read-only planning pass |
+| Plan model | Optional `provider/model` used only for the planning pass |
 | Auto-approve tool actions | Adds `--auto` |
 | Attach file instead of inlining | Uses `--file` |
 
@@ -36,7 +37,8 @@ signed in, the note explains what to run.
 
 The switch itself uses an amber track when enabled.
 
-**Plan agent** is only shown when **Plan first, then code** is on.
+**Plan agent** and **Plan model** are only shown when **Plan first, then code**
+is on.
 
 ### Custom CLI
 
@@ -74,6 +76,8 @@ Basic fields:
 
 - llama-server binary
 - Model file
+- Plan model (optional, plan-then-code only; a smaller GGUF that is loaded for
+  the planning pass and swapped back out for coding)
 - Models folder
 - Port
 - Context
@@ -91,6 +95,7 @@ run starts with the new configuration.
 | --- | --- |
 | Base URL | OpenAI-compatible server root; `/v1` is added when missing |
 | Model | Id from `/v1/models` or typed manually |
+| Plan model | Optional id used for the planning pass; the server must serve it |
 | API key | Optional bearer token; stored server-side, never returned to the browser |
 | System prompt | Sent with every handoff |
 | Temperature / Max tokens | Generation controls |
@@ -122,6 +127,10 @@ folder.
 **Per-step model overrides** shows a model field on a handoff row and on each
 previewed sub-step. A blank field means "use the model from Settings"; an
 override applies only to that handoff or task and is saved in the queue.
+
+A **Plan model** is separate from per-step overrides: it replaces the model
+only for the read-only planning pass, and the coding pass still uses the run or
+step model.
 
 - Overrides are available for engines that expose a model setting (OpenCode Go,
   Custom CLI, Local API, and Local llama.cpp). Other engines hide the fields.

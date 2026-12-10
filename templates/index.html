@@ -435,9 +435,14 @@
                 <input name="opencode_agent" spellcheck="false" placeholder="build">
               </label>
 
-              <label class="field" id="planAgentField">
+              <label class="field" id="planAgentField" data-plan-only>
                 <span>Plan agent <em>used for plan-then-code</em></span>
                 <input name="opencode_plan_agent" spellcheck="false" placeholder="plan">
+              </label>
+
+              <label class="field" data-plan-only>
+                <span>Plan model <em>optional, plan-then-code</em></span>
+                <input name="opencode_plan_model" list="opencodeModels" spellcheck="false" placeholder="Defaults to the Go model">
               </label>
 
               <div class="switch-row">
@@ -481,6 +486,10 @@
                 <span>Model <em>optional</em></span>
                 <input name="cli_model" spellcheck="false" placeholder="Model name passed to {model} and HANDOFF_MODEL">
               </label>
+              <label class="field" data-plan-only>
+                <span>Plan model <em>optional, plan-then-code</em></span>
+                <input name="cli_plan_model" spellcheck="false" placeholder="Defaults to the model above">
+              </label>
               <p class="hint">Placeholders: <code>{file}</code> <code>{filename}</code> <code>{content}</code> <code>{dir}</code> <code>{workdir}</code> <code>{model}</code>. Values are shell-quoted for you.</p>
               <div class="inline-actions">
                 <button class="btn btn-secondary btn-small" id="cliPreviewBtn" type="button">Preview command</button>
@@ -503,6 +512,11 @@
                 <datalist id="apiModels"></datalist>
               </label>
               <div class="note" id="apiNote">Enter a base URL and load models, or type a model id manually.</div>
+
+              <label class="field" data-plan-only>
+                <span>Plan model <em>optional, plan-then-code</em></span>
+                <input name="api_plan_model" list="apiModels" spellcheck="false" placeholder="Defaults to the model above">
+              </label>
 
               <label class="field">
                 <span>API key <em>optional, stored server-side</em></span>
@@ -554,6 +568,12 @@
               <div class="inline-actions">
                 <button class="btn btn-secondary btn-small" id="browseModelsBtn" type="button">Browse models</button>
               </div>
+
+              <label class="field" data-plan-only>
+                <span>Plan model <em>optional, plan-then-code</em></span>
+                <input name="local_plan_model" list="ggufModels" spellcheck="false" placeholder="A smaller GGUF, loaded only for planning">
+                <span class="hint">The managed server swaps models between the plan and code passes.</span>
+              </label>
 
               <label class="field">
                 <span>Models folder</span>
@@ -644,7 +664,7 @@
           <div class="switch-row">
             <div>
               <strong>Plan first, then code</strong>
-              <p class="muted">Run a read-only planning session, save the result as a new handoff, then execute that handoff.</p>
+              <p class="muted">Run a read-only planning session, save the result as a new handoff, then execute that handoff. Each engine can use a separate, faster plan model.</p>
             </div>
             <label class="switch"><input type="checkbox" name="plan_then_code" aria-label="Plan first, then code"><span></span></label>
           </div>

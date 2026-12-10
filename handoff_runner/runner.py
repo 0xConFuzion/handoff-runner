@@ -1539,11 +1539,22 @@ class RunManager:
         capture: list[str] | None = None,
     ) -> ProviderResult:
         provider_options = dict(options)
-        if plan_pass and provider.id == "opencode":
-            provider_options["opencode_agent"] = str(
-                options.get("opencode_plan_agent") or "plan"
-            )
+        plan_model = ""
+        if plan_pass:
+            if provider.id == "opencode":
+                provider_options["opencode_agent"] = str(
+                    options.get("opencode_plan_agent") or "plan"
+                )
             provider_options["_plan_pass"] = True
+            # A provider may name a separate model for read-only planning
+            # passes; it replaces the run model for this call only.
+            resolve_plan_model = getattr(provider, "plan_model", None)
+            if callable(resolve_plan_model):
+                plan_model = str(resolve_plan_model(provider_options) or "").strip()
+            model_key = str(getattr(provider, "model_key", "") or "")
+            if plan_model and model_key:
+                provider_options[model_key] = plan_model
+                provider_options["_effective_model"] = plan_model
         timeout = int(provider_options.get("per_file_timeout", 0) or 0)
         deadline = time.monotonic() + timeout if timeout > 0 else None
         max_steps = int(provider_options.get("local_max_steps", 25) or 25)
@@ -1568,6 +1579,8 @@ class RunManager:
                 item["id"], text, stream
             ),
         )
+        if plan_model:
+            ctx.log(f"Plan pass model: {plan_model}", "system")
         return provider.run(
             ctx,
             system_prompt=system_prompt,
@@ -1675,7 +1688,9 @@ class RunManager:
             "HANDOFF_DIR": str(file_path.parent),
             "HANDOFF_RUN_ID": str(self._run["id"] if self._run else ""),
             "HANDOFF_ITEM_ID": str(item["id"]),
-            "HANDOFF_MODEL": str(item.get("model") or ""),
+            "HANDOFF_MODEL": str(
+                options.get("_effective_model") or item.get("model") or ""
+            ),
             "HANDOFF_STEP_KEY": str(item.get("step_key") or ""),
             "PYTHONUNBUFFERED": "1",
         }

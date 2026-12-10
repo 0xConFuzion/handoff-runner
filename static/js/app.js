@@ -2380,8 +2380,10 @@ function renderSettingsSafety() {
   if (autoNote) autoNote.hidden = !(auto && auto.checked);
 
   const plan = form.elements.plan_then_code;
-  const planField = $('#planAgentField');
-  if (planField) planField.hidden = !(plan && plan.checked);
+  const planOn = Boolean(plan && plan.checked);
+  document.querySelectorAll('[data-plan-only]').forEach((field) => {
+    field.hidden = !planOn;
+  });
 
   const stepModels = form.elements.enable_step_models;
   const stepModelsAllRow = $('#stepModelsAllRow');
