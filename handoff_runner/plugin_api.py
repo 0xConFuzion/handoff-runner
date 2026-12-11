@@ -64,6 +64,7 @@ class ProviderContext:
         read_only: bool = False,
         request_approval: Callable[..., Any] | None = None,
         emit_tool_event: Callable[[dict[str, Any]], None] | None = None,
+        emit_context: Callable[[dict[str, Any]], None] | None = None,
         log_partial: Callable[[str, str], None] | None = None,
         task_supervisor: Any | None = None,
     ) -> None:
@@ -82,6 +83,7 @@ class ProviderContext:
         self.read_only = bool(read_only)
         self._request_approval = request_approval
         self._emit_tool_event = emit_tool_event
+        self._emit_context = emit_context
         self._log_partial = log_partial
         self.task_supervisor = task_supervisor
 
@@ -104,6 +106,11 @@ class ProviderContext:
     def emit_tool_event(self, event: dict[str, Any]) -> None:
         if self._emit_tool_event is not None:
             self._emit_tool_event(event)
+
+    def report_context(self, payload: dict[str, Any]) -> None:
+        """Share live context usage with the runner view (best-effort)."""
+        if self._emit_context is not None:
+            self._emit_context(payload)
 
     def read_handoff(self) -> str:
         return self.path.read_text(encoding="utf-8", errors="replace")

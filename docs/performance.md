@@ -16,11 +16,19 @@ created, until you enable it in **Settings → Performance**.
 | Temperatures | CPU package, GPU edge, NVMe | `/sys/class/hwmon` |
 | Disk | Read/write throughput of physical devices plus per-run process I/O | `/proc/diskstats`, `/proc/<pid>/io` |
 | AI server | Prompt/completion tokens, KV-cache use | llama.cpp `/metrics` |
+| Context | Tokens used per turn, window size, KV-cache fill | provider `usage`, `llama_ctx`, llama.cpp `/metrics` |
+
+While a run is active the **Runner** card shows a **Context** stat: tokens used
+divided by the configured context window, or just the token count when the
+engine reports no window. The local llama.cpp engine also shows **KV cache**
+fill. Engines that expose no usage at all (OpenCode, a custom CLI, the preview
+engine) show `—`; nothing is estimated.
 
 Per-run summaries add wall time, item counts, peak memory and GPU usage, token
-totals, throughput, energy, and the models used (including a separate plan
-model when plan-then-code is on). Per-step timings come from the provider's own
-`TurnTimer`, so they are recorded even when **Live output detail** is *Quiet*.
+totals, throughput, energy, peak context, and the models used (including a
+separate plan model when plan-then-code is on). Per-step timings come from the
+provider's own `TurnTimer`, so they are recorded even when **Live output
+detail** is *Quiet*.
 
 Missing hardware is not an error: each probe degrades to `unavailable` and the
 rest keeps sampling.
@@ -39,11 +47,13 @@ Turning tracking off stops the sampler immediately. The history stays in
 The Performance tab shows:
 
 - live cards for system CPU, app memory, AI memory, and GPU;
-- a 15-minute trend strip for CPU, RAM, GPU, power, temperatures, and disk;
+- a 15-minute trend strip for CPU, RAM, GPU, power, temperatures, disk, and KV
+  cache (local llama.cpp only);
 - **Models in use** — runs, success rate, average run time, tokens/second,
-  TTFT, and last use per model;
+  peak context, TTFT, and last use per model;
 - **Health** — sampler state, storage size, and llama.cpp state;
-- **Run history** — per-run peaks and totals, linking into History.
+- **Run history** — per-run peaks, totals, and peak context, linking into
+  History.
 
 **Export** downloads the latest samples and summaries as JSON. **Reset** deletes
 all performance history after a confirmation.

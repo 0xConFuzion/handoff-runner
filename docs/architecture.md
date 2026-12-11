@@ -96,22 +96,29 @@ samples(id, ts, run_id, item_id, cpu_pct, rss_bytes, pss_bytes, threads, fds,
         sys_mem_used, sys_mem_total, sys_mem_pct, load1, gpu_util,
         gpu_mem_used, gpu_mem_total, gpu_power_w, gpu_temp_c, cpu_temp_c,
         nvme_temp_c, disk_read_bps, disk_write_bps, ai_rss_bytes, ai_cpu_pct,
-        app_cpu_pct, ai_processes, model)
+        app_cpu_pct, ai_processes, model, kv_cache_pct)
 run_stats(run_id, engine, started_at, started_ts, finished_at, wall_s, items,
           success, failed, cancelled, skipped, peak_rss_bytes,
           peak_ai_rss_bytes, peak_gpu_mem, peak_gpu_temp_c, peak_cpu_temp_c,
           gpu_power_avg_w, energy_wh, disk_read_bytes, disk_write_bytes,
-          prompt_tokens, completion_tokens, tokens_per_second, models)
+          prompt_tokens, completion_tokens, tokens_per_second, models,
+          peak_context_tokens, context_window, peak_kv_cache_pct)
 run_models(run_id, model, role)
 timings(id, ts, run_id, item_id, step, model, role, wall_ms, ttft_ms,
         prompt_tokens, completion_tokens, prefill_ms, decode_ms,
-        prefill_tps, decode_tps)
+        prefill_tps, decode_tps, context_tokens, context_window, kv_cache_pct)
 ```
 
 The sampler is a single daemon thread owned by `web/deps.py`. Providers push
 per-step timings through `performance.emit_timing()`, which is a no-op while
 tracking is off. Run summaries are finalized when the run manager's snapshot
 turns terminal.
+
+Providers also report live context usage through
+`ProviderContext.report_context()`, which the run manager rebroadcasts as a
+`context` event (and keeps for reconnecting clients) without requiring
+performance tracking to be enabled. Only the local llama.cpp engine reports a
+window and KV-cache fill; an engine with no token usage reports nothing.
 
 ## Queue context query
 

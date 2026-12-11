@@ -285,6 +285,8 @@ class RunManager:
         self._approval_decision: str | None = None
         self._effective_approval_mode = "auto_safe"
         self._last_leaf_model: str | None = None
+        #: Latest context snapshot reported by the active provider (runner view).
+        self._run_context: dict | None = None
         self.llama = LlamaServer(self._broadcast)
         self.tasks = TaskSupervisor(
             store,
@@ -388,6 +390,7 @@ class RunManager:
                 "current_item_id": self._current_item_id,
                 "pending_approval": pending,
                 "tasks": self._task_snapshot(),
+                "context": copy.deepcopy(self._run_context),
             }
 
     def _task_snapshot(self) -> list[dict]:
@@ -746,6 +749,7 @@ class RunManager:
             self._last_log_flush = time.monotonic()
             self._current_item_id = None
             self._last_leaf_model = None
+            self._run_context = None
             self._run = {
                 "id": run_id,
                 "status": "running",
@@ -915,6 +919,7 @@ class RunManager:
                 ),
                 "pending_approval": pending,
                 "tasks": self._task_snapshot(),
+                "context": copy.deepcopy(self._run_context),
             }
 
     @staticmethod
@@ -1097,6 +1102,14 @@ class RunManager:
         payload = dict(event)
         payload["item_id"] = item_id
         self._broadcast("tool", payload)
+
+    def _emit_context(self, payload: dict) -> None:
+        """Record and publish live context usage for the runner view."""
+        if not isinstance(payload, dict):
+            return
+        with self._lock:
+            self._run_context = dict(payload)
+        self._broadcast("context", payload)
 
     def _flush_logs(self) -> None:
         with self._log_lock:
@@ -1586,6 +1599,7 @@ class RunManager:
                         self._run["status"] = final_status
                         self._run["finished_at"] = now_iso()
                         self._current_item_id = None
+                        self._run_context = None
                         self._state = "idle"
                         run_snapshot = copy.deepcopy(self._run)
                     else:
@@ -1695,6 +1709,7 @@ class RunManager:
                 item, call, deadline=deadline, read_only=read_only
             ),
             emit_tool_event=lambda event: self._emit_tool_event(item["id"], event),
+            emit_context=self._emit_context,
             log_partial=lambda text, stream="stdout": self._log_partial(
                 item["id"], text, stream
             ),

@@ -11,10 +11,93 @@ from handoff_runner.agent.timing import (
     totals_summary,
 )
 from handoff_runner.agent.tools import ToolExecutor
-from handoff_runner.performance import emit_timing
+from handoff_runner.performance import emit_timing, probes
 from handoff_runner.plugin_api import ProviderContext, ProviderResult
 from handoff_runner.providers.common import LineEmitter
 from handoff_runner.visibility import detail_level
+
+
+def _local_engine(options: dict[str, Any]) -> bool:
+    """Only the managed llama.cpp engine exposes a context window and KV stats."""
+    return str((options or {}).get("engine") or "") == "local"
+
+
+def context_window(options: dict[str, Any]) -> int | None:
+    """The configured llama.cpp context size, when it is usable."""
+    if not _local_engine(options):
+        return None
+    try:
+        value = int((options or {}).get("llama_ctx") or 0)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def kv_cache_pct(ctx: ProviderContext) -> float | None:
+    """KV-cache fill from llama-server's metrics, local engine only.
+
+    Every step of every engine calls this, so a non-local engine returns
+    immediately and a missing/unresponsive server is treated as unavailable.
+    """
+    if not _local_engine(ctx.options):
+        return None
+    llama = getattr(ctx, "llama", None)
+    if llama is None:
+        return None
+    try:
+        status = llama.status() or {}
+        if str(status.get("state") or "") not in {"running", "starting"}:
+            return None
+        metrics = probes.llama_metrics(status.get("port"))
+    except Exception:  # noqa: BLE001 - telemetry must never break a run
+        return None
+    ratio = (metrics or {}).get("kv_cache")
+    if isinstance(ratio, bool) or ratio is None:
+        return None
+    try:
+        value = float(ratio)
+    except (TypeError, ValueError):
+        return None
+    if value < 0:
+        return None
+    return round(min(1.0, value) * 100.0, 1)
+
+
+def context_payload(
+    ctx: ProviderContext,
+    *,
+    step: int,
+    model: str,
+    role: str,
+    timing: dict[str, Any],
+    window: int | None = None,
+    kv_pct: float | None = None,
+) -> dict[str, Any] | None:
+    """Build the runner context event for one turn, or None without data."""
+    prompt = timing.get("prompt_tokens")
+    completion = timing.get("completion_tokens")
+    tokens = timing.get("context_tokens")
+    if tokens is None and (prompt is not None or completion is not None):
+        tokens = int(prompt or 0) + int(completion or 0)
+    if tokens is not None and not isinstance(tokens, bool):
+        try:
+            tokens = max(0, int(tokens))
+        except (TypeError, ValueError):
+            tokens = None
+    else:
+        tokens = None
+    if tokens is None and kv_pct is None:
+        return None
+    return {
+        "run_id": ctx.run_id,
+        "item_id": ctx.item.get("id"),
+        "step": step,
+        "model": model,
+        "role": role,
+        "context_tokens": tokens,
+        "context_window": window,
+        "kv_cache_pct": kv_pct,
+    }
 
 
 def _model_label(value: Any) -> str:
@@ -91,11 +174,22 @@ def run_agent_loop(
         or ctx.item.get("model")
         or _llama_model(ctx.llama)
     )
+    window = context_window(ctx.options)
 
     def on_timing(step: int, timing: dict[str, Any]) -> None:
         append(timing_total, timing)
         if level in {"normal", "verbose"}:
             ctx.log(format_step(step, timing), "system")
+        kv_pct = kv_cache_pct(ctx)
+        payload = context_payload(
+            ctx, step=step, model=model, role=role, timing=timing,
+            window=window, kv_pct=kv_pct,
+        )
+        if payload is not None:
+            try:
+                ctx.report_context(payload)
+            except Exception:  # noqa: BLE001 - the runner view must not fail a run
+                pass
         emit_timing(
             {
                 "run_id": ctx.run_id,
@@ -108,11 +202,14 @@ def run_agent_loop(
                     "ttft_ms",
                     "prompt_tokens",
                     "completion_tokens",
+                    "context_tokens",
                     "prefill_ms",
                     "decode_ms",
                     "prefill_tps",
                     "decode_tps",
                 )},
+                "context_window": window,
+                "kv_cache_pct": kv_pct,
             }
         )
 

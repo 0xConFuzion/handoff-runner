@@ -148,7 +148,7 @@ def _sample(**overrides):
 
 def test_storage_samples_series_averages_and_prune(store):
     store.insert_sample(_sample(ts=time.time() - 90 * 86400, cpu_pct=1.0))
-    store.insert_sample(_sample(ts=time.time(), cpu_pct=50.0))
+    store.insert_sample(_sample(ts=time.time(), cpu_pct=50.0, kv_cache_pct=33.0))
     assert store.counts()["samples"] == 2
 
     removed = store.prune(days=14)
@@ -157,11 +157,13 @@ def test_storage_samples_series_averages_and_prune(store):
 
     averages = store.averages(900)
     assert averages["cpu_pct"] == 50.0
+    assert averages["kv_cache_pct"] == 33.0
     assert averages["sample_count"] == 1
 
     series = store.series(900, 10)
     assert len(series["t"]) >= 1
     assert series["cpu"][-1] == 50.0
+    assert series["kv_cache"][-1] == 33.0
 
 
 def test_storage_run_history_models_and_totals(store):
@@ -181,6 +183,9 @@ def test_storage_run_history_models_and_totals(store):
         "completion_tokens": 100,
         "tokens_per_second": 10.0,
         "models": '["qwen"]',
+        "peak_context_tokens": 1200,
+        "context_window": 4096,
+        "peak_kv_cache_pct": 25.0,
     }
     store.upsert_run(stats, [("qwen", "code")])
     store.insert_timing(
@@ -196,6 +201,9 @@ def test_storage_run_history_models_and_totals(store):
             "prompt_tokens": 30,
             "completion_tokens": 100,
             "decode_tps": 10.0,
+            "context_tokens": 1200,
+            "context_window": 4096,
+            "kv_cache_pct": 25.0,
         }
     )
 
@@ -207,22 +215,168 @@ def test_storage_run_history_models_and_totals(store):
     assert models[0]["model"] == "qwen"
     assert models[0]["runs"] == 1
     assert models[0]["avg_tokens_per_second"] == 10.0
+    assert models[0]["peak_context_tokens"] == 1200
+    assert models[0]["peak_kv_cache_pct"] == 25.0
 
     totals = store.totals(3600)
     assert totals["runs"] == 1
     assert totals["completion_tokens"] == 100
-    assert store.timing_totals(7)["completion_tokens"] == 100
+    timing_totals = store.timing_totals(7)
+    assert timing_totals["completion_tokens"] == 100
+    assert timing_totals["peak_context_tokens"] == 1200
+    assert timing_totals["context_window"] == 4096
+    assert timing_totals["peak_kv_cache_pct"] == 25.0
     assert store.run_aggregates(7)["sample_count"] == 0
+
+    history = store.run_history(10)[0]
+    assert history["peak_context_tokens"] == 1200
+    assert history["context_window"] == 4096
+    assert history["peak_kv_cache_pct"] == 25.0
 
     exported = store.export()
     assert exported["runs"][0]["run_id"] == 7
+    assert exported["models"][0]["peak_context_tokens"] == 1200
 
     store.reset()
     assert store.counts() == {"samples": 0, "timings": 0, "runs": 0}
 
 
-# -- collector ---------------------------------------------------------------
-def test_collector_records_a_run_and_flushes_timings(tmp_path):
+def test_existing_database_gains_context_columns(tmp_path):
+    """An old perf.db keeps its history after the context migration."""
+    import sqlite3
+
+    path = tmp_path / "perf.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts REAL NOT NULL,
+            run_id INTEGER,
+            item_id INTEGER,
+            cpu_pct REAL,
+            rss_bytes INTEGER,
+            pss_bytes INTEGER,
+            threads INTEGER,
+            fds INTEGER,
+            sys_mem_used INTEGER,
+            sys_mem_total INTEGER,
+            sys_mem_pct REAL,
+            load1 REAL,
+            gpu_util REAL,
+            gpu_mem_used INTEGER,
+            gpu_mem_total INTEGER,
+            gpu_power_w REAL,
+            gpu_temp_c REAL,
+            cpu_temp_c REAL,
+            nvme_temp_c REAL,
+            disk_read_bps REAL,
+            disk_write_bps REAL,
+            ai_rss_bytes INTEGER,
+            ai_cpu_pct REAL,
+            app_cpu_pct REAL,
+            ai_processes INTEGER,
+            model TEXT
+        );
+        CREATE INDEX idx_samples_ts ON samples(ts);
+        CREATE INDEX idx_samples_run ON samples(run_id);
+        CREATE TABLE run_stats (
+            run_id INTEGER PRIMARY KEY,
+            engine TEXT,
+            started_at TEXT,
+            started_ts REAL,
+            finished_at TEXT,
+            wall_s REAL,
+            items INTEGER,
+            success INTEGER,
+            failed INTEGER,
+            cancelled INTEGER,
+            skipped INTEGER,
+            peak_rss_bytes INTEGER,
+            peak_ai_rss_bytes INTEGER,
+            peak_gpu_mem INTEGER,
+            peak_gpu_temp_c REAL,
+            peak_cpu_temp_c REAL,
+            gpu_power_avg_w REAL,
+            energy_wh REAL,
+            disk_read_bytes INTEGER,
+            disk_write_bytes INTEGER,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            tokens_per_second REAL,
+            models TEXT
+        );
+        CREATE TABLE run_models (
+            run_id INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (run_id, model, role)
+        );
+        CREATE INDEX idx_run_models_model ON run_models(model);
+        CREATE TABLE timings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts REAL NOT NULL,
+            run_id INTEGER,
+            item_id INTEGER,
+            step INTEGER,
+            model TEXT,
+            role TEXT,
+            wall_ms REAL,
+            ttft_ms REAL,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            prefill_ms REAL,
+            decode_ms REAL,
+            prefill_tps REAL,
+            decode_tps REAL
+        );
+        CREATE INDEX idx_timings_run ON timings(run_id);
+        CREATE INDEX idx_timings_model ON timings(model);
+        """
+    )
+    connection.execute("INSERT INTO samples (ts, run_id, cpu_pct) VALUES (?, 3, 12.5)", (time.time(),))
+    connection.execute(
+        "INSERT INTO timings (ts, run_id, model) VALUES (?, 3, 'qwen')", (time.time(),)
+    )
+    connection.execute("INSERT INTO run_stats (run_id, engine) VALUES (3, 'local')")
+    connection.commit()
+    connection.close()
+
+    perf = storage.PerfStore(path)
+    perf.initialize()  # must not raise, and must add the new columns
+
+    def columns(table):
+        with perf._connect() as check:
+            return {row["name"] for row in check.execute(f"PRAGMA table_info({table})")}
+
+    assert {"kv_cache_pct"} <= columns("samples")
+    assert {"context_tokens", "context_window", "kv_cache_pct"} <= columns("timings")
+    assert {"peak_context_tokens", "context_window", "peak_kv_cache_pct"} <= columns("run_stats")
+
+    # Existing rows survive, and the new columns accept writes.
+    assert perf.counts()["samples"] == 1
+    assert perf.run_history(5)[0]["run_id"] == 3
+    perf.insert_sample({"ts": time.time(), "run_id": 3, "kv_cache_pct": 40.0})
+    perf.insert_timing(
+        {
+            "ts": time.time(),
+            "run_id": 3,
+            "model": "qwen",
+            "context_tokens": 900,
+            "context_window": 4096,
+            "kv_cache_pct": 40.0,
+        }
+    )
+    totals = perf.timing_totals(3)
+    assert totals["peak_context_tokens"] == 900
+    assert totals["context_window"] == 4096
+    assert totals["peak_kv_cache_pct"] == 40.0
+
+    # Re-running the migration is idempotent.
+    perf.initialize()
+
+
+# -- collector ---------------------------------------------------------------def test_collector_records_a_run_and_flushes_timings(tmp_path):
     from handoff_runner.performance.collector import PerfCollector
 
     run = {

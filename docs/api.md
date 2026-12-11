@@ -194,13 +194,13 @@ See [Performance tracking](performance.md) for what is recorded and retained.
     "samples": 120,
     "db": { "path": ".../data/perf.db", "bytes": 245760, "samples": 120, "runs": 2 }
   },
-  "live": { "ts": 1767262205.1, "cpu_pct": 12.5, "rss_bytes": 104857600, "gpu_util": 81, "…": "…" },
+  "live": { "ts": 1767262205.1, "cpu_pct": 12.5, "rss_bytes": 104857600, "gpu_util": 81, "kv_cache_pct": 27.5, "…": "…" },
   "current": { "run_id": 12, "energy_wh": 0.42, "tokens_per_second": 31.2 },
-  "series": { "t": [1767261300], "cpu": [12.5], "rss": [104857600], "gpu": [81] },
-  "averages": { "cpu_pct": 15.1, "peak_rss_bytes": 209715200, "sample_count": 120 },
+  "series": { "t": [1767261300], "cpu": [12.5], "rss": [104857600], "gpu": [81], "kv_cache": [27.5] },
+  "averages": { "cpu_pct": 15.1, "peak_rss_bytes": 209715200, "kv_cache_pct": 26.0, "sample_count": 120 },
   "totals": { "today": { "runs": 2, "success": 2 }, "all": { "runs": 9 } },
-  "runs": [ { "run_id": 12, "engine": "local", "wall_s": 240, "models": [ {"model":"qwen","role":"code"} ] } ],
-  "models": [ { "model": "qwen", "runs": 4, "avg_tokens_per_second": 31.2 } ]
+  "runs": [ { "run_id": 12, "engine": "local", "wall_s": 240, "peak_context_tokens": 1200, "context_window": 4096, "models": [ {"model":"qwen","role":"code"} ] } ],
+  "models": [ { "model": "qwen", "runs": 4, "avg_tokens_per_second": 31.2, "peak_context_tokens": 1200, "peak_kv_cache_pct": 27.5 } ]
 }
 ```
 
@@ -678,7 +678,8 @@ Response is a runner snapshot (HTTP 202):
   },
   "logs": [],
   "current_item_id": null,
-  "pending_approval": null
+  "pending_approval": null,
+  "context": null
 }
 ```
 
@@ -739,11 +740,12 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 
 | Event | Payload |
 | --- | --- |
-| `snapshot` | state, run, logs, current_item_id, pending_approval |
-| `status` | state, run, current_item_id, pending_approval |
+| `snapshot` | state, run, logs, current_item_id, pending_approval, context |
+| `status` | state, run, current_item_id, pending_approval, context |
 | `approval` | the pending approval object, or `null` when resolved |
 | `review` | service plugin review event: `{"kind":"approval","approval_id","item_id","command","verdict"}` or `{"kind":"failure","item_id","run_id","command","triage"}` |
 | `tool` | structured tool event (`kind`, `text`, `name`, `item_id`, …) |
+| `context` | latest context usage: `{"run_id","item_id","step","model","role","context_tokens","context_window","kv_cache_pct"}` (values may be `null`) |
 | `item` | item, completed_items, completed_steps, current_item_id |
 | `log` | run log entry (tool lines use `"stream": "tool"`) |
 | `run` | final run |

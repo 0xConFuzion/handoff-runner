@@ -43,6 +43,7 @@ def test_timer_uses_server_timings_and_first_output() -> None:
     assert timing["ttft_ms"] == 100.0
     assert timing["prompt_tokens"] == 100
     assert timing["completion_tokens"] == 50
+    assert timing["context_tokens"] == 150
     assert timing["prefill_ms"] == 200.0
     assert timing["decode_ms"] == 500.0
     assert timing["decode_tps"] == 100.0
@@ -75,6 +76,7 @@ def test_timer_without_usage_reports_client_source() -> None:
     assert timing["wall_ms"] == 250.0
     assert timing["ttft_ms"] is None
     assert timing["prompt_tokens"] is None
+    assert timing["context_tokens"] is None
     assert timing["decode_tps"] is None
 
 

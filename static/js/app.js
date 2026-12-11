@@ -50,7 +50,7 @@ put shared context under a heading above the list. Return only the markdown.
 
 const S = {
   files: [],
-  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null, tasks: [] },
+  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null, tasks: [], context: null },
   pendingReview: null,
   settings: {},
   modelProfiles: {},
@@ -1315,9 +1315,55 @@ function renderRunner() {
   renderRunTasks();
   renderApproval();
   renderLlama();
+  renderRunContext();
   renderHero();
   updateElapsed();
   updateDocumentTitle();
+}
+
+function renderRunContext() {
+  const output = $('#runContext');
+  if (!output) return;
+  const context = S.runner.context || {};
+  const used = context.context_tokens;
+  const window = context.context_window;
+  const hasUsed = used != null && Number.isFinite(Number(used));
+  const hasWindow = window != null && Number.isFinite(Number(window)) && Number(window) > 0;
+  let label = '—';
+  let title = '';
+  if (hasUsed) {
+    const tokens = Math.max(0, Math.round(Number(used)));
+    if (hasWindow) {
+      const size = Math.round(Number(window));
+      const percent = Math.min(100, Math.round((tokens / size) * 100));
+      label = formatTokenCount(tokens) + ' / ' + formatTokenCount(size) + ' · ' + percent + '%';
+      title = tokens.toLocaleString() + ' of ' + size.toLocaleString() +
+        ' context tokens (' + ((tokens / size) * 100).toFixed(1) + '%)';
+    } else {
+      label = formatTokenCount(tokens) + ' tok';
+      title = tokens.toLocaleString() + ' context tokens (window size unknown)';
+    }
+  }
+  output.textContent = label;
+  output.title = title;
+
+  const kvStat = $('#runKvStat');
+  if (!kvStat) return;
+  const kv = context.kv_cache_pct;
+  const hasKv = kv != null && Number.isFinite(Number(kv));
+  kvStat.hidden = !hasKv;
+  if (hasKv) {
+    const value = Math.max(0, Math.min(100, Number(kv)));
+    $('#runKv').textContent = Math.round(value) + '%';
+    kvStat.title = 'llama.cpp KV cache ' + value.toFixed(1) + '% full';
+  }
+}
+
+function formatTokenCount(value) {
+  const count = Math.max(0, Math.round(Number(value)));
+  if (count >= 1_000_000) return (count / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'm';
+  if (count >= 1_000) return (count / 1_000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(count);
 }
 
 function previousApprovalId() {
@@ -1869,6 +1915,7 @@ const PERF_TRENDS = [
   { key: 'gpu_temp', label: 'GPU temp', format: (value) => perfTemp(value) },
   { key: 'disk_read', label: 'Disk read', format: (value) => perfRate(value) },
   { key: 'disk_write', label: 'Disk write', format: (value) => perfRate(value) },
+  { key: 'kv_cache', label: 'KV cache', format: (value) => perfPct(value) },
 ];
 
 function perfPct(value) {
@@ -1896,6 +1943,11 @@ function perfDuration(seconds) {
   const value = Number(seconds);
   if (value > 0 && value < 1) return Math.round(value * 1000) + ' ms';
   return formatDuration(value * 1000);
+}
+
+function perfContext(tokens) {
+  if (tokens == null || !Number.isFinite(Number(tokens))) return '—';
+  return formatTokenCount(tokens) + ' tok';
 }
 
 function perfMs(milliseconds) {
@@ -2052,6 +2104,7 @@ function renderPerfModels(summary) {
         '<td>' + esc(rate) + '</td>' +
         '<td>' + perfDuration(model.avg_wall_s) + '</td>' +
         '<td>' + (model.avg_tokens_per_second == null ? '—' : Math.round(model.avg_tokens_per_second) + ' tok/s') + '</td>' +
+        '<td>' + perfContext(model.peak_context_tokens) + '</td>' +
         '<td>' + (model.avg_ttft_ms == null ? '—' : perfMs(model.avg_ttft_ms)) + '</td>' +
         '<td>' + esc(relativeTime(model.last_used)) + '</td>' +
       '</tr>'
@@ -2059,7 +2112,7 @@ function renderPerfModels(summary) {
   });
   container.innerHTML =
     '<div class="table-wrap"><table class="data-table perf-table">' +
-    '<thead><tr><th>Model</th><th>Runs</th><th>OK</th><th>Avg time</th><th>Speed</th><th>TTFT</th><th>Last used</th></tr></thead>' +
+    '<thead><tr><th>Model</th><th>Runs</th><th>OK</th><th>Avg time</th><th>Speed</th><th>Peak ctx</th><th>TTFT</th><th>Last used</th></tr></thead>' +
     '<tbody>' + rows.join('') + '</tbody></table></div>';
 }
 
@@ -2088,13 +2141,14 @@ function renderPerfRuns(summary) {
         '<td>' + (run.peak_rss_bytes == null ? '—' : formatBytes(run.peak_rss_bytes)) + '</td>' +
         '<td>' + (run.peak_gpu_mem == null ? '—' : formatBytes(run.peak_gpu_mem)) + '</td>' +
         '<td>' + (run.tokens_per_second == null ? '—' : Math.round(run.tokens_per_second) + ' tok/s') + '</td>' +
+        '<td>' + perfContext(run.peak_context_tokens) + '</td>' +
         '<td><span class="perf-run-models">' + esc(models.join(', ') || '—') + '</span></td>' +
       '</tr>'
     );
   });
   container.innerHTML =
     '<div class="table-wrap"><table class="data-table perf-table">' +
-    '<thead><tr><th>Run</th><th>Finished</th><th>Engine</th><th>Result</th><th>Time</th><th>Peak RAM</th><th>GPU mem</th><th>Speed</th><th>Models</th></tr></thead>' +
+    '<thead><tr><th>Run</th><th>Finished</th><th>Engine</th><th>Result</th><th>Time</th><th>Peak RAM</th><th>GPU mem</th><th>Speed</th><th>Peak ctx</th><th>Models</th></tr></thead>' +
     '<tbody>' + rows.join('') + '</tbody></table></div>';
 }
 
@@ -2255,6 +2309,7 @@ function connectEvents() {
       current_item_id: data.current_item_id,
       pending_approval: null,
       tasks: data.tasks || S.runner.tasks || [],
+      context: data.context || null,
     };
     setPendingApproval(data.pending_approval || null, previousId);
     if (data.state === 'idle') clearPartialLines();
@@ -2378,6 +2433,14 @@ function connectEvents() {
     if (data && data.item_id != null) S.runner.tool_item_id = data.item_id;
   });
 
+  source.addEventListener('context', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    if (!data) return;
+    S.runner.context = data;
+    renderRunContext();
+  });
+
   source.addEventListener('run', (event) => {
     const data = JSON.parse(event.data);
     applyRunFinished(data.run);
@@ -2433,6 +2496,7 @@ function applyRunnerSnapshot(data, rebuild) {
     current_item_id: data.current_item_id,
     pending_approval: null,
     tasks: data.tasks || [],
+    context: data.context || null,
   };
   setPendingApproval(data.pending_approval || null, previousId);
   if (rebuild) rebuildTerminal(data.logs || []);
@@ -2455,6 +2519,7 @@ function applyRunFinished(run) {
   S.runner.current_item_id = null;
   S.runner.pending_approval = null;
   S.runner.tasks = run.tasks || S.runner.tasks || [];
+  S.runner.context = null;
   renderRunner();
   renderHero();
   renderQueue();

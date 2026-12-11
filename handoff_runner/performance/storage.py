@@ -40,6 +40,7 @@ SAMPLE_FIELDS = (
     "app_cpu_pct",
     "ai_processes",
     "model",
+    "kv_cache_pct",
 )
 
 RUN_FIELDS = (
@@ -67,6 +68,9 @@ RUN_FIELDS = (
     "completion_tokens",
     "tokens_per_second",
     "models",
+    "peak_context_tokens",
+    "context_window",
+    "peak_kv_cache_pct",
 )
 
 TIMING_FIELDS = (
@@ -84,6 +88,9 @@ TIMING_FIELDS = (
     "decode_ms",
     "prefill_tps",
     "decode_tps",
+    "context_tokens",
+    "context_window",
+    "kv_cache_pct",
 )
 
 _SCHEMA = """
@@ -114,7 +121,8 @@ CREATE TABLE IF NOT EXISTS samples (
     ai_cpu_pct REAL,
     app_cpu_pct REAL,
     ai_processes INTEGER,
-    model TEXT
+    model TEXT,
+    kv_cache_pct REAL
 );
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON samples(run_id);
@@ -143,7 +151,10 @@ CREATE TABLE IF NOT EXISTS run_stats (
     prompt_tokens INTEGER,
     completion_tokens INTEGER,
     tokens_per_second REAL,
-    models TEXT
+    models TEXT,
+    peak_context_tokens INTEGER,
+    context_window INTEGER,
+    peak_kv_cache_pct REAL
 );
 
 CREATE TABLE IF NOT EXISTS run_models (
@@ -169,7 +180,10 @@ CREATE TABLE IF NOT EXISTS timings (
     prefill_ms REAL,
     decode_ms REAL,
     prefill_tps REAL,
-    decode_tps REAL
+    decode_tps REAL,
+    context_tokens INTEGER,
+    context_window INTEGER,
+    kv_cache_pct REAL
 );
 CREATE INDEX IF NOT EXISTS idx_timings_run ON timings(run_id);
 CREATE INDEX IF NOT EXISTS idx_timings_model ON timings(model);
@@ -196,6 +210,40 @@ class PerfStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(_SCHEMA)
+            # Databases created before context tracking lack these columns;
+            # adding them is idempotent and keeps old history readable.
+            self._ensure_columns(
+                connection,
+                "samples",
+                {"kv_cache_pct": "REAL"},
+            )
+            self._ensure_columns(
+                connection,
+                "timings",
+                {
+                    "context_tokens": "INTEGER",
+                    "context_window": "INTEGER",
+                    "kv_cache_pct": "REAL",
+                },
+            )
+            self._ensure_columns(
+                connection,
+                "run_stats",
+                {
+                    "peak_context_tokens": "INTEGER",
+                    "context_window": "INTEGER",
+                    "peak_kv_cache_pct": "REAL",
+                },
+            )
+
+    @staticmethod
+    def _ensure_columns(
+        connection: sqlite3.Connection, table: str, columns: dict[str, str]
+    ) -> None:
+        existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns.items():
+            if name not in existing:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def size_bytes(self) -> int:
         total = 0
@@ -292,7 +340,7 @@ class PerfStore:
                 SELECT CAST((ts - ?) / ? AS INTEGER) AS bucket,
                        AVG(cpu_pct), MAX(rss_bytes), AVG(gpu_util), AVG(gpu_power_w),
                        AVG(cpu_temp_c), AVG(gpu_temp_c), AVG(disk_read_bps),
-                       AVG(disk_write_bps), AVG(ai_cpu_pct)
+                       AVG(disk_write_bps), AVG(ai_cpu_pct), AVG(kv_cache_pct)
                 FROM samples
                 WHERE ts >= ?
                 GROUP BY bucket
@@ -311,6 +359,7 @@ class PerfStore:
             "disk_read": [],
             "disk_write": [],
             "ai_cpu": [],
+            "kv_cache": [],
         }
         for row in rows:
             series["t"].append(round(cutoff + (row[0] or 0) * bucket, 1))
@@ -323,6 +372,7 @@ class PerfStore:
             series["disk_read"].append(_round(row[7]))
             series["disk_write"].append(_round(row[8]))
             series["ai_cpu"].append(_round(row[9]))
+            series["kv_cache"].append(_round(row[10]))
         return series
 
     def averages(self, seconds: float = 900.0) -> dict[str, Any]:
@@ -337,6 +387,7 @@ class PerfStore:
                        AVG(gpu_temp_c), MAX(gpu_temp_c),
                        AVG(ai_cpu_pct), MAX(ai_rss_bytes),
                        AVG(disk_read_bps), AVG(disk_write_bps),
+                       AVG(kv_cache_pct), MAX(kv_cache_pct),
                        COUNT(*)
                 FROM samples WHERE ts >= ?
                 """,
@@ -361,6 +412,8 @@ class PerfStore:
             "peak_ai_rss_bytes",
             "disk_read_bps",
             "disk_write_bps",
+            "kv_cache_pct",
+            "peak_kv_cache_pct",
             "sample_count",
         )
         return {key: _round(value) for key, value in zip(keys, row)}
@@ -420,7 +473,9 @@ class PerfStore:
                     """
                     SELECT model, AVG(decode_tps) AS avg_tps,
                            SUM(completion_tokens) AS completion_tokens,
-                           AVG(ttft_ms) AS avg_ttft_ms
+                           AVG(ttft_ms) AS avg_ttft_ms,
+                           MAX(context_tokens) AS peak_context_tokens,
+                           MAX(kv_cache_pct) AS peak_kv_cache_pct
                     FROM timings
                     WHERE ts >= ?
                     GROUP BY model
@@ -433,6 +488,8 @@ class PerfStore:
             row["avg_tokens_per_second"] = _round(extra.get("avg_tps"))
             row["avg_ttft_ms"] = _round(extra.get("avg_ttft_ms"))
             row["completion_tokens"] = extra.get("completion_tokens") or 0
+            row["peak_context_tokens"] = extra.get("peak_context_tokens") or None
+            row["peak_kv_cache_pct"] = _round(extra.get("peak_kv_cache_pct"))
         return rows
 
     def totals(self, seconds: float = 0.0) -> dict[str, Any]:
@@ -469,7 +526,10 @@ class PerfStore:
                        COALESCE(SUM(completion_tokens), 0),
                        AVG(CASE WHEN role = 'code' THEN decode_tps END),
                        AVG(decode_tps),
-                       AVG(ttft_ms)
+                       AVG(ttft_ms),
+                       MAX(context_tokens),
+                       MAX(context_window),
+                       MAX(kv_cache_pct)
                 FROM timings WHERE run_id = ?
                 """,
                 (int(run_id),),
@@ -491,6 +551,9 @@ class PerfStore:
             "completion_tokens": int(row[1] or 0),
             "avg_decode_tps": _round(avg_code) if avg_code is not None else _round(avg_all),
             "avg_ttft_ms": _round(row[4]),
+            "peak_context_tokens": int(row[5]) if row[5] is not None else None,
+            "context_window": int(row[6]) if row[6] is not None else None,
+            "peak_kv_cache_pct": _round(row[7]),
             "models": [entry for entry in models if entry.get("model")],
         }
 
@@ -501,7 +564,8 @@ class PerfStore:
                 """
                 SELECT MAX(rss_bytes), MAX(ai_rss_bytes), MAX(gpu_mem_used),
                        MAX(gpu_temp_c), MAX(cpu_temp_c),
-                       AVG(disk_read_bps), AVG(disk_write_bps), COUNT(*)
+                       AVG(disk_read_bps), AVG(disk_write_bps),
+                       MAX(kv_cache_pct), COUNT(*)
                 FROM samples WHERE run_id = ?
                 """,
                 (int(run_id),),
@@ -514,6 +578,7 @@ class PerfStore:
             "peak_cpu_temp_c",
             "disk_read_bps",
             "disk_write_bps",
+            "peak_kv_cache_pct",
             "sample_count",
         )
         if row is None:
