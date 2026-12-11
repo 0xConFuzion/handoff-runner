@@ -3610,10 +3610,12 @@ function renderLlamaInstaller() {
   const cancelBtn = $('#llamaInstallCancel');
   const progress = $('#llamaInstallProgress');
   const fill = $('#llamaInstallProgressFill');
+  const buildNote = $('#llamaBuildNote');
   if (!title) return;
 
   const active = ['resolving', 'downloading', 'extracting', 'verifying', 'cancelling'].includes(state.state);
   const installed = Boolean(binary);
+  if (buildNote) buildNote.hidden = installed;
   if (dot) dot.className = 'status-dot ' + (state.state === 'error' ? 'is-error' : active ? 'is-loading' : installed ? 'is-running' : '');
   title.textContent = installed ? 'llama-server ready' : 'llama-server not found';
   line.textContent = installed
