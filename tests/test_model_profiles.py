@@ -207,6 +207,26 @@ def test_save_profile_drops_unknown_settings(profile_file):
     assert settings == {"llama_port": "8080"}
 
 
+def test_load_hides_filesystem_details(profile_file, monkeypatch):
+    def boom(self, encoding=None):
+        raise OSError(13, "Permission denied", "/secret/path/model-profiles.json")
+
+    monkeypatch.setattr(Path, "read_text", boom)
+    data = model_profiles.load()
+    assert data["errors"] == ["could not read the profile file"]
+    assert "/secret" not in " ".join(data["errors"])
+
+
+def test_save_hides_write_errors(profile_file, monkeypatch):
+    def boom(self, *args, **kwargs):
+        raise OSError(28, "No space left on device", "/secret/path")
+
+    monkeypatch.setattr(Path, "write_text", boom)
+    errors = model_profiles.save("test", {"engine": "local", "settings": {}})
+    assert errors == ["Failed to write profile file"]
+    assert "/secret" not in " ".join(errors)
+
+
 def test_delete_profile(profile_file):
     _write(profile_file, MINIMAL)
 

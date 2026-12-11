@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -20,6 +21,8 @@ from typing import Any
 
 from handoff_runner import config
 from handoff_runner.web.settings_schema import NUMERIC_SETTINGS
+
+logger = logging.getLogger(__name__)
 
 # Engine and model settings a profile may define. Workspace, safety, and
 # secret settings are deliberately excluded.
@@ -122,13 +125,16 @@ def load(target: Path | None = None) -> dict[str, Any]:
         raw = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return result
-    except OSError as exc:
-        result["errors"].append(f"could not read the profile file: {exc}")
+    except OSError:
+        # Keep filesystem details (paths, errno text) out of the API response.
+        logger.exception("could not read the model profile file")
+        result["errors"].append("could not read the profile file")
         return result
     try:
         data = json.loads(raw)
-    except ValueError as exc:
-        result["errors"].append(f"invalid JSON: {exc}")
+    except ValueError:
+        logger.exception("invalid JSON in the model profile file")
+        result["errors"].append("invalid JSON")
         return result
     if not isinstance(data, dict):
         result["errors"].append("the profile file must contain a JSON object")
@@ -191,8 +197,9 @@ def _write(profiles: dict[str, Any], active: str) -> str | None:
         target.write_text(
             json.dumps(save_data, indent=2) + "\n", encoding="utf-8"
         )
-    except OSError as exc:
-        return f"Failed to write profile file: {exc}"
+    except OSError:
+        logger.exception("could not write the model profile file")
+        return "Failed to write profile file"
     return None
 
 
