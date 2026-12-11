@@ -7,6 +7,7 @@ import threading
 import webbrowser
 
 from flask import Flask
+from flask_compress import Compress
 
 from handoff_runner import config
 from handoff_runner.web import auth, deployment, deps
@@ -52,6 +53,7 @@ def _create_app() -> Flask:
     application = Flask(__name__)
     application.json.sort_keys = False
     application.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+    Compress(application)
     for module in BLUEPRINTS:
         application.register_blueprint(module.bp)
     return application
