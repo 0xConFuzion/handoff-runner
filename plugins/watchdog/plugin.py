@@ -31,12 +31,13 @@ from handoff_runner.alerts import (
 from handoff_runner.plugin_api import BaseService, ServiceContext
 
 TERMINAL = {"success", "failed", "cancelled", "skipped"}
-ACTIVITY_EVENTS = {"log", "tool", "item", "run"}
+ACTIVITY_EVENTS = {"log", "tool", "item", "run", "task_output", "task_status"}
 PROBE_INTERVAL = 30.0
 
 RULE_SETTING = {
     "approval.waiting": "notify_approval_waiting",
     "run.stuck": "notify_run_stuck",
+    "run.task_stuck": "notify_task_stuck",
     "app.db_error": "notify_app_error",
     "disk.low": "notify_disk_low",
 }
@@ -52,6 +53,7 @@ class WatchdogService(BaseService):
     )
     config_schema = [
         {"key": "notify_run_stuck", "label": "Detect stuck runs", "type": "switch", "default": "1"},
+        {"key": "notify_task_stuck", "label": "Detect idle background tasks", "type": "switch", "default": "1"},
         {"key": "notify_approval_waiting", "label": "Detect waiting approvals", "type": "switch", "default": "1"},
         {"key": "notify_app_error", "label": "Detect app/database errors", "type": "switch", "default": "1"},
         {"key": "notify_disk_low", "label": "Detect low disk space", "type": "switch", "default": "1"},
@@ -207,7 +209,9 @@ class WatchdogService(BaseService):
             latest = self._activity_from_logs(snapshot, run)
             if latest > self._last_activity:
                 self._last_activity = latest
-            self._check_stuck(config, run, stop)
+            has_tasks = self._check_tasks(config, snapshot, run)
+            if not has_tasks:
+                self._check_stuck(config, run, stop)
 
     def _activity_from_logs(self, snapshot: dict[str, Any], run: dict[str, Any]) -> float:
         item_ids = {item["id"] for item in run.get("items", [])}
@@ -250,6 +254,46 @@ class WatchdogService(BaseService):
                 key=f"approval.waiting:{key}",
             ),
         )
+
+    def _check_tasks(
+        self,
+        config: dict[str, Any],
+        snapshot: dict[str, Any],
+        run: dict[str, Any],
+    ) -> bool:
+        """Alert on idle background tasks; true when any are still active."""
+        tasks = [
+            task
+            for task in (snapshot.get("tasks") or [])
+            if str(task.get("status") or "") in {"running", "waiting"}
+        ]
+        if not tasks:
+            return False
+        threshold = number(config.get("stuck_after_minutes"), 10) * 60
+        now = datetime.now(timezone.utc)
+        for task in tasks:
+            parsed = parse_ts(task.get("last_activity") or task.get("started_at"))
+            idle = (now - parsed).total_seconds() if parsed else threshold
+            if idle < threshold:
+                continue
+            run_id = run.get("id")
+            self._maybe_alert(
+                config,
+                Alert(
+                    rule="run.task_stuck",
+                    severity="warning",
+                    title="Background task may be stuck",
+                    lines=[
+                        f"{task.get('title') or task.get('id')} · "
+                        f"{task.get('status')}",
+                        f"no output for {int(idle // 60)} min",
+                        f"run #{run_id}",
+                    ],
+                    key=f"run.task_stuck:{run_id}:{task.get('id')}",
+                    run_id=run_id if isinstance(run_id, int) else None,
+                ),
+            )
+        return True
 
     def _check_stuck(
         self, config: dict[str, Any], run: dict[str, Any], stop: threading.Event

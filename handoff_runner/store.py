@@ -14,6 +14,34 @@ from typing import Any, Callable, Iterable, Iterator
 # A step key is a 16-character lowercase hex string (the task fingerprint).
 STEP_KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 
+
+# Fields safe to expose for a background task. Process ids, owning paths, and
+# the full command are internal and must never reach an API/SSE client.
+_TASK_PUBLIC_FIELDS = (
+    "id",
+    "run_id",
+    "item_id",
+    "title",
+    "status",
+    "detached",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "exit_code",
+    "last_activity",
+    "output_bytes",
+    "note",
+)
+
+
+def public_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Project a ``run_tasks`` row to its API-safe shape."""
+    view = {key: task.get(key) for key in _TASK_PUBLIC_FIELDS}
+    view["title"] = view.get("title") or task.get("id")
+    view["detached"] = bool(task.get("detached"))
+    view["output_bytes"] = int(task.get("output_bytes") or 0)
+    return view
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -74,9 +102,34 @@ CREATE TABLE IF NOT EXISTS run_logs (
     text    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS run_tasks (
+    id            TEXT PRIMARY KEY,
+    run_id        INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    item_id       INTEGER,
+    parent_task_id TEXT,
+    title         TEXT NOT NULL DEFAULT '',
+    command       TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'running',
+    pid           INTEGER,
+    pgid          INTEGER,
+    process_start INTEGER,
+    detached      INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT,
+    finished_at   TEXT,
+    exit_code     INTEGER,
+    last_activity TEXT,
+    output_path   TEXT NOT NULL DEFAULT '',
+    output_bytes  INTEGER NOT NULL DEFAULT 0,
+    note          TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_run_items_run ON run_items(run_id, position);
 CREATE INDEX IF NOT EXISTS idx_run_items_filename ON run_items(filename, id);
 CREATE INDEX IF NOT EXISTS idx_run_logs_run ON run_logs(run_id, id);
+CREATE INDEX IF NOT EXISTS idx_run_tasks_run_status
+    ON run_tasks(run_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_run_tasks_item ON run_tasks(item_id);
 """
 
 # Indexes that depend on the sub-step columns. They are created after the
@@ -859,6 +912,10 @@ class Store:
                 "ORDER BY position, step_index, id",
                 (run_id,),
             ).fetchall()
+            tasks = conn.execute(
+                "SELECT * FROM run_tasks WHERE run_id = ? ORDER BY created_at, id",
+                (run_id,),
+            ).fetchall()
             logs = []
             if include_logs:
                 logs = conn.execute(
@@ -871,6 +928,7 @@ class Store:
         return {
             **dict(run),
             "items": [dict(item) for item in items],
+            "tasks": [public_task(dict(task)) for task in tasks],
             "logs": [dict(log) for log in logs],
         }
 
@@ -909,6 +967,128 @@ class Store:
         finally:
             conn.close()
         return dict(row) if row else None
+
+    # -- background tasks --------------------------------------------------
+    _TASK_FIELDS = (
+        "run_id",
+        "item_id",
+        "parent_task_id",
+        "title",
+        "command",
+        "status",
+        "pid",
+        "pgid",
+        "process_start",
+        "detached",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "exit_code",
+        "last_activity",
+        "output_path",
+        "output_bytes",
+        "note",
+    )
+
+    # Columns declared NOT NULL with a SQL default in SCHEMA. Because every
+    # field is always present in the INSERT, a Python ``None`` would override
+    # the SQL default, so substitute the same value here.
+    _TASK_DEFAULTS = {
+        "title": "",
+        "command": "",
+        "status": "running",
+        "detached": 0,
+        "output_path": "",
+        "output_bytes": 0,
+    }
+
+    def create_task(self, task: dict[str, Any]) -> dict[str, Any]:
+        """Insert one background-task record and return its stored shape."""
+        fields = {key: task.get(key) for key in self._TASK_FIELDS}
+        for key, default in self._TASK_DEFAULTS.items():
+            if fields.get(key) is None:
+                fields[key] = default
+        fields["run_id"] = int(fields["run_id"])
+        fields["detached"] = 1 if fields.get("detached") else 0
+        if fields.get("created_at") is None:
+            fields["created_at"] = now_iso()
+        columns = ", ".join(fields)
+        placeholders = ", ".join("?" for _ in fields)
+        conn = self.connect()
+        try:
+            conn.execute(
+                f"INSERT INTO run_tasks(id, {columns}) VALUES (?, {placeholders})",
+                (str(task["id"]), *fields.values()),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM run_tasks WHERE id = ?", (str(task["id"]),)
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else {}
+
+    def update_task(self, task_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        allowed = {key: value for key, value in fields.items() if key in self._TASK_FIELDS}
+        if not allowed:
+            return
+        columns = ", ".join(f"{key} = ?" for key in allowed)
+        conn = self.connect()
+        try:
+            conn.execute(
+                f"UPDATE run_tasks SET {columns} WHERE id = ?",
+                (*allowed.values(), task_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_task(self, task_id: str) -> dict | None:
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM run_tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def list_tasks(
+        self, run_id: int, *, active_only: bool = False
+    ) -> list[dict]:
+        conn = self.connect()
+        try:
+            query = "SELECT * FROM run_tasks WHERE run_id = ?"
+            params: list[Any] = [run_id]
+            if active_only:
+                query += " AND status IN ('running', 'waiting')"
+            query += " ORDER BY created_at, id"
+            rows = conn.execute(query, params).fetchall()
+        finally:
+            conn.close()
+        return [dict(row) for row in rows]
+
+    def mark_stale_tasks(self) -> int:
+        """Mark tasks left active by a crash/restart as interrupted.
+
+        The process is gone by definition once the app has restarted, so the
+        record must never keep claiming that work is running.
+        """
+        conn = self.connect()
+        try:
+            finished = now_iso()
+            cursor = conn.execute(
+                "UPDATE run_tasks SET status = 'interrupted', finished_at = ?, "
+                "last_activity = ?, note = COALESCE(note, 'Interrupted (app restarted)') "
+                "WHERE status IN ('running', 'waiting')",
+                (finished, finished),
+            )
+            conn.commit()
+            return max(cursor.rowcount, 0)
+        finally:
+            conn.close()
 
     def delete_run(self, run_id: int) -> bool:
         conn = self.connect()
@@ -974,22 +1154,27 @@ class Store:
                 ).fetchall()
             ]
             if not stale:
-                return 0
-            finished = now_iso()
-            conn.execute(
-                "UPDATE runs SET status = 'failed', finished_at = ? WHERE status = 'running'",
-                (finished,),
-            )
-            placeholders = ",".join("?" for _ in stale)
-            conn.execute(
-                f"UPDATE run_items SET status = 'failed', "
-                f"note = 'Interrupted (app restarted)', finished_at = ? "
-                f"WHERE run_id IN ({placeholders}) AND status IN ('running', 'queued')",
-                (finished, *stale),
-            )
-            conn.commit()
+                conn.commit()
+            else:
+                finished = now_iso()
+                conn.execute(
+                    "UPDATE runs SET status = 'failed', finished_at = ? WHERE status = 'running'",
+                    (finished,),
+                )
+                placeholders = ",".join("?" for _ in stale)
+                conn.execute(
+                    f"UPDATE run_items SET status = 'failed', "
+                    f"note = 'Interrupted (app restarted)', finished_at = ? "
+                    f"WHERE run_id IN ({placeholders}) "
+                    f"AND status IN ('running', 'waiting_on_tasks', 'queued')",
+                    (finished, *stale),
+                )
+                conn.commit()
         finally:
             conn.close()
+        # Task records are independent of the run-status sweep: a task can be
+        # persisted without its run row still saying 'running'.
+        self.mark_stale_tasks()
         return len(stale)
 
     def last_run(self, include_logs: bool = True) -> dict | None:

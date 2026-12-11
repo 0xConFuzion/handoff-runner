@@ -28,6 +28,14 @@ from typing import Any
 
 from handoff_runner import config, sandbox, task_import
 from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
+from handoff_runner.tasks import (
+    TaskError,
+    TaskSupervisor,
+    find_descendants,
+    new_task_token,
+    process_start_ticks,
+    terminate_pids,
+)
 from handoff_runner.backup import (
     create_backup,
     prune_backups_from_settings,
@@ -45,6 +53,9 @@ MAX_SSE_SUBSCRIBERS = 64
 MAX_MODEL_LENGTH = 200
 LOG_FLUSH_EVERY = 50
 LOG_FLUSH_INTERVAL = 0.25
+# How long to keep looking for a just-spawned background child after the main
+# process exits, so ``cmd &`` is not mistaken for a clean finish.
+DESCENDANT_SETTLE = 0.4
 
 ENGINE_LABELS = {
     "preview": "Preview",
@@ -275,6 +286,16 @@ class RunManager:
         self._effective_approval_mode = "auto_safe"
         self._last_leaf_model: str | None = None
         self.llama = LlamaServer(self._broadcast)
+        self.tasks = TaskSupervisor(
+            store,
+            run_id=lambda: self._run["id"] if self._run else None,
+            broadcast=self._broadcast,
+            log=self._log,
+            clean=_clean_line,
+            redact=lambda text: _redact(text, self._secrets),
+            prepare_launch=self._prepare_launch,
+            data_dir=config.DATA_DIR,
+        )
         self._cleanup_leftover_substeps()
         self._load_last_run()
 
@@ -366,7 +387,20 @@ class RunManager:
                 "logs": list(self._logs),
                 "current_item_id": self._current_item_id,
                 "pending_approval": pending,
+                "tasks": self._task_snapshot(),
             }
+
+    def _task_snapshot(self) -> list[dict]:
+        run_id = self._run["id"] if self._run else None
+        if run_id is None:
+            return []
+        try:
+            return [
+                self.tasks.public(task)
+                for task in self._store.list_tasks(run_id)
+            ]
+        except Exception:  # noqa: BLE001 - a task list must not break status
+            return []
 
     @property
     def is_running(self) -> bool:
@@ -778,7 +812,10 @@ class RunManager:
             self._state = "stopping"
             self._stop_event.set()
             proc = self._proc
+            run_id = self._run["id"] if self._run else None
         self._deny_pending_approval()
+        if run_id is not None:
+            self.tasks.cancel_all(run_id)
         self._broadcast("status", self._status_payload())
         if proc is not None:
             self._terminate(proc)
@@ -788,9 +825,81 @@ class RunManager:
         self._stop_event.set()
         with self._lock:
             proc = self._proc
+            run_id = self._run["id"] if self._run else None
+        if run_id is not None:
+            self.tasks.cancel_all(run_id)
         if proc is not None:
             self._terminate(proc)
         self.llama.shutdown()
+
+    # -- background tasks -------------------------------------------------
+    def list_background_tasks(self, run_id: int | None = None) -> list[dict]:
+        run_id = run_id if run_id is not None else (
+            self._run["id"] if self._run else None
+        )
+        if run_id is None:
+            return []
+        return [
+            self.tasks.public(task)
+            for task in self._store.list_tasks(run_id)
+        ]
+
+    def background_task_output(
+        self,
+        task_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 200 * 1024,
+    ) -> dict:
+        return self.tasks.output(task_id, offset=offset, limit=limit)
+
+    def get_background_task(self, task_id: str) -> dict:
+        return self.tasks.status(task_id)
+
+    def wait_background_task(
+        self, task_id: str, timeout: float | None = None
+    ) -> dict:
+        return self.tasks.wait(task_id, timeout=timeout)
+
+    def stop_background_task(self, task_id: str) -> dict:
+        task = self._store.get_task(task_id)
+        if task is None:
+            raise TaskError("Task not found.")
+        run_id = self._run["id"] if self._run else None
+        if run_id is None or task.get("run_id") != run_id:
+            raise TaskError("Only tasks from the active run can be stopped.")
+        return self.tasks.cancel(task_id)
+
+    def spawn_background_task(
+        self,
+        item: dict,
+        command: str,
+        *,
+        title: str = "",
+        detached: bool = False,
+        options: dict[str, Any] | None = None,
+        workdir: Path | None = None,
+        file_path: Path | None = None,
+        engine: str = "local",
+        read_only: bool = False,
+    ) -> dict:
+        options = options or {}
+        workdir = Path(workdir or options.get("workdir") or ".").expanduser()
+        file_path = Path(
+            file_path or options.get("file_path") or (workdir / "handoff.md")
+        ).expanduser()
+        return self.tasks.spawn(
+            item,
+            command,
+            workdir,
+            file_path,
+            engine,
+            options,
+            title=title,
+            detached=detached,
+            read_only=read_only,
+            extra_env={"HANDOFF_RUN_ID": str(self._run["id"] if self._run else "")},
+        )
 
     # -- internals --------------------------------------------------------
     def _status_payload(self) -> dict:
@@ -805,6 +914,7 @@ class RunManager:
                     self._run.get("completed_steps", 0) if self._run else 0
                 ),
                 "pending_approval": pending,
+                "tasks": self._task_snapshot(),
             }
 
     @staticmethod
@@ -849,6 +959,8 @@ class RunManager:
         if not isinstance(arguments, dict):
             return name
         if name == "run_command":
+            return str(arguments.get("command") or "")
+        if name == "spawn_task":
             return str(arguments.get("command") or "")
         if name in {"write_file", "edit_file"}:
             return str(arguments.get("path") or "")
@@ -1093,7 +1205,7 @@ class RunManager:
                 i
                 for i in items
                 if i["id"] != item["id"]
-                and i["status"] == "running"
+                and i["status"] in {"running", "waiting_on_tasks"}
                 and i["id"] not in container_ids
             ]
         if others:
@@ -1441,7 +1553,7 @@ class RunManager:
             note = f"Runner error: {exc}"
             self._log(None, note, "error")
             for item in items:
-                if item["status"] == "running":
+                if item["status"] in {"running", "waiting_on_tasks"}:
                     self._update_item(
                         item,
                         status="failed",
@@ -1451,6 +1563,9 @@ class RunManager:
         finally:
             run_snapshot = None
             try:
+                # Required background work must never outlive the run that
+                # owns it. Detached tasks are left visible by policy.
+                self.tasks.cancel_required(run_id)
                 for item in items:
                     if item["status"] == "queued":
                         self._update_item(
@@ -1578,15 +1693,72 @@ class RunManager:
             log_partial=lambda text, stream="stdout": self._log_partial(
                 item["id"], text, stream
             ),
+            task_supervisor=self,
         )
         if plan_model:
             ctx.log(f"Plan pass model: {plan_model}", "system")
-        return provider.run(
+        result = provider.run(
             ctx,
             system_prompt=system_prompt,
             capture=capture,
             read_only=read_only,
         )
+        return self._reconcile_supervised_tasks(item, result, deadline)
+
+    def _reconcile_supervised_tasks(
+        self,
+        item: dict,
+        result: ProviderResult,
+        deadline: float | None,
+    ) -> ProviderResult:
+        """Keep the item active until cooperative background tasks finish."""
+        run_id = self._run["id"] if self._run else None
+        if run_id is None or not self.tasks.has_required(run_id, item["id"]):
+            return result
+        active = self.tasks.active_for_item(run_id, item["id"])
+        self._mark_waiting(item, len(active))
+        outcome = "done"
+        while True:
+            active = self.tasks.active_for_item(run_id, item["id"])
+            if not active:
+                break
+            if self._stop_event.is_set():
+                self.tasks.cancel_all(run_id)
+                outcome = "stopped"
+                break
+            if deadline is not None and time.monotonic() > deadline:
+                self.tasks.cancel_all(run_id)
+                outcome = "timeout"
+                break
+            time.sleep(0.2)
+        if item.get("status") == "waiting_on_tasks":
+            self._update_item(item, status="running", note=None)
+        tasks = [
+            task
+            for task in self._store.list_tasks(run_id)
+            if task.get("item_id") == item["id"] and not task.get("detached")
+        ]
+        failed = [task for task in tasks if task.get("status") == "failed"]
+        cancelled = [task for task in tasks if task.get("status") == "cancelled"]
+        if outcome == "stopped":
+            return ProviderResult("cancelled", result.exit_code, "Stopped by user")
+        if outcome == "timeout":
+            return ProviderResult(
+                "failed",
+                result.exit_code,
+                "Timed out waiting for background tasks",
+            )
+        if result.status != "success":
+            return result
+        if failed:
+            return ProviderResult(
+                "failed",
+                result.exit_code,
+                f"Background task failed: {failed[0].get('title') or failed[0]['id']}",
+            )
+        if cancelled and not result.status == "cancelled":
+            return ProviderResult("cancelled", result.exit_code, "Background task stopped")
+        return result
 
     # -- engines ----------------------------------------------------------
     def _backup_before_item(
@@ -1667,20 +1839,24 @@ class RunManager:
                 pass
         return path
 
-    def _execute_process(
+    def _prepare_launch(
         self,
         item: dict,
         command: str,
         workdir: Path,
-        timeout: int,
         file_path: Path,
-        engine: str = "cli",
-        options: dict[str, Any] | None = None,
-        *,
-        capture: list[str] | None = None,
-        read_only: bool = False,
-    ) -> tuple[str, int | None, str | None]:
-        options = options or {}
+        engine: str,
+        options: dict[str, Any],
+        read_only: bool,
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], Any, dict[str, Any]]:
+        """Build the environment and launch vector for one command.
+
+        Shared by the synchronous runner and the background-task supervisor so
+        both paths get the same allowlisted environment and sandbox wrapping.
+        Raises :class:`RunnerError` when confinement was requested but could
+        not be built.
+        """
         env = {
             **allowlisted_environ(),
             "HANDOFF_FILE": str(file_path),
@@ -1700,6 +1876,8 @@ class RunManager:
             )
             env["HANDOFF_STEP_INDEX"] = str(item.get("step_index") or 0)
             env["HANDOFF_STEP_TITLE"] = str(item.get("title") or "")
+        if extra_env:
+            env.update({str(key): str(value) for key, value in extra_env.items()})
 
         use_pty = (
             engine == "opencode"
@@ -1734,25 +1912,56 @@ class RunManager:
                 wrapped = None
                 sandbox_error = str(exc) or exc.__class__.__name__
             if wrapped is None:
-                self._log(
-                    item["id"],
+                message = (
                     "Sandbox was requested but could not be built; refusing to run "
                     "unsandboxed. Disable \"Confine agents\" to run anyway."
-                    + (f" ({sandbox_error})" if sandbox_error else ""),
-                    "error",
                 )
-                return ("failed", None, "Sandbox unavailable; run refused")
+                if sandbox_error:
+                    message += f" ({sandbox_error})"
+                raise RunnerError(message)
 
         if wrapped is not None:
-            launch: Any = wrapped
-            launch_options: dict[str, Any] = {"shell": False}
-        else:
-            launch = command
-            launch_options = {
-                "shell": True,
-                "executable": shell if Path(shell).exists() else None,
-            }
+            return env, wrapped, {"shell": False}
+        return env, command, {
+            "shell": True,
+            "executable": shell if Path(shell).exists() else None,
+        }
 
+    def _execute_process(
+        self,
+        item: dict,
+        command: str,
+        workdir: Path,
+        timeout: int,
+        file_path: Path,
+        engine: str = "cli",
+        options: dict[str, Any] | None = None,
+        *,
+        capture: list[str] | None = None,
+        read_only: bool = False,
+    ) -> tuple[str, int | None, str | None]:
+        options = options or {}
+        token = new_task_token()
+        try:
+            env, launch, launch_options = self._prepare_launch(
+                item,
+                command,
+                workdir,
+                file_path,
+                engine,
+                options,
+                read_only,
+                {"HANDOFF_TASK_TOKEN": token},
+            )
+        except RunnerError as exc:
+            self._log(item["id"], str(exc), "error")
+            return ("failed", None, "Sandbox unavailable; run refused")
+
+        use_pty = (
+            engine == "opencode"
+            and bool(options.get("opencode_live_output"))
+            and hasattr(pty, "openpty")
+        )
         master_fd: int | None = None
         try:
             if use_pty:
@@ -1794,6 +2003,7 @@ class RunManager:
         with self._lock:
             self._proc = proc
 
+        group_start = process_start_ticks(proc.pid) or 0
         line_queue: queue.Queue = queue.Queue()
         if use_pty:
             reader = threading.Thread(
@@ -1808,6 +2018,7 @@ class RunManager:
         deadline = time.monotonic() + timeout if timeout > 0 else None
         timed_out = False
         stopped = False
+        waiting_marked = False
         while True:
             if self._stop_event.is_set():
                 stopped = True
@@ -1825,8 +2036,16 @@ class RunManager:
             try:
                 line = line_queue.get(timeout=0.2)
             except queue.Empty:
-                if proc.poll() is not None and not reader.is_alive():
-                    break
+                if proc.poll() is not None:
+                    if not reader.is_alive():
+                        break
+                    # The main process is gone but something still holds the
+                    # output pipe: the agent finished while a child runs.
+                    if not waiting_marked:
+                        self._mark_waiting_for_descendants(
+                            item, proc.pid, token, group_start
+                        )
+                        waiting_marked = True
                 continue
             if line is None:
                 break
@@ -1849,6 +2068,25 @@ class RunManager:
         except RuntimeError:
             pass
 
+        # The reader can reach EOF while descendants that redirected their
+        # output keep running. Detect them by process group and by the unique
+        # environment token before deciding the step is finished.
+        if not stopped and not timed_out:
+            outcome = self._wait_for_descendants(
+                item,
+                proc.pid,
+                token,
+                group_start,
+                deadline,
+                timeout,
+            )
+            if outcome == "stopped":
+                stopped = True
+            elif outcome == "timeout":
+                timed_out = True
+        else:
+            self._terminate_descendants(proc.pid, token, group_start)
+
         try:
             exit_code = proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
@@ -1865,6 +2103,89 @@ class RunManager:
         if exit_code == 0:
             return "success", 0, None
         return "failed", exit_code, f"Exited with code {exit_code}"
+
+    def _mark_waiting_for_descendants(
+        self,
+        item: dict,
+        pgid: int,
+        token: str,
+        group_start: int,
+    ) -> bool:
+        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
+        if not survivors:
+            return False
+        self._mark_waiting(item, len(survivors))
+        return True
+
+    def _mark_waiting(self, item: dict, count: int) -> None:
+        if item.get("status") in {"success", "failed", "cancelled", "skipped"}:
+            return
+        noun = "background task" if count == 1 else "background tasks"
+        note = f"Waiting for {count} {noun}"
+        self._update_item(item, status="waiting_on_tasks", note=note)
+        self._log(item["id"], f"Agent finished · {note.lower()}", "system")
+
+    def _terminate_descendants(
+        self, pgid: int, token: str, group_start: int
+    ) -> None:
+        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
+        if not survivors:
+            return
+        terminate_pids(
+            [info.pid for info in survivors],
+            pgids=[pgid],
+        )
+
+    def _wait_for_descendants(
+        self,
+        item: dict,
+        pgid: int,
+        token: str,
+        group_start: int,
+        deadline: float | None,
+        timeout: int,
+    ) -> str:
+        """Wait for surviving children. Returns done | stopped | timeout."""
+        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
+        if not survivors:
+            # ``cmd &`` returns control to the shell before the child has
+            # finished exec'ing; give a just-forked descendant a brief moment
+            # to appear instead of orphaning it silently.
+            settle = time.monotonic() + DESCENDANT_SETTLE
+            while time.monotonic() < settle:
+                time.sleep(0.05)
+                survivors = find_descendants(
+                    pgid, token, min_start_ticks=group_start
+                )
+                if survivors:
+                    break
+            if not survivors:
+                return "done"
+        self._mark_waiting(item, len(survivors))
+        while survivors:
+            if self._stop_event.is_set():
+                terminate_pids(
+                    [info.pid for info in survivors],
+                    pgids=[pgid],
+                )
+                return "stopped"
+            if deadline is not None and time.monotonic() > deadline:
+                self._log(
+                    item["id"],
+                    f"Timed out after {timeout}s waiting for background tasks — "
+                    "terminating them.",
+                    "error",
+                )
+                terminate_pids(
+                    [info.pid for info in survivors],
+                    pgids=[pgid],
+                )
+                return "timeout"
+            time.sleep(0.2)
+            survivors = find_descendants(pgid, token, min_start_ticks=group_start)
+        if item.get("status") == "waiting_on_tasks":
+            self._update_item(item, status="running", note=None)
+        return "done"
 
     def _mark_failed(self, item: dict, note: str) -> None:
         self._update_item(

@@ -65,6 +65,7 @@ class ProviderContext:
         request_approval: Callable[..., Any] | None = None,
         emit_tool_event: Callable[[dict[str, Any]], None] | None = None,
         log_partial: Callable[[str, str], None] | None = None,
+        task_supervisor: Any | None = None,
     ) -> None:
         self.run_id = run_id
         self.item = item
@@ -82,6 +83,7 @@ class ProviderContext:
         self._request_approval = request_approval
         self._emit_tool_event = emit_tool_event
         self._log_partial = log_partial
+        self.task_supervisor = task_supervisor
 
     def log(self, text: str, stream: str = "stdout") -> None:
         self._log(text, stream)

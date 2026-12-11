@@ -58,7 +58,20 @@ SKIP_DIRS = {
     ".vscode",
 }
 
-MUTATING_TOOLS = {"write_file", "edit_file", "run_command"}
+MUTATING_TOOLS = {
+    "write_file",
+    "edit_file",
+    "run_command",
+    "spawn_task",
+    "cancel_task",
+}
+
+READ_ONLY_DENIED = {
+    "write_file",
+    "edit_file",
+    "spawn_task",
+    "cancel_task",
+}
 
 ALIASES: dict[str, str] = {
     # run commands
@@ -94,6 +107,14 @@ ALIASES: dict[str, str] = {
     "find": "search_files",
     "search_files": "search_files",
     "search": "search_files",
+    # background tasks
+    "spawn_task": "spawn_task",
+    "spawn": "spawn_task",
+    "background": "spawn_task",
+    "task_status": "task_status",
+    "task_output": "task_output",
+    "wait_task": "wait_task",
+    "cancel_task": "cancel_task",
 }
 
 _TOOL_DESCRIPTIONS = {
@@ -103,6 +124,11 @@ _TOOL_DESCRIPTIONS = {
     "write_file": "Create or overwrite a file inside the working directory.",
     "edit_file": "Replace one exact, unique occurrence of old_text in a file.",
     "run_command": "Run a bash command in the working directory.",
+    "spawn_task": "Start a supervised background command and return its task id.",
+    "task_status": "Return the current state of a supervised background task.",
+    "task_output": "Read bounded output from a supervised background task.",
+    "wait_task": "Wait for a supervised background task to finish.",
+    "cancel_task": "Stop a supervised background task and its process group.",
 }
 
 TOOL_SPECS: list[dict[str, Any]] = [
@@ -211,6 +237,97 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["command"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spawn_task",
+            "description": _TOOL_DESCRIPTIONS["spawn_task"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Bash command line."},
+                    "title": {
+                        "type": "string",
+                        "description": "Short human-readable label (optional).",
+                    },
+                    "detached": {
+                        "type": "boolean",
+                        "description": "Allow the task to keep running after the handoff.",
+                    },
+                },
+                "required": ["command"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "task_status",
+            "description": _TOOL_DESCRIPTIONS["task_status"],
+            "parameters": {
+                "type": "object",
+                "properties": {"task_id": {"type": "string", "description": "Task id."}},
+                "required": ["task_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "task_output",
+            "description": _TOOL_DESCRIPTIONS["task_output"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "Task id."},
+                    "offset": {
+                        "type": "integer",
+                        "description": "Byte offset (optional).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum bytes to return (optional).",
+                    },
+                },
+                "required": ["task_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "wait_task",
+            "description": _TOOL_DESCRIPTIONS["wait_task"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "Task id."},
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Seconds to wait (optional).",
+                    },
+                },
+                "required": ["task_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_task",
+            "description": _TOOL_DESCRIPTIONS["cancel_task"],
+            "parameters": {
+                "type": "object",
+                "properties": {"task_id": {"type": "string", "description": "Task id."}},
+                "required": ["task_id"],
                 "additionalProperties": False,
             },
         },
@@ -496,6 +613,7 @@ class ToolExecutor:
         command_timeout: int | None = None,
         sandbox_enabled: bool | None = None,
         on_tool_event: Callable[[dict[str, Any]], None] | None = None,
+        task_supervisor: Any | None = None,
     ) -> None:
         self.workdir = Path(workdir).expanduser()
         self.handoff_dir = Path(handoff_dir).expanduser() if handoff_dir else None
@@ -506,6 +624,7 @@ class ToolExecutor:
         self.stop_event = stop_event
         self._log = log or (lambda _text, _stream="stdout": None)
         self.on_tool_event = on_tool_event
+        self.task_supervisor = task_supervisor
         self.deadline = deadline
         self.item = dict(item or {"id": 0, "filename": ""})
         self.file_path = (
@@ -555,7 +674,7 @@ class ToolExecutor:
             parsed = validate_tool_call(ToolCall.from_message(call))
         else:
             raise ToolValidationError("Invalid tool call object.")
-        if self.read_only and parsed.name in {"write_file", "edit_file"}:
+        if self.read_only and parsed.name in READ_ONLY_DENIED:
             raise ToolValidationError(
                 f"{parsed.name} is not available in read-only mode."
             )
@@ -581,7 +700,7 @@ class ToolExecutor:
                 return ToolResult(False, str(exc), metadata={"error": str(exc)})
         else:
             parsed = call
-            if self.read_only and parsed.name in {"write_file", "edit_file"}:
+            if self.read_only and parsed.name in READ_ONLY_DENIED:
                 text = f"{parsed.name} is not available in read-only mode."
                 self._emit(
                     "tool_result",
@@ -611,6 +730,11 @@ class ToolExecutor:
             "write_file": self._write_file,
             "edit_file": self._edit_file,
             "run_command": self._run_command,
+            "spawn_task": self._spawn_task,
+            "task_status": self._task_status,
+            "task_output": self._task_output,
+            "wait_task": self._wait_task,
+            "cancel_task": self._cancel_task,
         }.get(parsed.name)
         if handler is None:  # pragma: no cover - validate() prevents this
             return ToolResult(False, f"Unknown tool: {parsed.name}")
@@ -701,6 +825,10 @@ class ToolExecutor:
             return f"{query} · {glob}" if glob else query
         if parsed.name == "list_dir":
             return str(args.get("path") or ".")
+        if parsed.name == "spawn_task":
+            return _short(str(args.get("command") or ""), 160)
+        if parsed.name in {"task_status", "task_output", "wait_task", "cancel_task"}:
+            return str(args.get("task_id") or "")
         return str(args.get("path") or "")
 
     @classmethod
@@ -1061,6 +1189,131 @@ class ToolExecutor:
                     os.unlink(temporary)
             except OSError:
                 pass
+
+    # -- background task tools --------------------------------------------
+    def _require_supervisor(self) -> Any:
+        if self.task_supervisor is None:
+            raise ToolCallError(
+                "Background tasks are not available for this engine."
+            )
+        return self.task_supervisor
+
+    def _spawn_task(
+        self,
+        command: str,
+        title: str = "",
+        detached: bool = False,
+    ) -> ToolResult:
+        if not command or not command.strip():
+            raise ToolCallError("Command must not be empty.")
+        if len(command) > MAX_COMMAND_LENGTH:
+            raise ToolCallError("Command is too long.")
+        supervisor = self._require_supervisor()
+        options = dict(self.options)
+        options["sandbox_runs"] = self.sandbox_enabled
+        try:
+            task = supervisor.spawn_background_task(
+                self.item,
+                command,
+                title=str(title or ""),
+                detached=bool(detached),
+                options=options,
+                workdir=self.workdir,
+                file_path=self.file_path,
+                engine=str(self.options.get("engine") or "local"),
+                read_only=self.read_only,
+            )
+        except ToolCallError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - surface a tool error, not a crash
+            raise ToolCallError(str(exc) or exc.__class__.__name__) from exc
+        label = str(task.get("title") or task.get("id"))
+        text = (
+            f"Started {task['id']} · {label}\n"
+            "Use task_status, task_output, wait_task, or cancel_task with this id."
+        )
+        return ToolResult(
+            True,
+            text,
+            metadata={"task_id": task["id"], "status": task.get("status")},
+        )
+
+    def _task_status(self, task_id: str) -> ToolResult:
+        supervisor = self._require_supervisor()
+        task = supervisor.get_background_task(str(task_id))
+        text = (
+            f"{task['id']} · {task['status']} · {task.get('title') or ''}"
+            f"{' · detached' if task.get('detached') else ''}"
+        )
+        if task.get("exit_code") is not None:
+            text += f"\nexit code: {task['exit_code']}"
+        if task.get("note"):
+            text += f"\n{task['note']}"
+        return ToolResult(
+            task.get("status") != "failed",
+            text,
+            metadata={"task_id": task["id"], "status": task.get("status")},
+        )
+
+    def _task_output(
+        self, task_id: str, offset: int = 0, limit: int = 20_000
+    ) -> ToolResult:
+        supervisor = self._require_supervisor()
+        result = supervisor.background_task_output(
+            str(task_id),
+            offset=max(0, int(offset or 0)),
+            limit=max(1, min(int(limit or 20_000), self.output_limit)),
+        )
+        text = _cap_text(result.get("text") or "", self.output_limit)
+        if not text:
+            text = "(no output yet)"
+        if result.get("truncated"):
+            text += f"\n… {result.get('size', 0)} bytes total"
+        return ToolResult(
+            True,
+            text,
+            metadata={
+                "task_id": task_id,
+                "offset": result.get("offset", 0),
+                "next_offset": result.get("next_offset", 0),
+                "truncated": result.get("truncated", False),
+            },
+        )
+
+    def _wait_task(self, task_id: str, timeout: int | None = None) -> ToolResult:
+        supervisor = self._require_supervisor()
+        requested = 60 if timeout is None else int(timeout)
+        if requested <= 0:
+            raise ToolCallError("timeout must be a positive number of seconds.")
+        if self.deadline is not None:
+            remaining = int(max(0, self.deadline - time.monotonic()))
+            if remaining <= 0:
+                return ToolResult(
+                    False,
+                    "Timed out",
+                    metadata={"timed_out": True, "timeout": 0},
+                )
+            requested = min(requested, remaining)
+        task = supervisor.wait_background_task(str(task_id), timeout=requested)
+        status = str(task.get("status") or "")
+        text = (
+            f"{task['id']} · {status}"
+            + (f" · exit {task['exit_code']}" if task.get("exit_code") is not None else "")
+        )
+        return ToolResult(
+            status == "success",
+            text,
+            metadata={"task_id": task.get("id"), "status": status},
+        )
+
+    def _cancel_task(self, task_id: str) -> ToolResult:
+        supervisor = self._require_supervisor()
+        task = supervisor.stop_background_task(str(task_id))
+        return ToolResult(
+            True,
+            f"{task.get('id')} · {task.get('status')}",
+            metadata={"task_id": task.get("id"), "status": task.get("status")},
+        )
 
     # -- command tool -----------------------------------------------------
     def _run_command(self, command: str, timeout: int | None = None) -> ToolResult:

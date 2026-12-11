@@ -14,6 +14,7 @@ from handoff_runner.runner import (
     RunnerError,
     select_retry_items,
 )
+from handoff_runner.tasks import TaskError
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("runs", __name__)
@@ -178,6 +179,46 @@ def api_run_stream():
             "Connection": "keep-alive",
         },
     )
+
+
+@bp.get("/api/runs/<int:run_id>/tasks")
+def api_run_tasks(run_id: int):
+    run = deps.store.get_run(run_id, include_logs=False)
+    if run is None:
+        return helpers.error("Run not found.", 404)
+    tasks = deps.manager.list_background_tasks(run_id)
+    return jsonify({"run_id": run_id, "tasks": tasks})
+
+
+@bp.get("/api/runs/<int:run_id>/tasks/<task_id>/output")
+def api_run_task_output(run_id: int, task_id: str):
+    task = deps.store.get_task(task_id)
+    if task is None or task.get("run_id") != run_id:
+        return helpers.error("Task not found.", 404)
+    try:
+        offset = int(request.args.get("offset", 0))
+        limit = int(request.args.get("limit", 200 * 1024))
+    except (TypeError, ValueError):
+        return helpers.error("offset and limit must be integers.")
+    try:
+        payload = deps.manager.background_task_output(
+            task_id, offset=offset, limit=limit
+        )
+    except TaskError as exc:
+        return helpers.error(str(exc), 404)
+    return jsonify(payload)
+
+
+@bp.post("/api/runs/<int:run_id>/tasks/<task_id>/stop")
+def api_run_task_stop(run_id: int, task_id: str):
+    task = deps.store.get_task(task_id)
+    if task is None or task.get("run_id") != run_id:
+        return helpers.error("Task not found.", 404)
+    try:
+        result = deps.manager.stop_background_task(task_id)
+    except TaskError as exc:
+        return helpers.error(str(exc), 409)
+    return jsonify(result)
 
 
 def _sse(event: str, data: Any) -> str:
