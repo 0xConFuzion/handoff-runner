@@ -21,7 +21,7 @@ services:
       - seccomp:unconfined
       - apparmor:unconfined
     devices:
-      - /dev/dri:/dev/dri
+      - /dev/dri/renderD128:/dev/dri/renderD128
     group_add:
       - video
       - render
