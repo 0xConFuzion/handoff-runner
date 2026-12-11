@@ -20,12 +20,18 @@ services:
       - seccomp:unconfined
       - apparmor:unconfined
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./handoffs:/app/handoffs
+      # Local install paths. The commented values are the defaults for a
+      # checkout-relative setup.
+      - /docker/handoff/data:/app/data       # default: ./data
+      - /vm/models:/app/models               # default: ./models
+      - /docker/handoff/handoffs:/app/handoffs  # default: ./handoffs
       # Mount the projects agents may edit here, then set it as the
       # Working directory in Settings (for example /workspace).
       - ./workspace:/workspace
+    environment:
+      # Must match the uid/gid that owns the host folders above.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
     restart: unless-stopped
 
   handoff-runner-vulkan:
@@ -48,8 +54,11 @@ services:
       - video
       - render
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./handoffs:/app/handoffs
+      - /docker/handoff/data:/app/data       # default: ./data
+      - /vm/models:/app/models               # default: ./models
+      - /docker/handoff/handoffs:/app/handoffs  # default: ./handoffs
       - ./workspace:/workspace
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
     restart: unless-stopped
