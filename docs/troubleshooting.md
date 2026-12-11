@@ -283,6 +283,14 @@ data/backups/     working-directory snapshots
 Stop the app, back up `data/`, then remove `data/app.db` to reset settings and
 history. Handoff files are untouched.
 
+## “unable to open database file” in Docker
+
+The bind-mounted `data/` folder was created by Docker as `root` and is not
+writable by the app (uid 1000). Current images fix this at startup via the
+entrypoint; rebuild with `docker compose up --build`. If you pinned an older
+image or overrode the container user, either let the entrypoint run as root or
+`chown -R 1000:1000 data/` on the host.
+
 ## Still stuck
 
 Collect:

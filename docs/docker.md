@@ -95,6 +95,37 @@ so `security_opt` is replaced rather than appended. The shipped profile
 mirrors Docker's template at the time of writing - after a Docker upgrade,
 diff it against `profiles/apparmor/template.go` in that release.
 
+### Using your own local mounts
+
+`compose.yaml` maps `./workspace` to `/workspace` and the app folders to
+`/app/...`. To work on an existing host project instead, edit the volume list:
+
+```yaml
+volumes:
+  - /home/you/project:/workspace
+  - ./data:/app/data
+```
+
+Then open **Settings** and set **Working directory** to `/workspace` (and
+**Handoff folder** to wherever your `.md` files live inside the container).
+The container path is what the app stores, so the same setting works on any
+machine that mounts the same location.
+
+Permissions: the entrypoint chowns `/workspace` and the default app folders to
+`PUID`/`PGID` (default 1000). For an additional custom mount point, either set
+`PUID`/`PGID` to your host user's ids, or list the container path in
+`HANDOFF_CHOWN_DIRS`:
+
+```yaml
+environment:
+  - PUID=1000
+  - PGID=1000
+  - HANDOFF_CHOWN_DIRS=/workspace /mnt/scratch
+```
+
+Avoid mounting a folder read-only unless you only want planning runs; code runs
+need write access to the working directory.
+
 ### One-time container setup
 
 The image's defaults (`/app/handoffs`, `/app/models`, `/app/data`) are already
@@ -108,9 +139,24 @@ the paths in Settings.
 
 ### Ownership
 
-The image runs as uid/gid 1000 (`runner`). If your host user has a different id,
-run the service with `user: "${UID}:${GID}"` (or change the volumes' ownership) so
-backups, logs, and edited files are not created as another user.
+The image runs as uid/gid 1000 (`runner`) by default. On startup the entrypoint
+creates the `data/`, `models/`, `handoffs/`, and `workspace/` folders (including
+bind-mounted ones that Docker created as `root`) and `chown`s them to the app
+user, so a first `docker compose up` on a fresh checkout works without manual
+permission fixes.
+
+If your host user has a different id, set `PUID` and `PGID` in the environment
+instead of overriding the container user, for example:
+
+```yaml
+environment:
+  - PUID=1001
+  - PGID=1001
+```
+
+(or run the service with `user: "${UID}:${GID}"` and ensure the bind-mounted
+folders are already writable by that user). Backups, logs, and edited files are
+then owned by that user.
 
 ### Reaching the app from other machines (optional)
 

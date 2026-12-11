@@ -32,11 +32,14 @@ RUN python3 -m venv /opt/venv \
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app
 
-USER runner
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
 EXPOSE 8765
 # The container binds all of ITS interfaces so the published port works;
 # compose.yaml publishes only 127.0.0.1, and the app's Host allowlist plus
 # one-time first-run session keep it operator-only.
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8765", "--no-open"]
 
 # Optional GPU flavor: Mesa's Vulkan drivers for /dev/dri passthrough.
@@ -48,7 +51,6 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         mesa-vulkan-drivers libvulkan1 \
     && rm -rf /var/lib/apt/lists/*
-USER runner
 
 # Default target: bare.
 FROM base AS runtime
