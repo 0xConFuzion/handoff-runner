@@ -199,6 +199,10 @@ def run_options() -> dict[str, Any]:
         "local_max_steps": settings["local_max_steps"],
         "tool_approval_mode": settings["tool_approval_mode"],
         "plugin_config": deps.registry.config_map(raw_settings()),
+        "plugin_states": {
+            descriptor["id"]: deps.registry.is_enabled(descriptor["id"], raw)
+            for descriptor in deps.registry.descriptors
+        },
     }
 
 
@@ -277,4 +281,17 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
                     descriptor["status"] = service.status(plugin_config)
                 except Exception:  # noqa: BLE001 - status is diagnostics only
                     descriptor["status"] = None
+        elif descriptor.get("kind") == "tool_source":
+            # Purely local diagnostics: never start an MCP server just to
+            # render the Plugins page.
+            if str(plugin_config.get("command") or "").strip():
+                transport = "stdio"
+            elif str(plugin_config.get("url") or "").strip():
+                transport = "HTTP · " + str(plugin_config.get("url"))
+            else:
+                transport = ""
+            descriptor["status"] = {
+                "configured": bool(transport),
+                "transport": transport,
+            }
     return descriptors

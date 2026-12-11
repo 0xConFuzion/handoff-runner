@@ -1,0 +1,10 @@
+{
+  "id": "mcp-context7",
+  "name": "Context7",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "Up-to-date library documentation and code examples from Context7, exposed to the local agent loop as MCP tools.",
+  "enabled_by_default": false
+}

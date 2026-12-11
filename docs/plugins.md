@@ -11,6 +11,8 @@ points sit beside it:
   (for example, the bundled watchdog).
 - **Model sources** decide where the Models tab browses and downloads GGUF
   files from (Hugging Face and ModelScope are bundled).
+- **Tool sources** add extra tools to the local agent tool loop (for example,
+  MCP servers such as Context7, Tavily, GitHub, Playwright, or Taskmanager).
 
 The queue remains core-owned. A plugin cannot reorder the queue or write
 handoff files directly. Importers return task data; the core renders, names,
@@ -39,6 +41,11 @@ These are always enabled and cannot be removed.
 | `perf-exporter` | Service | Disabled |
 | `huggingface` | Model source | Enabled |
 | `modelscope` | Model source | Disabled |
+| `mcp-context7` | Tool source | Disabled |
+| `mcp-tavily` | Tool source | Disabled |
+| `mcp-github` | Tool source | Disabled |
+| `mcp-playwright` | Tool source | Disabled |
+| `mcp-taskmanager` | Tool source | Disabled |
 
 All bundled plugins live under `plugins/` and use the same interface as
 third-party extensions. The Models tab keeps working with no model source
@@ -299,6 +306,59 @@ The context passed to `start()` exposes `store`, `manager`, `config`,
 threads; the app only calls `start()` and `stop()`. Keep work out of the request
 path and catch exceptions inside your loop so a service can never take the app
 down.
+
+### Tool source manifest
+
+```json
+{
+  "id": "mcp-context7",
+  "name": "Context7",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "Library documentation from Context7.",
+  "enabled_by_default": false
+}
+```
+
+### Tool source module
+
+Most MCP servers need only configuration; `McpToolSource` implements the
+JSON-RPC client (stdio child process or streamable HTTP) for you:
+
+```python
+from handoff_runner.agent.mcp import McpToolSource
+
+TOOL_SOURCE = McpToolSource(
+    id="mcp-context7",
+    name="Context7",
+    config_schema=[
+        {"key": "url", "label": "MCP endpoint", "type": "text",
+         "default": "https://mcp.context7.com/mcp"},
+        {"key": "api_key", "label": "API key", "type": "secret", "optional": True},
+    ],
+)
+```
+
+For anything non-standard, subclass `BaseToolSource` from
+`handoff_runner.plugin_api` and implement `list_tools(options)` and
+`call_tool(name, arguments, options)` yourself.
+
+How the core treats contributed tools:
+
+- Names are namespaced as `mcp__<plugin-id>__<tool>` (sanitized and capped at
+  64 characters, with numeric suffixes on collision).
+- Every call goes through the same approval banner and history as the built-in
+  tools. A tool is treated as **mutating** unless the server's tool annotation
+  sets `readOnlyHint: true`.
+- Read-only (planning) passes only expose tools annotated read-only.
+- Arguments are validated against the tool's `inputSchema` (required fields and
+  size limits); results are capped to the tool output limit.
+- A server that fails to start is logged and skipped; the run continues with
+  the built-in tools.
+- Stdio servers get a scrubbed environment (see `envpolicy`): only the
+  allowlisted variables plus whatever you put in the plugin's `env` field.
 
 ## Discovery and validation
 

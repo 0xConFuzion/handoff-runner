@@ -257,6 +257,9 @@ Servers that reject `tools` are retried once without them, and common textual
 formats (Qwen, Hermes, Mistral, Llama) are parsed. See
 [Settings and safety](settings.md#local-tool-loop).
 
+Enabled **tool source** plugins (MCP servers) add their own tools to this loop
+as `mcp__<server>__<tool>`; see [Plugins](plugins.md#tool-source-manifest).
+
 ### Plan-then-code
 
 The local engine uses the same planning prompt. The model is asked to work

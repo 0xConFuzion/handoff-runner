@@ -1,0 +1,10 @@
+{
+  "id": "mcp-github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "GitHub repository, issue, and pull-request tools exposed to the local agent loop over MCP.",
+  "enabled_by_default": false
+}

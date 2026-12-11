@@ -4238,11 +4238,19 @@ function commandReviewStatusLine(status) {
   return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
 }
 
+function toolSourceStatusLine(status) {
+  if (!status) return '';
+  const bits = [status.configured ? 'Configured' : 'Not configured'];
+  if (status.transport) bits.push(status.transport);
+  return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
+}
+
 function pluginRow(descriptor) {
   const isService = descriptor.kind === 'service';
   const isModelSource = descriptor.kind === 'model_source';
-  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : isModelSource ? 'Model source' : 'Provider';
-  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : isModelSource ? 'download' : 'server';
+  const isToolSource = descriptor.kind === 'tool_source';
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : isModelSource ? 'Model source' : isToolSource ? 'Tool source' : 'Provider';
+  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : isModelSource ? 'download' : isToolSource ? 'terminal' : 'server';
   const badges = [
     descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
     kindLabel,
@@ -4260,7 +4268,8 @@ function pluginRow(descriptor) {
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
-       isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
+       isService && descriptor.enabled ? serviceStatusLine(descriptor.status) :
+       isToolSource ? toolSourceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +

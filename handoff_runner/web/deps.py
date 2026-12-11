@@ -171,6 +171,7 @@ def reload_plugins() -> PluginRegistry:
 def shutdown() -> None:
     stop_services()
     stop_performance()
+    registry.close_tool_sources()
     manager.shutdown()
 
 

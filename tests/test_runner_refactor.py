@@ -48,6 +48,9 @@ class FakeRegistry:
     def workflow_config(self, workflow_id: str, options: dict) -> dict:
         return {}
 
+    def enabled_tool_sources(self, options: dict) -> list:
+        return []
+
 
 @pytest.mark.parametrize("outcome", ["success", "failed", "cancelled"])
 def test_execute_leaf_returns_the_provider_outcome(

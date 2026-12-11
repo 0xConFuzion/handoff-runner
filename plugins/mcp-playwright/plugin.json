@@ -1,0 +1,10 @@
+{
+  "id": "mcp-playwright",
+  "name": "Playwright",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "Browser automation tools from the Playwright MCP server, with a headless toggle.",
+  "enabled_by_default": false
+}

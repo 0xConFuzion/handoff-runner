@@ -113,6 +113,27 @@ def _model_source_entry(plugin_id: str) -> str:
     )
 
 
+def _tool_source_entry(plugin_id: str) -> str:
+    return (
+        "from handoff_runner.plugin_api import BaseToolSource\n"
+        "\n"
+        "class T(BaseToolSource):\n"
+        f"    id = {plugin_id!r}\n"
+        '    name = "T"\n'
+        '    version = "1.0.0"\n'
+        '    description = ""\n'
+        '    config_schema = [{"key": "url", "label": "URL", "type": "text"}]\n'
+        "\n"
+        "    def list_tools(self, options):\n"
+        "        return []\n"
+        "\n"
+        "    def call_tool(self, name, arguments, options):\n"
+        "        return ''\n"
+        "\n"
+        "TOOL_SOURCE = T()\n"
+    )
+
+
 def _manifest(plugin_id: str, kind: str = "provider", entry: str = "plugin.py", **overrides) -> dict:
     data = {"id": plugin_id, "api_version": 1, "kind": kind, "entry": entry}
     data.update(overrides)
@@ -211,7 +232,11 @@ class TestManifestValidation:
         _write_plugin(plugins_dir, "bad-kind", manifest=_manifest("bad-kind", kind="engine"))
         reg = PluginRegistry(plugins_dir)
         assert _errors(reg, "bad-kind") == [
-            {"id": "bad-kind", "error": "kind must be provider, workflow, importer, service, or model_source"}
+            {
+                "id": "bad-kind",
+                "error": "kind must be provider, workflow, importer, service, "
+                "model_source, or tool_source",
+            }
         ]
 
     def test_id_colliding_with_builtin_is_rejected(self, plugins_dir):
@@ -300,6 +325,66 @@ class TestManifestValidation:
         assert reg.errors == []
         assert reg.service("worker") is not None
         assert _descriptor(reg, "worker")["kind"] == "service"
+
+    def test_valid_tool_source_plugin_loads(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=_tool_source_entry("mcp-tools"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert reg.errors == []
+        assert reg.tool_source("mcp-tools") is not None
+        descriptor = _descriptor(reg, "mcp-tools")
+        assert descriptor["kind"] == "tool_source"
+        assert descriptor["healthy"] is True
+
+    def test_tool_source_entry_must_export_tool_source(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "empty-tools",
+            manifest=_manifest("empty-tools", kind="tool_source"),
+            entry="# nothing exported\n",
+        )
+        reg = PluginRegistry(plugins_dir)
+        assert _errors(reg, "empty-tools") == [
+            {
+                "id": "empty-tools",
+                "error": "plugin.py must export TOOL_SOURCE for a tool source plugin",
+            }
+        ]
+
+    def test_enabled_tool_sources_honours_toggle_and_config(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=_tool_source_entry("mcp-tools"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        settings = {
+            "plugin.mcp-tools.enabled": "1",
+            "plugin.mcp-tools.url": "http://127.0.0.1:9999/mcp",
+        }
+        pairs = reg.enabled_tool_sources(settings)
+        assert [source.id for source, _config in pairs] == ["mcp-tools"]
+        assert pairs[0][1] == {"url": "http://127.0.0.1:9999/mcp"}
+        assert reg.enabled_tool_sources({"plugin.mcp-tools.enabled": "0"}) == []
+        # The runner carries a plugin_states map instead of raw enabled keys.
+        assert reg.enabled_tool_sources(
+            {"plugin_states": {"mcp-tools": True}, "plugin.mcp-tools.url": "u"}
+        )
+        assert reg.enabled_tool_sources({"plugin_states": {"mcp-tools": False}}) == []
+
+    def test_close_tool_sources_closes_each_source(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=_tool_source_entry("mcp-tools"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        closed: list[str] = []
+        reg.tool_source("mcp-tools").close = lambda: closed.append("mcp-tools")
+        reg.close_tool_sources()
+        assert closed == ["mcp-tools"]
 
     def test_service_entry_must_export_service(self, plugins_dir):
         _write_plugin(

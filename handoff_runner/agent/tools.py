@@ -365,9 +365,14 @@ class ParsedToolCall:
     name: str
     arguments: dict[str, Any]
     raw_arguments: str = ""
+    #: ``None`` defers to :data:`MUTATING_TOOLS`; an MCP tool sets this from
+    #: the server's ``readOnlyHint`` annotation instead.
+    mutating_hint: bool | None = None
 
     @property
     def mutating(self) -> bool:
+        if self.mutating_hint is not None:
+            return self.mutating_hint
         return self.name in MUTATING_TOOLS
 
     def to_message(self) -> dict[str, Any]:
@@ -614,6 +619,7 @@ class ToolExecutor:
         sandbox_enabled: bool | None = None,
         on_tool_event: Callable[[dict[str, Any]], None] | None = None,
         task_supervisor: Any | None = None,
+        tool_sources: list[tuple[Any, dict[str, Any]]] | None = None,
     ) -> None:
         self.workdir = Path(workdir).expanduser()
         self.handoff_dir = Path(handoff_dir).expanduser() if handoff_dir else None
@@ -645,15 +651,153 @@ class ToolExecutor:
         if sandbox_enabled is None:
             sandbox_enabled = bool(self.options.get("sandbox_runs", True))
         self.sandbox_enabled = bool(sandbox_enabled)
+        # MCP tool sources are (source, config) pairs contributed by plugins.
+        # Their tool lists are fetched lazily, exactly once per executor.
+        self.tool_sources = list(tool_sources or [])
+        self._mcp_index: dict[str, dict[str, Any]] | None = None
+        self._mcp_lock = threading.Lock()
 
     # -- public surface ---------------------------------------------------
     def specs(self) -> list[dict[str, Any]]:
         """Return the OpenAI ``tools`` payload."""
-        return TOOL_SPECS
+        specs = list(TOOL_SPECS)
+        for name, entry in self._mcp_tools().items():
+            if self.read_only and not entry["read_only"]:
+                continue  # planning passes only see side-effect-free tools
+            schema = self._mcp_schema(entry.get("schema"))
+            specs.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": entry.get("description")
+                        or f"MCP tool {entry['raw']} from {entry['source_id']}.",
+                        "parameters": schema,
+                    },
+                }
+            )
+        return specs
 
     # Small aliases keep the executor convenient for callers/tests.
     def tool_specs(self) -> list[dict[str, Any]]:
         return self.specs()
+
+    # -- MCP tool sources -------------------------------------------------
+    def _mcp_tools(self) -> dict[str, dict[str, Any]]:
+        """Build (once) the exposed-name → tool entry map from the sources."""
+        with self._mcp_lock:
+            if self._mcp_index is not None:
+                return self._mcp_index
+            index: dict[str, dict[str, Any]] = {}
+            for source, options in self.tool_sources:
+                source_id = str(getattr(source, "id", "mcp"))
+                try:
+                    tools = source.list_tools(options) or []
+                except Exception as exc:  # noqa: BLE001 - one bad server must not break the run
+                    self._log(
+                        f"MCP server “{source_id}” is unavailable: {exc}", "error"
+                    )
+                    continue
+                for tool in tools:
+                    if not isinstance(tool, dict):
+                        continue
+                    raw = str(tool.get("name") or "").strip()
+                    if not raw:
+                        continue
+                    exposed = self._mcp_name(source_id, raw, index)
+                    annotations = tool.get("annotations")
+                    read_only = bool(
+                        isinstance(annotations, dict)
+                        and annotations.get("readOnlyHint")
+                    )
+                    index[exposed] = {
+                        "source": source,
+                        "source_id": source_id,
+                        "options": options,
+                        "raw": raw,
+                        "schema": tool.get("inputSchema"),
+                        "description": str(tool.get("description") or ""),
+                        "read_only": read_only,
+                    }
+            self._mcp_index = index
+            return index
+
+    @staticmethod
+    def _mcp_name(source_id: str, tool: str, index: dict[str, Any]) -> str:
+        safe_source = re.sub(r"[^A-Za-z0-9_-]", "_", source_id)[:16]
+        safe_tool = re.sub(r"[^A-Za-z0-9_-]", "_", tool)[:40]
+        base = f"mcp__{safe_source}__{safe_tool}"[:60]
+        name = base
+        suffix = 2
+        while name in index:
+            name = f"{base[:56]}_{suffix}"
+            suffix += 1
+        return name
+
+    @staticmethod
+    def _mcp_schema(schema: Any) -> dict[str, Any]:
+        if not isinstance(schema, dict):
+            return {"type": "object", "properties": {}}
+        cleaned = {
+            key: value
+            for key, value in schema.items()
+            if key in {"type", "properties", "required", "description", "enum", "items", "default", "additionalProperties", "anyOf", "oneOf", "allOf"}
+        }
+        cleaned.setdefault("type", "object")
+        if cleaned.get("type") == "object":
+            cleaned.setdefault("properties", {})
+        return cleaned
+
+    def _validate_mcp_arguments(
+        self, name: str, entry: dict[str, Any], arguments: Any
+    ) -> dict[str, Any]:
+        if arguments is None:
+            arguments = {}
+        if isinstance(arguments, str):
+            text = arguments.strip()
+            if not text:
+                arguments = {}
+            else:
+                try:
+                    arguments = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise ToolValidationError(
+                        f"Arguments for {name} are not valid JSON: {exc.msg}."
+                    ) from exc
+        if not isinstance(arguments, dict):
+            raise ToolValidationError(f"Arguments for {name} must be an object.")
+        schema = self._mcp_schema(entry.get("schema"))
+        for key in schema.get("required") or []:
+            if key not in arguments:
+                raise ToolValidationError(
+                    f"Missing required argument {key!r} for {name}."
+                )
+        try:
+            size = len(json.dumps(arguments, ensure_ascii=False))
+        except (TypeError, ValueError) as exc:
+            raise ToolValidationError(f"Arguments for {name} are not serializable: {exc}") from exc
+        if size > MAX_TEXT_ARGUMENT:
+            raise ToolValidationError(
+                f"Arguments for {name} are too large ({size} characters; "
+                f"limit {MAX_TEXT_ARGUMENT})."
+            )
+        return arguments
+
+    def _call_mcp(self, entry: dict[str, Any], parsed: ParsedToolCall) -> ToolResult:
+        text = entry["source"].call_tool(
+            entry["raw"], parsed.arguments, entry["options"]
+        )
+        text = "" if text is None else str(text)
+        if self.output_limit > 0 and len(text) > self.output_limit:
+            text = text[: self.output_limit] + (
+                f"\n… [truncated at {self.output_limit} characters]"
+            )
+        return ToolResult(
+            True,
+            text,
+            bytes=len(text.encode("utf-8", "replace")),
+            metadata={"mcp": entry["source_id"], "tool": entry["raw"]},
+        )
 
     def tools(self) -> list[dict[str, Any]]:
         return self.specs()
@@ -668,13 +812,30 @@ class ToolExecutor:
     def validate(self, call: ToolCall | ParsedToolCall | dict[str, Any]) -> ParsedToolCall:
         if isinstance(call, ParsedToolCall):
             parsed = call
-        elif isinstance(call, ToolCall):
-            parsed = validate_tool_call(call)
-        elif isinstance(call, dict):
-            parsed = validate_tool_call(ToolCall.from_message(call))
         else:
-            raise ToolValidationError("Invalid tool call object.")
+            if isinstance(call, dict):
+                call = ToolCall.from_message(call)
+            if not isinstance(call, ToolCall):
+                raise ToolValidationError("Invalid tool call object.")
+            entry = self._mcp_tools().get(call.name)
+            if entry is not None:
+                parsed = ParsedToolCall(
+                    id=call.id,
+                    name=call.name,
+                    arguments=self._validate_mcp_arguments(
+                        call.name, entry, call.arguments
+                    ),
+                    raw_arguments=call.arguments,
+                    mutating_hint=not entry["read_only"],
+                )
+            else:
+                parsed = validate_tool_call(call)
         if self.read_only and parsed.name in READ_ONLY_DENIED:
+            raise ToolValidationError(
+                f"{parsed.name} is not available in read-only mode."
+            )
+        entry = self._mcp_tools().get(parsed.name)
+        if self.read_only and entry is not None and not entry["read_only"]:
             raise ToolValidationError(
                 f"{parsed.name} is not available in read-only mode."
             )
@@ -701,6 +862,16 @@ class ToolExecutor:
         else:
             parsed = call
             if self.read_only and parsed.name in READ_ONLY_DENIED:
+                text = f"{parsed.name} is not available in read-only mode."
+                self._emit(
+                    "tool_result",
+                    f"← denied · {parsed.name} · read-only pass",
+                    stream="tool",
+                    name=parsed.name,
+                )
+                return ToolResult(False, text, metadata={"error": text})
+            mcp_entry = self._mcp_tools().get(parsed.name)
+            if self.read_only and mcp_entry is not None and not mcp_entry["read_only"]:
                 text = f"{parsed.name} is not available in read-only mode."
                 self._emit(
                     "tool_result",
@@ -736,7 +907,8 @@ class ToolExecutor:
             "wait_task": self._wait_task,
             "cancel_task": self._cancel_task,
         }.get(parsed.name)
-        if handler is None:  # pragma: no cover - validate() prevents this
+        mcp_entry = self._mcp_tools().get(parsed.name)
+        if handler is None and mcp_entry is None:  # pragma: no cover - validate() prevents this
             return ToolResult(False, f"Unknown tool: {parsed.name}")
         show = self.detail != "quiet" or parsed.mutating
         if show:
@@ -747,7 +919,10 @@ class ToolExecutor:
             )
         started = time.monotonic()
         try:
-            result = handler(**parsed.arguments)
+            if mcp_entry is not None:
+                result = self._call_mcp(mcp_entry, parsed)
+            else:
+                result = handler(**parsed.arguments)
         except ToolCallError as exc:
             result = ToolResult(False, str(exc), metadata={"error": str(exc)})
         except sandbox.AccessError as exc:
@@ -808,9 +983,17 @@ class ToolExecutor:
         """Emit a loop-level tool line (denied, invalid, …)."""
         self._emit(kind, text, stream, **fields)
 
-    @staticmethod
-    def _call_summary(parsed: ParsedToolCall) -> str:
+    def _call_summary(self, parsed: ParsedToolCall) -> str:
         args = parsed.arguments
+        mcp_entry = self._mcp_tools().get(parsed.name)
+        if mcp_entry is not None:
+            try:
+                detail = json.dumps(args, ensure_ascii=False)
+            except (TypeError, ValueError):
+                detail = str(args)
+            return _short(
+                f"{mcp_entry['source_id']} · {mcp_entry['raw']} · {detail}", 160
+            )
         if parsed.name == "run_command":
             return _short(str(args.get("command") or ""), 160)
         if parsed.name == "read_file":
@@ -843,6 +1026,8 @@ class ToolExecutor:
             return f"error · {_short(detail, 140)}"
         parts: list[str] = []
         verb = cls._RESULT_VERBS.get(parsed.name)
+        if verb is None and parsed.name.startswith("mcp__"):
+            verb = "called"
         if verb:
             parts.append(verb)
         if meta.get("exit_code") is not None:

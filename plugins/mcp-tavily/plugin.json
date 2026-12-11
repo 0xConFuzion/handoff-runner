@@ -1,0 +1,10 @@
+{
+  "id": "mcp-tavily",
+  "name": "Tavily",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "Web search and extraction from Tavily, exposed to the local agent loop as MCP tools.",
+  "enabled_by_default": false
+}

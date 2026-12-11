@@ -1,0 +1,173 @@
+"""Tests for the MCP client and tool source (milestone 1a)."""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from handoff_runner.agent.mcp import McpError, McpToolSource
+
+FAKE_SERVER = str(Path(__file__).with_name("fake_mcp_server.py"))
+
+
+def _stdio_source(**config) -> McpToolSource:
+    return McpToolSource(id="fake-mcp", name="Fake MCP")
+
+
+def _options(**config) -> dict:
+    options = {"command": sys.executable, "args": FAKE_SERVER, "timeout": "10"}
+    options.update(config)
+    return options
+
+
+class TestStdioTransport:
+    def test_lists_and_calls_tools(self):
+        source = _stdio_source()
+        options = _options()
+        try:
+            tools = source.list_tools(options)
+            assert [tool["name"] for tool in tools] == ["echo", "write_note", "slow"]
+            text = source.call_tool("echo", {"text": "hello mcp"}, options)
+            assert text == "hello mcp"
+        finally:
+            source.close()
+
+    def test_error_result_is_reported_as_text(self):
+        source = _stdio_source()
+        try:
+            text = source.call_tool("nope", {}, _options())
+        finally:
+            source.close()
+        assert text.startswith("MCP tool error:")
+        assert "unknown tool nope" in text
+
+    def test_timeout_raises(self):
+        source = _stdio_source()
+        try:
+            with pytest.raises(McpError, match="timed out"):
+                source.call_tool("slow", {}, _options(timeout="1"))
+        finally:
+            source.close()
+
+    def test_ignored_initialize_times_out(self):
+        source = _stdio_source()
+        try:
+            with pytest.raises(McpError, match="timed out"):
+                source.list_tools(_options(timeout="1", env="FAKE_MCP_IGNORE_INIT=1"))
+        finally:
+            source.close()
+
+    def test_dead_server_raises(self):
+        source = _stdio_source()
+        try:
+            with pytest.raises(McpError, match="exited"):
+                source.list_tools(_options(env="FAKE_MCP_EXIT=1"))
+        finally:
+            source.close()
+
+    def test_missing_command_and_url_raises(self):
+        source = McpToolSource(id="empty", name="Empty")
+        with pytest.raises(McpError, match="no command or URL"):
+            source.list_tools({})
+
+    def test_close_releases_the_client(self):
+        source = _stdio_source()
+        source.list_tools(_options())
+        assert source._client is not None
+        source.close()
+        assert source._client is None
+
+
+class _Handler(BaseHTTPRequestHandler):
+    seen_headers: list[dict] = []
+
+    def log_message(self, *args):  # silence the test output
+        return
+
+    def do_POST(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length") or 0)
+        message = json.loads(self.rfile.read(length) or b"{}")
+        _Handler.seen_headers.append(dict(self.headers))
+        if "id" not in message:
+            self.send_response(202)
+            self.end_headers()
+            return
+        method = message.get("method")
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "http-fake", "version": "1.0"},
+            }
+        elif method == "tools/list":
+            result = {
+                "tools": [
+                    {
+                        "name": "lookup",
+                        "description": "Look something up.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                            "required": ["query"],
+                        },
+                        "annotations": {"readOnlyHint": True},
+                    }
+                ]
+            }
+        elif method == "tools/call":
+            params = message.get("params") or {}
+            result = {
+                "content": [
+                    {"type": "text", "text": f"result for {params.get('arguments', {}).get('query')}"}
+                ],
+                "isError": False,
+            }
+        else:
+            result = {}
+        body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture()
+def http_url():
+    _Handler.seen_headers = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/mcp"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+class TestHttpTransport:
+    def test_lists_and_calls_tools(self, http_url):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            tools = source.list_tools({"url": http_url})
+            assert [tool["name"] for tool in tools] == ["lookup"]
+            text = source.call_tool("lookup", {"query": "flask"}, {"url": http_url})
+            assert text == "result for flask"
+        finally:
+            source.close()
+
+    def test_api_key_is_sent_as_bearer(self, http_url):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            source.list_tools({"url": http_url, "api_key": "sekret-token"})
+        finally:
+            source.close()
+        assert any(
+            headers.get("Authorization") == "Bearer sekret-token"
+            for headers in _Handler.seen_headers
+        )

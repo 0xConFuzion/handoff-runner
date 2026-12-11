@@ -235,6 +235,10 @@ agent loop. The model can call these tools:
   The handoff folder is read-only.
 - `run_command` — a shell command in the working directory, using the same
   sandbox and per-file timeout as the queue.
+- MCP tools from enabled **tool source** plugins (for example Context7, Tavily,
+  GitHub, Playwright, Taskmanager), named `mcp__<server>__<tool>`. They go
+  through the same approval flow; tools a server marks read-only may also run in
+  planning passes. See [Plugins](plugins.md#tool-source-manifest).
 
 `tool_approval_mode` controls prompts:
 
@@ -346,12 +350,15 @@ sensors, and `/healthz`.
 
 ## Plugins
 
-The **Plugins** view lists providers and workflows:
+The **Plugins** view lists providers, workflows, model sources, services, and
+tool sources:
 
 - Built-in providers are locked on.
 - Bundled OpenCode and Plan-then-code can be enabled/disabled.
 - External plugins loaded from `plugins/` show status/config/errors.
 - Provider/workflow configuration is schema-driven.
+- Tool-source plugins (MCP servers: Context7, Tavily, GitHub, Playwright,
+  Taskmanager) are configured per server and feed the local agent tool loop.
 - **Reload plugins** rescans manifests; **Plugins folder** copies the folder path.
 
 Provider settings for built-in engines (including the bundled OpenCode panel)

@@ -1714,6 +1714,11 @@ class RunManager:
                 item["id"], text, stream
             ),
             task_supervisor=self,
+            tool_sources=(
+                self.registry.enabled_tool_sources(provider_options)
+                if self.registry is not None
+                else None
+            ),
         )
         if plan_model:
             ctx.log(f"Plan pass model: {plan_model}", "system")

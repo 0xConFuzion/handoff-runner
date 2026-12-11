@@ -151,6 +151,24 @@ opencode models
 - `tool call was truncated` means the response hit **Max tokens**; raise it or
   ask for a smaller step.
 
+## MCP tools are missing
+
+- Enable the tool source in **Settings → Plugins**; the plugins ship disabled
+  until you configure them.
+- Check the transport: a **Command** means a stdio server, otherwise the
+  **URL** is used. Context7 and Tavily can run either way; GitHub defaults to
+  its remote endpoint; Playwright and Taskmanager are stdio.
+- The runner log shows `MCP server “<id>” is unavailable: <reason>` when a
+  server cannot start or answer. Common causes: the command is not on `PATH` of
+  the app process, the URL is unreachable, or the server needs an API key.
+- Stdio servers only see a scrubbed environment. Put required variables in the
+  plugin's **Environment** field (`KEY=VALUE` per line).
+- Tools are namespaced `mcp__<plugin-id>__<tool>`; a name collision gets a
+  numeric suffix.
+- Write-capable MCP tools are hidden during plan passes and prompt for approval
+  like `write_file`/`run_command`. Tools the server annotates `readOnlyHint`
+  run without prompts in `auto_safe` mode.
+
 ## No approval prompt appears
 
 - The approval prompt applies to the Local API and Local llama.cpp engines.
