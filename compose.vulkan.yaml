@@ -23,8 +23,8 @@ services:
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
     group_add:
-      - video
-      - render
+      - 989
+      
     volumes:
       - /docker/handoff/data:/app/data
       - /docker/handoff/handoffs:/app/handoffs
