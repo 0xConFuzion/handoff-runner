@@ -17,6 +17,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
+from handoff_runner.permissions import clamp_archive_mode
+
 USER_AGENT = "HandoffRunner/1.4"
 CHUNK_SIZE = 1024 * 512
 
@@ -256,6 +258,11 @@ def safe_extract(
                 relative = _safe_member_name(member.name)
                 if member.isdir():
                     (target / relative).mkdir(parents=True, exist_ok=True)
+                    try:
+                        clamped_mode = clamp_archive_mode(member.mode or 0o755, is_dir=True)
+                        os.chmod(target / relative, clamped_mode)
+                    except OSError:
+                        pass
                     continue
                 if member.issym():
                     out = target / relative
@@ -308,7 +315,8 @@ def safe_extract(
                             break
                         handle.write(chunk)
                 try:
-                    os.chmod(out, member.mode or 0o644)
+                    clamped_mode = clamp_archive_mode(member.mode or 0o644, is_dir=False)
+                    os.chmod(out, clamped_mode)
                 except OSError:
                     pass
                 extracted.append(str(out))
@@ -334,7 +342,8 @@ def safe_extract(
                         handle.write(chunk)
                 try:
                     mode = (info.external_attr >> 16) & 0o777
-                    os.chmod(out, mode or 0o644)
+                    clamped_mode = clamp_archive_mode(mode or 0o644, is_dir=False)
+                    os.chmod(out, clamped_mode)
                 except OSError:
                     pass
                 extracted.append(str(out))

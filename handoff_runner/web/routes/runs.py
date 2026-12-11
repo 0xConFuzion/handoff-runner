@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -117,9 +119,13 @@ def api_run_retry():
             only_steps=only_steps or None,
         )
     except RunnerConflict as exc:
-        return helpers.error(str(exc), 409)
+        logging.error("Runner conflict: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("A run is in progress. Stop it before starting a new one.", 409)
     except RunnerError as exc:
-        return helpers.error(str(exc))
+        logging.error("Runner error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Could not start the run.")
     return jsonify(snapshot), 202
 
 

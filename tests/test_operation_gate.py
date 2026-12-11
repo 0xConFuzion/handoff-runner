@@ -154,7 +154,10 @@ def test_http_retry_is_rejected_while_restore_is_extracting(api_client, monkeypa
             "/api/run/retry", json={"run_id": run_id, "item_ids": [item_id]}
         )
         assert response.status_code == 409
-        assert response.get_json()["error"] == "A backup restore is in progress."
+        assert (
+            response.get_json()["error"]
+            == "A run is in progress. Stop it before starting a new one."
+        )
         assert app_module.manager.snapshot()["state"] == "idle"
     finally:
         release.set()
@@ -228,7 +231,7 @@ def test_restore_rejects_a_running_run(api_client, monkeypatch):
         assert restore_response.status_code == 409
         assert (
             restore_response.get_json()["error"]
-            == "Stop the active run before restoring a backup."
+            == "A run is in progress. Stop it before restoring."
         )
         # Nothing may have been extracted while the run was active.
         assert (work / "change.txt").read_text(encoding="utf-8") == "changed"
@@ -251,13 +254,12 @@ def test_restore_rejects_a_concurrent_restore(api_client, monkeypatch):
         app_module, "run-000026-20261206", Path(info["path"]).name, monkeypatch
     )
     try:
-        # The message must be the one the old route-local lock produced.
         response = client.post(
             "/api/backups/run-000026-20261206/restore",
             json={"snapshot": Path(info["path"]).name, "confirm": True},
         )
         assert response.status_code == 409
-        assert response.get_json()["error"] == "A restore is already in progress."
+        assert response.get_json()["error"] == "A run is in progress. Stop it before restoring."
     finally:
         release.set()
         worker.join(10)

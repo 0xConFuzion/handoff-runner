@@ -1,6 +1,8 @@
 """Plugin listing, reload, enable, config, and action routes."""
 from __future__ import annotations
 
+import logging
+import traceback
 from flask import Blueprint, jsonify, request
 
 from handoff_runner.web import deps, helpers
@@ -99,7 +101,9 @@ def api_plugin_config(plugin_id: str):
             try:
                 service.validate(deps.registry.config_for(plugin_id, prospective))
             except ValueError as exc:
-                return helpers.error(str(exc))
+                logging.error("Plugin validation error: %s", exc)
+                logging.error("Traceback: %s", traceback.format_exc())
+                return helpers.error("Invalid plugin configuration.")
     deps.store.set_settings(updates)
     return jsonify(
         {
@@ -127,5 +131,7 @@ def api_plugin_action(plugin_id: str):
         else:
             result = provider.action(action_id, helpers.raw_settings())
     except Exception as exc:  # noqa: BLE001
-        return helpers.error(str(exc))
+        logging.error("Plugin action error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Plugin action failed.")
     return jsonify({"result": result})

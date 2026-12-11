@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 
+from handoff_runner.permissions import clamp_archive_mode
+
 # Reproducible folders that are rarely worth backing up.
 SKIP_NAMES = {
     ".venv",
@@ -735,7 +737,8 @@ def _extract_zip(archive_path: Path, destination: Path) -> None:
                 mode = _zip_mode(info)
                 if info.is_dir() or stat.S_ISDIR(mode):
                     target.mkdir(parents=True, exist_ok=True)
-                    os.chmod(target, (mode & 0o7777) or 0o755)
+                    clamped_mode = clamp_archive_mode((mode & 0o7777) or 0o755, is_dir=True)
+                    os.chmod(target, clamped_mode)
                     continue
 
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -759,7 +762,8 @@ def _extract_zip(archive_path: Path, destination: Path) -> None:
                 with archive.open(info) as source, target.open("wb") as handle:
                     shutil.copyfileobj(source, handle)
                 if mode:
-                    os.chmod(target, mode & 0o7777)
+                    clamped_mode = clamp_archive_mode(mode & 0o7777, is_dir=False)
+                    os.chmod(target, clamped_mode)
     except BackupError:
         raise
     except (OSError, zipfile.BadZipFile) as exc:

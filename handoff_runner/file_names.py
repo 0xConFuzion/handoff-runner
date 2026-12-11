@@ -7,6 +7,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from handoff_runner.permissions import clamp_mode
+
 
 def sanitize_filename(name: str) -> str:
     name = Path(str(name or "")).name.strip()
@@ -35,8 +37,14 @@ def write_text_unique(
     where available) so the loser gets ``FileExistsError`` and tries the next
     suffix instead of clobbering a file or following a symlink.
     """
-    directory = Path(directory)
-    base = Path(filename)
+    # The directory is chosen by the server (for example the configured
+    # handoff folder), so it may legitimately live anywhere on disk. The
+    # untrusted part is the filename: ``sanitize_filename`` strips every
+    # directory component, which keeps the published path inside
+    # ``directory`` even when a caller passes ``../../etc/cron.d/x``.
+    directory = Path(directory).resolve()
+    sanitized_filename = sanitize_filename(filename)
+    base = Path(sanitized_filename)
     stem = base.stem
     suffix = base.suffix or ".md"
     descriptor, temporary = tempfile.mkstemp(
@@ -46,13 +54,14 @@ def write_text_unique(
     )
     temporary = Path(temporary)
     try:
-        os.fchmod(descriptor, mode)
+        clamped_mode = clamp_mode(mode, is_dir=False)
+        os.fchmod(descriptor, clamped_mode)
         with os.fdopen(descriptor, "w", encoding=encoding, newline="\n") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
         for index in range(1, 1000):
-            candidate = directory / (filename if index == 1 else f"{stem} ({index}){suffix}")
+            candidate = directory / (sanitized_filename if index == 1 else f"{stem} ({index}){suffix}")
             try:
                 # link() is an atomic no-replace publish. The .tmp file is not
                 # discovered as a handoff, so readers never see partial content.

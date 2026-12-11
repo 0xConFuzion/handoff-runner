@@ -1,6 +1,8 @@
 """Reading and saving application settings."""
 from __future__ import annotations
 
+import logging
+import traceback
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
@@ -31,7 +33,18 @@ def api_settings_get():
 
 @bp.get("/api/model-profiles")
 def api_model_profiles():
-    return jsonify(model_profiles.load())
+    try:
+        return jsonify(model_profiles.load())
+    except Exception as exc:  # noqa: BLE001
+        # Log the full exception for debugging
+        logging.error("Failed to load model profiles: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        # Return a generic error message to the client
+        return jsonify({
+            "error": "Could not load model profiles.",
+            "profiles": {},
+            "active": ""
+        }), 500
 
 
 def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Path | None:
@@ -130,14 +143,14 @@ def api_settings_save():
         try:
             updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))
         except OSError as exc:
-            return helpers.error(f"Could not use that handoff folder: {exc}")
+            return helpers.safe_error(exc, message="Could not use that handoff folder.")
         if Path(updated["handoff_dir"]) == Path(Path(updated["handoff_dir"]).anchor):
             return helpers.error("The filesystem root cannot be used as a handoff folder.")
     if "models_dir" in updated:
         try:
             updated["models_dir"] = str(helpers.resolve_dir(updated["models_dir"]))
         except OSError as exc:
-            return helpers.error(f"Could not use that models folder: {exc}")
+            return helpers.safe_error(exc, message="Could not use that models folder.")
         if Path(updated["models_dir"]) == Path(Path(updated["models_dir"]).anchor):
             return helpers.error("The filesystem root cannot be used as a models folder.")
     if "workdir" in updated:
@@ -160,7 +173,9 @@ def api_settings_save():
         try:
             resolved = _validate_helper_binary(key, updated[key], current)
         except binary_policy.UntrustedBinaryError as exc:
-            return helpers.error(str(exc))
+            logging.error("Untrusted binary error: %s", exc)
+            logging.error("Traceback: %s", traceback.format_exc())
+            return helpers.error("Could not validate helper binary.")
         if resolved is None:
             continue  # stays as typed; runtime fails with "not found"
         if key == "llama_binary" and not resolved.is_file():
@@ -177,7 +192,7 @@ def api_settings_save():
         try:
             tokens = _shlex.split(updated["llama_extra_args"])
         except ValueError as exc:
-            return helpers.error(f"Could not parse extra llama.cpp arguments: {exc}")
+            return helpers.safe_error(exc, message="Could not parse extra llama.cpp arguments.")
         blocked = validate_extra_args(tokens)
         if blocked:
             return helpers.error(
@@ -192,7 +207,7 @@ def api_settings_save():
         try:
             updated["api_base_url"] = openai_api.normalize_base_url(updated["api_base_url"])
         except openai_api.LlamaError as exc:
-            return helpers.error(str(exc))
+            return helpers.safe_error(exc, message="Could not normalize API base URL.")
 
     retention_mode = updated.get(
         "backup_retention_mode", current.get("backup_retention_mode") or "keep_all"

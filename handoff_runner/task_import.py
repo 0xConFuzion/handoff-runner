@@ -332,6 +332,19 @@ class _RemoteResponse:
     name: str
 
 
+def _redirect_location(value: str) -> str:
+    """Return a validated redirect ``Location`` header value.
+
+    ``http.client`` decodes headers into ``str``, but a malformed upstream
+    response can still smuggle CR/LF into the value. Reject it before the URL
+    is joined and re-requested.
+    """
+    location = str(value or "")
+    if "\r" in location or "\n" in location:
+        raise TaskImportUpstream("Redirect URL contains invalid characters.")
+    return location
+
+
 def _request_once(
     url: str,
     *,
@@ -367,7 +380,8 @@ def _request_once(
         response = connection.getresponse()
         status = response.status
         if status in {301, 302, 303, 307, 308}:
-            return _RemoteResponse(status, response.getheader("Location") or "", "", "")
+            location = _redirect_location(response.getheader("Location") or "")
+            return _RemoteResponse(status, location, "", "")
         if status != 200:
             raise TaskImportUpstream(f"Remote server returned HTTP {status}.")
         content_type = response.headers.get_content_type().lower()
@@ -437,7 +451,14 @@ def fetch_url(url: str, *, allow_private: bool = False) -> Source:
                 )
             if redirects >= MAX_REDIRECTS:
                 raise TaskImportError("The URL redirected too many times.")
-            current = urljoin(current, result.location)
+            # Resolve relative redirects first; the SSRF policy needs an
+            # absolute URL before it can inspect scheme, host, and address.
+            next_url = urljoin(current, result.location)
+            try:
+                _parse_remote_url(next_url, allow_private=allow_private, deadline=deadline)
+            except TaskImportError:
+                raise TaskImportUpstream("Redirect URL is not allowed.") from None
+            current = next_url
             continue
         text = result.text
         name = result.name

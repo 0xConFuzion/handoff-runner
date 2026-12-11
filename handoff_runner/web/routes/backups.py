@@ -1,6 +1,8 @@
 """Backup inventory, deletion, restore, and retention routes."""
 from __future__ import annotations
 
+import logging
+import traceback
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
@@ -148,7 +150,9 @@ def api_backups_delete(run: str):
             }
         )
     except backup.BackupError as exc:
-        return helpers.error(str(exc))
+        logging.error("Backup error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Could not create backup.")
 
 
 @bp.post("/api/backups/prune")
@@ -158,7 +162,9 @@ def api_backups_prune():
             _root(), helpers.raw_settings(), protect=_active_protect()
         )
     except backup.BackupError as exc:
-        return helpers.error(str(exc))
+        logging.error("Backup error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Could not prune backups.")
     return jsonify({"prune": report, "backups": _payload()})
 
 
@@ -197,9 +203,13 @@ def api_backups_restore(run: str):
                 snapshot["path"], workdir, backups_dir=_root()
             )
     except RunnerConflict as exc:
-        return helpers.error(str(exc), 409)
+        logging.error("Runner conflict: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("A run is in progress. Stop it before restoring.", 409)
     except backup.BackupError as exc:
-        return helpers.error(str(exc))
+        logging.error("Backup error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Could not restore backup.")
 
     return jsonify(
         {

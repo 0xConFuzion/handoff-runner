@@ -1,0 +1,95 @@
+"""Test that API endpoints don't leak exception details."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture()
+def api_client(tmp_path, monkeypatch):
+    monkeypatch.setattr("handoff_runner.config.DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr("handoff_runner.config.DB_PATH", tmp_path / "data" / "app.db")
+    monkeypatch.setattr("handoff_runner.config.HANDOFFS_DIR", tmp_path / "handoffs")
+    monkeypatch.setattr("handoff_runner.config.MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr("handoff_runner.config.BACKUPS_DIR", tmp_path / "data" / "backups")
+    monkeypatch.setattr("handoff_runner.config.TOOLS_DIR", tmp_path / "data" / "tools")
+
+    sys.modules.pop("app", None)
+    import app as app_module
+
+    app_module.store.set_settings(
+        {
+            "handoff_dir": str(tmp_path / "handoffs"),
+            "workdir": str(tmp_path),
+            "engine": "preview",
+        }
+    )
+    from tests.auth_util import authenticate
+
+    with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
+        yield test_client, app_module, tmp_path
+    sys.modules.pop("app", None)
+
+
+def test_model_source_api_does_not_leak_exception_details(api_client):
+    """Test that model source APIs return generic error messages."""
+    client, _app_module, tmp_path = api_client
+    
+    # Test with invalid parameters to trigger an exception
+    response = client.post("/api/model-sources/huggingface/download", json={
+        "repo_id": "invalid",
+        "filename": "invalid"
+    })
+    
+    # Should return an error but with generic message
+    assert response.status_code in [400, 500]
+    payload = response.get_json()
+    error_message = str(payload.get("error", ""))
+    
+    # Should not contain exception details
+    assert "Traceback" not in error_message
+    assert "File" not in error_message
+    assert "line" not in error_message.lower()
+
+
+def test_plugin_api_does_not_leak_exception_details(api_client):
+    """Test that plugin APIs return generic error messages."""
+    client, _app_module, tmp_path = api_client
+    
+    # Test plugin configuration validation error handling
+    response = client.post("/api/plugins/config", json={
+        "plugin_id": "nonexistent",
+        "config": {"invalid": "config"}
+    })
+    
+    # Should return an error but with generic message
+    assert response.status_code in [400, 404, 500]
+    payload = response.get_json()
+    error_message = str(payload.get("error", ""))
+    
+    # Should not contain exception details
+    assert "Traceback" not in error_message
+    assert "File" not in error_message
+    assert "line" not in error_message.lower()
+
+
+def test_run_api_does_not_leak_exception_details(api_client):
+    """Test that run APIs return generic error messages."""
+    client, _app_module, tmp_path = api_client
+    
+    # Test run start error handling (empty queue)
+    response = client.post("/api/run/start", json={"filenames": []})
+    
+    # Should return an error but with generic message
+    assert response.status_code in [400, 500]
+    payload = response.get_json()
+    error_message = str(payload.get("error", ""))
+    
+    # Should not contain exception details
+    assert "Traceback" not in error_message
+    assert "File" not in error_message
+    assert "line" not in error_message.lower()

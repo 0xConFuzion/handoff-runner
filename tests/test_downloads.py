@@ -476,3 +476,125 @@ class TestExtractionCancellation:
         # The in-flight member is partial; members after it never start.
         assert 0 < big_path.stat().st_size < len(big)
         assert not (out / "after.txt").exists()
+
+    def test_mode_clamping_for_archive_members(self, tmp_path):
+        """Archive members with unsafe modes (0o7777) must be clamped to safe values."""
+        # Create a tar archive with a file and directory that have unsafe modes
+        tar_path = tmp_path / "unsafe.tar.gz"
+        with tarfile.open(tar_path, "w:gz") as tar:
+            # Add a file with mode 0o7777 (unsafe)
+            file_data = b"test content"
+            info = tarfile.TarInfo(name="unsafe_file.txt")
+            info.size = len(file_data)
+            info.mode = 0o7777  # Unsafe mode with all bits set
+            tar.addfile(info, io.BytesIO(file_data))
+
+            # Add a directory with mode 0o7777 (unsafe)
+            dir_info = tarfile.TarInfo(name="unsafe_dir/")
+            dir_info.type = tarfile.DIRTYPE
+            dir_info.mode = 0o7777  # Unsafe mode with all bits set
+            tar.addfile(dir_info)
+
+            # Add a file inside the directory
+            nested_info = tarfile.TarInfo(name="unsafe_dir/nested.txt")
+            nested_info.size = len(file_data)
+            nested_info.mode = 0o7777  # Unsafe mode with all bits set
+            tar.addfile(nested_info, io.BytesIO(file_data))
+
+        out = tmp_path / "extracted"
+        safe_extract(tar_path, out)
+
+        # Check that the file mode is clamped to 0o644 (no execute bits)
+        # Since 0o7777 includes executable bits, the clamped mode should be 0o755
+        file_stat = (out / "unsafe_file.txt").stat()
+        file_mode = stat.S_IMODE(file_stat.st_mode)
+        assert file_mode == 0o755, f"File mode should be 0o755 (preserving executable bits from 0o7777), got {oct(file_mode)}"
+
+        # Check that the directory mode is clamped to 0o755
+        dir_stat = out.stat()
+        dir_mode = stat.S_IMODE(dir_stat.st_mode)
+        assert dir_mode == 0o755, f"Directory mode should be 0o755, got {oct(dir_mode)}"
+
+        # Check that the nested file mode is also clamped
+        nested_stat = (out / "unsafe_dir" / "nested.txt").stat()
+        nested_mode = stat.S_IMODE(nested_stat.st_mode)
+        assert nested_mode == 0o755, f"Nested file mode should be 0o755 (preserving executable bits from 0o7777), got {oct(nested_mode)}"
+
+    def test_mode_clamping_for_non_executable_files(self, tmp_path):
+        """Files with non-executable modes should be clamped to 0o644."""
+        # Create a tar archive with a file that has non-executable mode
+        tar_path = tmp_path / "safe.tar.gz"
+        with tarfile.open(tar_path, "w:gz") as tar:
+            # Add a file with mode 0o666 (no execute bits)
+            file_data = b"test content"
+            info = tarfile.TarInfo(name="safe_file.txt")
+            info.size = len(file_data)
+            info.mode = 0o666  # Non-executable mode
+            tar.addfile(info, io.BytesIO(file_data))
+
+        out = tmp_path / "extracted"
+        safe_extract(tar_path, out)
+
+        # Check that the file mode is clamped to 0o644 (no execute bits)
+        file_stat = (out / "safe_file.txt").stat()
+        file_mode = stat.S_IMODE(file_stat.st_mode)
+        assert file_mode == 0o644, f"File mode should be 0o644, got {oct(file_mode)}"
+
+    def test_mode_clamping_for_non_executable_zip_files(self, tmp_path):
+        """Zip files with non-executable modes should be clamped to 0o644."""
+        # Create a zip archive with a file that has non-executable mode
+        zip_path = tmp_path / "safe.zip"
+        with zipfile.ZipFile(zip_path, "w") as zipf:
+            # Add a file with mode 0o666 (no execute bits)
+            file_data = b"test content"
+            info = zipfile.ZipInfo("safe_file.txt")
+            info.external_attr = (0o666 & 0xFFFF) << 16  # Set non-executable mode
+            zipf.writestr(info, file_data)
+
+        out = tmp_path / "extracted"
+        safe_extract(zip_path, out)
+
+        # Check that the file mode is clamped to 0o644 (no execute bits)
+        file_stat = (out / "safe_file.txt").stat()
+        file_mode = stat.S_IMODE(file_stat.st_mode)
+        assert file_mode == 0o644, f"File mode should be 0o644, got {oct(file_mode)}"
+
+    def test_mode_clamping_for_zip_archive_members(self, tmp_path):
+        """Zip archive members with unsafe modes must be clamped to safe values."""
+        # Create a zip archive with files that have unsafe modes
+        zip_path = tmp_path / "unsafe.zip"
+        with zipfile.ZipFile(zip_path, "w") as zipf:
+            # Add a file with mode 0o7777 (unsafe)
+            file_data = b"test content"
+            info = zipfile.ZipInfo("unsafe_file.txt")
+            info.external_attr = (0o7777 & 0xFFFF) << 16  # Set unsafe mode
+            zipf.writestr(info, file_data)
+
+            # Add a directory with mode 0o7777 (unsafe)
+            dir_info = zipfile.ZipInfo("unsafe_dir/")
+            dir_info.external_attr = (0o7777 & 0xFFFF) << 16  # Set unsafe mode
+            zipf.writestr(dir_info, b"")
+
+            # Add a file inside the directory
+            nested_info = zipfile.ZipInfo("unsafe_dir/nested.txt")
+            nested_info.external_attr = (0o7777 & 0xFFFF) << 16  # Set unsafe mode
+            zipf.writestr(nested_info, file_data)
+
+        out = tmp_path / "extracted"
+        safe_extract(zip_path, out)
+
+        # Check that the file mode is clamped to 0o644
+        # Since 0o7777 includes executable bits, the clamped mode should be 0o755
+        file_stat = (out / "unsafe_file.txt").stat()
+        file_mode = stat.S_IMODE(file_stat.st_mode)
+        assert file_mode == 0o755, f"File mode should be 0o755 (preserving executable bits from 0o7777), got {oct(file_mode)}"
+
+        # Check that the directory mode is clamped to 0o755
+        dir_stat = out.stat()
+        dir_mode = stat.S_IMODE(dir_stat.st_mode)
+        assert dir_mode == 0o755, f"Directory mode should be 0o755, got {oct(dir_mode)}"
+
+        # Check that the nested file mode is also clamped
+        nested_stat = (out / "unsafe_dir" / "nested.txt").stat()
+        nested_mode = stat.S_IMODE(nested_stat.st_mode)
+        assert nested_mode == 0o755, f"Nested file mode should be 0o755 (preserving executable bits from 0o7777), got {oct(nested_mode)}"

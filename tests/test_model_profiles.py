@@ -216,3 +216,31 @@ def test_profiles_are_not_committed_but_the_example_is():
 
     assert "data/model-profiles.json" in ignore
     assert (root / "docs" / "model-profiles.example.json").is_file()
+
+
+def test_model_profiles_api_does_not_leak_exception_details(api_client):
+    """Test that the model profiles API returns generic error messages."""
+    client, _app_module, tmp_path = api_client
+    # Create an invalid model profiles file to trigger an error
+    target = tmp_path / "data" / "model-profiles.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{invalid json", encoding="utf-8")
+
+    response = client.get("/api/model-profiles")
+
+    # Should return 200 with errors in the payload (not 500)
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    # Should contain error message about invalid JSON
+    assert "errors" in payload
+    assert len(payload["errors"]) > 0
+    assert "invalid JSON" in payload["errors"][0]
+
+    # Should not contain traceback or sensitive details
+    error_messages = " ".join(payload["errors"])
+    assert "Traceback" not in error_messages
+    # JSON parsing errors legitimately contain "line" as part of the error message
+    # but should not contain filesystem paths or other sensitive information
+    assert "/" not in error_messages  # No filesystem paths
+    assert "File" not in error_messages

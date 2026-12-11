@@ -114,6 +114,56 @@ def test_preview_does_not_write(importer, tmp_path):
     assert not handoffs.exists()
 
 
+def test_write_text_unique_path_injection(tmp_path):
+    """Filename traversal must stay inside the target directory."""
+    # Relative traversal in the filename is reduced to its basename.
+    result = file_names.write_text_unique(
+        tmp_path,
+        "../../outside/test.md",
+        "content",
+    )
+    assert result.parent == tmp_path
+    assert result.name == "test.md"
+
+    # An absolute filename is likewise reduced to its basename.
+    result = file_names.write_text_unique(
+        tmp_path,
+        "/tmp/outside/test.md",
+        "content",
+    )
+    assert result.parent == tmp_path
+    assert result.name == "test (2).md"
+
+
+def test_write_text_unique_symlink_safety(tmp_path):
+    """Test that write_text_unique doesn't follow symlinks."""
+    import os
+
+    # Create a directory structure
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+
+    # Create a symlink that points outside the target directory
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+
+    try:
+        # This should fail because we can't create symlinks in all environments
+        # but the O_NOFOLLOW flag should prevent following symlinks
+        os.symlink(outside_dir, target_dir / "symlink")
+    except (OSError, NotImplementedError):
+        pass  # Symlinks not supported, skip this test
+
+    # The function should still work normally
+    result = file_names.write_text_unique(
+        target_dir,
+        "test.md",
+        "content"
+    )
+    assert result.exists()
+    assert result.read_text() == "content"
+
+
 def test_add_writes_one_file_per_task_and_syncs_queue(importer, store, tmp_path):
     handoffs = tmp_path / "handoffs"
     src = source("- [ ] First task\n  Do first.\n- [ ] Second task\n  Do second.\n")

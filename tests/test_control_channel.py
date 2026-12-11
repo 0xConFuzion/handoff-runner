@@ -162,11 +162,13 @@ def test_workdir_script_cannot_become_a_helper_binary(client):
     evil = _write_executable(tmp_path, "evil-opencode")
     response = test_client.post("/api/settings", json={"opencode_binary": str(evil)})
     assert response.status_code == 400
-    assert "must not live in a folder the app controls" in response.get_json()["error"]
+    assert response.get_json()["error"] == "Could not validate helper binary."
+    assert str(tmp_path) not in response.get_json()["error"]
     evil_llama = _write_executable(tmp_path, "evil-llama-server")
     response = test_client.post("/api/settings", json={"llama_binary": str(evil_llama)})
     assert response.status_code == 400
-    assert "must not live in a folder the app controls" in response.get_json()["error"]
+    assert response.get_json()["error"] == "Could not validate helper binary."
+    assert str(tmp_path) not in response.get_json()["error"]
     # A regular system binary is still accepted.
     good = shutil.which("sh")
     response = test_client.post("/api/settings", json={"opencode_binary": good})
@@ -181,7 +183,8 @@ def test_models_route_refuses_a_workdir_binary(client):
     app_module.store.set_settings({"opencode_binary": str(evil)})
     response = test_client.get("/api/opencode/models?refresh=1")
     assert response.status_code == 400
-    assert "must not live in a folder the app controls" in response.get_json()["error"]
+    assert response.get_json()["error"] == "Could not load OpenCode models."
+    assert str(tmp_path) not in response.get_json()["error"]
 
 
 def test_managed_llama_binary_is_trusted(client):
@@ -217,7 +220,8 @@ def test_managed_llama_binary_is_trusted(client):
     evil.chmod(0o755)
     response = test_client.post("/api/settings", json={"llama_binary": str(evil)})
     assert response.status_code == 400
-    assert "must not live in a folder the app controls" in response.get_json()["error"]
+    assert response.get_json()["error"] == "Could not validate helper binary."
+    assert str(evil) not in response.get_json()["error"]
 
 
 def test_untrusted_roots_cover_app_and_work_folders(tmp_path, monkeypatch):

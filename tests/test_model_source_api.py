@@ -185,7 +185,7 @@ def test_download_rejects_plan_with_invalid_filename(client, monkeypatch):
     )
 
     assert response.status_code == 400
-    assert "invalid filename" in response.get_json()["error"]
+    assert response.get_json()["error"] == "Could not start model download."
 
 
 def test_status_and_cancel_work_while_disabled(client):

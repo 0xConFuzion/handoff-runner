@@ -17,12 +17,17 @@ from handoff_runner.engines.llamacpp import LlamaCancelled, LlamaError
 
 
 def normalize_base_url(value: str) -> str:
-    base = str(value or "").strip().rstrip("/")
+    original = str(value or "")
+    if len(original) > 2048:
+        raise LlamaError("The local API URL is too long.")
+    base = original.strip().rstrip("/")
     if not base:
         raise LlamaError("Set the local API base URL first.")
     parsed = urlparse(base)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise LlamaError("The local API URL must start with http:// or https://.")
+    if parsed.username or parsed.password:
+        raise LlamaError("URLs with embedded credentials are not supported.")
     if base.endswith("/v1/chat/completions"):
         base = base[: -len("/chat/completions")]
     if not base.endswith("/v1"):

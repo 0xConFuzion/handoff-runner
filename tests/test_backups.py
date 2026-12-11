@@ -540,3 +540,83 @@ def test_restore_api_requires_confirmation_and_saved_workdir(api_client):
     assert Path(data["pre_restore"]["path"]).is_file()
     assert Path(data["pre_restore"]["path"]).parent.name.startswith("restore-")
     assert (work / "change.txt").read_text(encoding="utf-8") == "original"
+
+
+def test_restore_backup_clamps_file_modes(tmp_path):
+    """Restored files with unsafe modes must be clamped to safe values."""
+    # Create a backup with files that have unsafe modes
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+
+    # Create files with unsafe modes
+    (workdir / "unsafe_file.txt").write_text("test content")
+    os.chmod(workdir / "unsafe_file.txt", 0o7777)
+
+    (workdir / "unsafe_dir").mkdir()
+    (workdir / "unsafe_dir" / "nested.txt").write_text("nested content")
+    os.chmod(workdir / "unsafe_dir", 0o7777)
+    os.chmod(workdir / "unsafe_dir" / "nested.txt", 0o7777)
+
+    # Create backup
+    backups_dir = tmp_path / "backups"
+    info = create_backup(workdir, backups_dir)
+    archive_path = Path(info["path"])
+
+    # Restore to a new location
+    restore_dir = tmp_path / "restored"
+    restore_backup(archive_path, restore_dir)
+
+    # Check that file modes are clamped to 0o644 (but preserve executable bits)
+    file_stat = (restore_dir / "unsafe_file.txt").stat()
+    file_mode = stat.S_IMODE(file_stat.st_mode)
+    assert file_mode == 0o755, f"File mode should be 0o755 (preserving executable bits from 0o7777), got {oct(file_mode)}"
+
+    # Check that directory modes are clamped to 0o755
+    dir_stat = restore_dir.stat()
+    dir_mode = stat.S_IMODE(dir_stat.st_mode)
+    assert dir_mode == 0o755, f"Directory mode should be 0o755, got {oct(dir_mode)}"
+
+    # Check that nested file modes are also clamped
+    nested_stat = (restore_dir / "unsafe_dir" / "nested.txt").stat()
+    nested_mode = stat.S_IMODE(nested_stat.st_mode)
+    assert nested_mode == 0o755, f"Nested file mode should be 0o755 (preserving executable bits from 0o7777), got {oct(nested_mode)}"
+
+
+def test_restore_backup_clamps_non_executable_file_modes(tmp_path):
+    """Restored files with non-executable unsafe modes must be clamped to 0o644."""
+    # Create a backup with files that have non-executable unsafe modes
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+
+    # Create files with non-executable unsafe modes (group/world write)
+    (workdir / "unsafe_file.txt").write_text("test content")
+    os.chmod(workdir / "unsafe_file.txt", 0o666)  # Non-executable but with group/world write
+
+    (workdir / "unsafe_dir").mkdir()
+    (workdir / "unsafe_dir" / "nested.txt").write_text("nested content")
+    os.chmod(workdir / "unsafe_dir", 0o777)  # Directory with unsafe mode
+    os.chmod(workdir / "unsafe_dir" / "nested.txt", 0o666)  # Non-executable with group/world write
+
+    # Create backup
+    backups_dir = tmp_path / "backups"
+    info = create_backup(workdir, backups_dir)
+    archive_path = Path(info["path"])
+
+    # Restore to a new location
+    restore_dir = tmp_path / "restored"
+    restore_backup(archive_path, restore_dir)
+
+    # Check that file modes are clamped to 0o644 (no execute bits, no group/world write)
+    file_stat = (restore_dir / "unsafe_file.txt").stat()
+    file_mode = stat.S_IMODE(file_stat.st_mode)
+    assert file_mode == 0o644, f"File mode should be 0o644, got {oct(file_mode)}"
+
+    # Check that directory modes are clamped to 0o755
+    dir_stat = restore_dir.stat()
+    dir_mode = stat.S_IMODE(dir_stat.st_mode)
+    assert dir_mode == 0o755, f"Directory mode should be 0o755, got {oct(dir_mode)}"
+
+    # Check that nested file modes are also clamped to 0o644
+    nested_stat = (restore_dir / "unsafe_dir" / "nested.txt").stat()
+    nested_mode = stat.S_IMODE(nested_stat.st_mode)
+    assert nested_mode == 0o644, f"Nested file mode should be 0o644, got {oct(nested_mode)}"

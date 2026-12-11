@@ -6,6 +6,8 @@ or unhealthy instead of taking the app down.
 """
 from __future__ import annotations
 
+import logging
+import traceback
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import config
@@ -107,7 +109,9 @@ def api_model_source_download(source_id: str):
             source, repo_id, filename, models_dir, _source_config(source_id)
         )
     except ModelSourceError as exc:
-        return helpers.error(str(exc))
+        logging.error("Model source error: %s", exc)
+        logging.error("Traceback: %s", traceback.format_exc())
+        return helpers.error("Could not start model download.")
     return jsonify(status), 202
 
 

@@ -1,6 +1,8 @@
 """Helpers shared by the Flask route modules."""
 from __future__ import annotations
 
+import logging
+import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -227,6 +229,13 @@ def state_payload() -> dict[str, Any]:
 
 def error(message: str, status: int = 400):
     return jsonify({"error": message}), status
+
+
+def safe_error(exc: Exception, status: int = 500, message: str = "An error occurred."):
+    """Return a generic error message to the client while logging the full exception."""
+    logging.error("Exception: %s", exc)
+    logging.error("Traceback: %s", traceback.format_exc())
+    return error(message, status)
 
 
 def run_conflict():
