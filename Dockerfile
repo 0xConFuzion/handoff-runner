@@ -31,7 +31,7 @@ WORKDIR /app
 # Runtime dependencies only: pytest and playwright stay out of the image.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" \
+    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
     && rm -rf /opt/venv/lib/python*/site-packages/pip* /opt/venv/bin/pip*
 
 COPY . .
