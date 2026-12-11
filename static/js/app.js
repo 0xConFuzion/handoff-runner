@@ -50,7 +50,7 @@ put shared context under a heading above the list. Return only the markdown.
 
 const S = {
   files: [],
-  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null },
+  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null, tasks: [] },
   pendingReview: null,
   settings: {},
   modelProfiles: {},
@@ -1257,11 +1257,18 @@ function renderRunner() {
     const completedItems = run.completed_items ?? 0;
     const totalItems = run.total_items ?? 0;
     const hasSteps = run.total_steps != null && run.total_steps !== run.total_items;
+    const waitingTasks = (S.runner.tasks || []).filter(
+      (task) => task.status === 'running' || task.status === 'waiting'
+    );
+    const waitingItem = run.items && run.items.some((entry) => entry.status === 'waiting_on_tasks');
     $('#runSubtitle').textContent = running
-      ? (hasSteps
-        ? 'Working through ' + completedSteps + ' of ' + totalSteps + ' steps · ' +
-          completedItems + ' of ' + totalItems + ' files.'
-        : 'Working through ' + completedItems + ' of ' + totalItems + ' handoffs.')
+      ? (waitingItem && waitingTasks.length
+        ? 'Agent finished · waiting for ' + waitingTasks.length +
+          ' background task' + (waitingTasks.length === 1 ? '' : 's') + '.'
+        : (hasSteps
+          ? 'Working through ' + completedSteps + ' of ' + totalSteps + ' steps · ' +
+            completedItems + ' of ' + totalItems + ' files.'
+          : 'Working through ' + completedItems + ' of ' + totalItems + ' handoffs.'))
       : (run.status === 'success' ? 'Everything finished cleanly.'
         : run.status === 'cancelled' ? 'Stopped before the queue finished.'
         : run.status === 'failed' ? 'One or more handoffs failed. Open history for the full output.'
@@ -1305,6 +1312,7 @@ function renderRunner() {
   }
 
   renderRunItems(run);
+  renderRunTasks();
   renderApproval();
   renderLlama();
   renderHero();
@@ -1425,8 +1433,9 @@ function runItemRow(item, { sub = false, total = 0 } = {}) {
   row.className = 'run-item' + (sub ? ' is-substep' : '') + ' is-' + item.status;
   row.dataset.itemId = item.id;
   let marker;
-  if (item.status === 'running') marker = '<span class="mini-spinner"></span>';
-  else if (item.status === 'success') marker = '<span class="status-dot is-running"></span>';
+  if (item.status === 'running' || item.status === 'waiting_on_tasks') {
+    marker = '<span class="mini-spinner"></span>';
+  } else if (item.status === 'success') marker = '<span class="status-dot is-running"></span>';
   else if (item.status === 'failed') marker = '<span class="status-dot is-error"></span>';
   else marker = '<span class="status-dot"></span>';
   let timing = '';
@@ -1501,6 +1510,131 @@ function renderRunItems(run) {
     });
   }
 }
+
+function taskElapsed(task) {
+  const start = task.started_at || task.created_at;
+  if (!start) return '';
+  const end = task.finished_at ? new Date(task.finished_at) : new Date();
+  return formatDuration(end - new Date(start));
+}
+
+function taskRow(task) {
+  const row = document.createElement('div');
+  row.className = 'run-task is-' + task.status;
+  row.dataset.taskId = task.id;
+  let marker = '<span class="status-dot"></span>';
+  if (task.status === 'running' || task.status === 'waiting') {
+    marker = '<span class="mini-spinner"></span>';
+  } else if (task.status === 'success') {
+    marker = '<span class="status-dot is-running"></span>';
+  } else if (task.status === 'failed' || task.status === 'interrupted') {
+    marker = '<span class="status-dot is-error"></span>';
+  }
+  const title = document.createElement('span');
+  title.className = 'run-task-name';
+  title.textContent = task.title || task.id;
+  title.title = task.title || task.id;
+  const state = document.createElement('span');
+  state.className = 'run-task-state';
+  state.textContent = task.status + (taskElapsed(task) ? ' · ' + taskElapsed(task) : '');
+  const actions = document.createElement('span');
+  actions.className = 'run-task-actions';
+  const view = document.createElement('button');
+  view.type = 'button';
+  view.className = 'term-tool';
+  view.textContent = 'Output';
+  view.addEventListener('click', () => viewTaskOutput(task.id));
+  actions.append(view);
+  if (task.status === 'running' || task.status === 'waiting') {
+    const stop = document.createElement('button');
+    stop.type = 'button';
+    stop.className = 'term-tool is-danger';
+    stop.textContent = 'Stop';
+    stop.addEventListener('click', () => stopTask(task.id));
+    actions.append(stop);
+  }
+  row.append(marker, title, state, actions);
+  return row;
+}
+
+function renderRunTasks() {
+  const wrap = $('#runTasksWrap');
+  const container = $('#runTasks');
+  if (!wrap || !container) return;
+  const tasks = S.runner.tasks || [];
+  if (!tasks.length) {
+    wrap.hidden = true;
+    container.innerHTML = '';
+    return;
+  }
+  wrap.hidden = false;
+  const active = tasks.filter(
+    (task) => task.status === 'running' || task.status === 'waiting'
+  ).length;
+  $('#runTasksCount').textContent = active
+    ? '(' + active + ' active)'
+    : '(' + tasks.length + ')';
+  container.innerHTML = '';
+  tasks.forEach((task) => container.append(taskRow(task)));
+}
+
+function upsertTask(task) {
+  if (!task || !task.id) return;
+  if (!Array.isArray(S.runner.tasks)) S.runner.tasks = [];
+  const index = S.runner.tasks.findIndex((entry) => entry.id === task.id);
+  if (index >= 0) S.runner.tasks[index] = { ...S.runner.tasks[index], ...task };
+  else S.runner.tasks.push(task);
+  renderRunner();
+}
+
+function notifyTaskFinished(run, task) {
+  if (!task) return;
+  const label = task.title || task.id;
+  if (task.status === 'success') {
+    toast('Background task finished · ' + label, 'success');
+  } else if (task.status === 'failed' || task.status === 'interrupted') {
+    toast('Background task failed · ' + label, 'error');
+  }
+  announce('Background task ' + label + ' ' + task.status + '.');
+}
+
+async function viewTaskOutput(taskId, { append = false } = {}) {
+  const run = S.runner.run;
+  if (!run) return;
+  try {
+    const data = await api(
+      '/api/runs/' + run.id + '/tasks/' + encodeURIComponent(taskId) +
+      '/output?limit=200000'
+    );
+    const panel = $('#taskOutput');
+    const pre = $('#taskOutputText');
+    if (!panel || !pre) return;
+    panel.hidden = false;
+    panel.dataset.taskId = taskId;
+    const task = (S.runner.tasks || []).find((entry) => entry.id === taskId);
+    $('#taskOutputTitle').textContent = task ? (task.title || taskId) : ('Task ' + taskId);
+    if (append) pre.textContent += data.text || '';
+    else pre.textContent = data.text || '(no output yet)';
+    pre.scrollTop = pre.scrollHeight;
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function stopTask(taskId) {
+  const run = S.runner.run;
+  if (!run) return;
+  try {
+    await api(
+      '/api/runs/' + run.id + '/tasks/' + encodeURIComponent(taskId) + '/stop',
+      { method: 'POST', body: {} }
+    );
+    toast('Stopping background task…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 
 function updateElapsed() {
   const run = S.runner.run;
@@ -2120,6 +2254,7 @@ function connectEvents() {
       run: data.run,
       current_item_id: data.current_item_id,
       pending_approval: null,
+      tasks: data.tasks || S.runner.tasks || [],
     };
     setPendingApproval(data.pending_approval || null, previousId);
     if (data.state === 'idle') clearPartialLines();
@@ -2160,6 +2295,36 @@ function connectEvents() {
     S.runner.current_item_id = data.current_item_id;
     renderRunner();
     renderHero();
+  });
+
+  source.addEventListener('task_spawned', (event) => {
+    upsertTask(JSON.parse(event.data));
+  });
+
+  source.addEventListener('task_status', (event) => {
+    upsertTask(JSON.parse(event.data));
+  });
+
+  source.addEventListener('task_exit', (event) => {
+    upsertTask(JSON.parse(event.data));
+    const run = S.runner.run;
+    if (run) notifyTaskFinished(run, JSON.parse(event.data));
+  });
+
+  source.addEventListener('task_output', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    const task = (S.runner.tasks || []).find((entry) => entry.id === data.id);
+    if (task) task.last_activity = data.ts;
+    const panel = $('#taskOutput');
+    if (panel && !panel.hidden && panel.dataset.taskId === data.id) {
+      const pre = $('#taskOutputText');
+      if (pre) {
+        if (pre.textContent === '(no output yet)') pre.textContent = '';
+        pre.textContent += (data.text || '') + '\n';
+        pre.scrollTop = pre.scrollHeight;
+      }
+    }
   });
 
   source.addEventListener('log', (event) => {
@@ -2267,6 +2432,7 @@ function applyRunnerSnapshot(data, rebuild) {
     run: data.run,
     current_item_id: data.current_item_id,
     pending_approval: null,
+    tasks: data.tasks || [],
   };
   setPendingApproval(data.pending_approval || null, previousId);
   if (rebuild) rebuildTerminal(data.logs || []);
@@ -2288,6 +2454,7 @@ function applyRunFinished(run) {
   S.runner.state = 'idle';
   S.runner.current_item_id = null;
   S.runner.pending_approval = null;
+  S.runner.tasks = run.tasks || S.runner.tasks || [];
   renderRunner();
   renderHero();
   renderQueue();
@@ -5550,6 +5717,17 @@ function bindStaticEvents() {
   $('#termCopyBtn').addEventListener('click', copyTerminal);
   $('#termDownloadBtn').addEventListener('click', downloadTerminal);
   $('#termClearBtn').addEventListener('click', clearTerminalView);
+  const taskClose = $('#taskOutputClose');
+  if (taskClose) {
+    taskClose.addEventListener('click', () => { $('#taskOutput').hidden = true; });
+  }
+  const taskRefresh = $('#taskOutputRefresh');
+  if (taskRefresh) {
+    taskRefresh.addEventListener('click', () => {
+      const panel = $('#taskOutput');
+      if (panel && panel.dataset.taskId) viewTaskOutput(panel.dataset.taskId);
+    });
+  }
 
   document.addEventListener('keydown', (event) => {
     if (S.modal) return;

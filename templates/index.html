@@ -211,6 +211,22 @@
             <h3>Steps</h3>
             <div class="run-items" id="runItems"></div>
           </div>
+
+          <div class="run-tasks-wrap" id="runTasksWrap" hidden>
+            <h3>Background tasks <span class="muted" id="runTasksCount"></span></h3>
+            <div class="run-tasks" id="runTasks"></div>
+          </div>
+
+          <div class="task-output" id="taskOutput" hidden>
+            <div class="task-output-head">
+              <strong id="taskOutputTitle">Task output</strong>
+              <div>
+                <button class="term-tool" id="taskOutputRefresh" type="button">Refresh</button>
+                <button class="term-tool" id="taskOutputClose" type="button">Close</button>
+              </div>
+            </div>
+            <pre id="taskOutputText"></pre>
+          </div>
         </section>
 
         <section class="card terminal-card">

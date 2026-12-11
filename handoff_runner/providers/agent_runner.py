@@ -74,6 +74,7 @@ def run_agent_loop(
         item=ctx.item,
         file_path=ctx.path,
         on_tool_event=ctx.emit_tool_event,
+        task_supervisor=ctx.task_supervisor,
     )
     level = detail_level(ctx.options)
     timing_total: dict[str, Any] = {}
