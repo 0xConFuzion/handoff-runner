@@ -28,12 +28,14 @@ services:
       - /docker/handoff/data:/app/data
       - /docker/handoff/handoffs:/app/handoffs
       - /vm/models:/app/models
-      - ./workspace:/workspace
+      - /docker/handoff/workspace:/workspace
     environment:
       # Owner of the host folders above. The entrypoint chowns the bind
       # mounts to this uid/gid at startup.
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
+      # Default working directory inside the container (the mount above).
+      - HANDOFF_WORKDIR=/workspace
       # Required when a reverse proxy serves the app under a domain: the app
       # rejects any Host value that is not loopback or explicitly approved.
       - HANDOFF_ALLOWED_HOSTS=${HANDOFF_ALLOWED_HOSTS:-}

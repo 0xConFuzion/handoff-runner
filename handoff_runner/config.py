@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -17,6 +18,10 @@ DB_PATH = DATA_DIR / "app.db"
 
 APP_NAME = "Handoff Runner"
 VERSION = "1.7.0"
+
+#: Overrides the default working directory for a fresh install. The Docker
+#: compose files set it to the bind-mounted project folder (``/workspace``).
+ENV_WORKDIR = "HANDOFF_WORKDIR"
 
 # Known autonomous coding CLIs, in order of preference.
 CLI_PRESETS = [
@@ -110,6 +115,22 @@ def _find_llama_binary_uncached(configured: str) -> str:
     return ""
 
 
+def default_workdir() -> str:
+    """The working directory a fresh install starts with.
+
+    ``HANDOFF_WORKDIR`` lets a deployment point the default at a mounted
+    project folder (the Docker compose files set it to ``/workspace``).
+    Without it the checkout root is used.
+    """
+    value = os.environ.get(ENV_WORKDIR, "").strip()
+    if not value:
+        return str(BASE_DIR)
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = BASE_DIR / path
+    return str(path.resolve())
+
+
 def default_settings() -> dict[str, str]:
     installed = {cli["command"]: cli for cli in detect_clis()}
     if "opencode" in installed:
@@ -130,7 +151,7 @@ def default_settings() -> dict[str, str]:
 
     return {
         "handoff_dir": str(HANDOFFS_DIR),
-        "workdir": str(BASE_DIR),
+        "workdir": default_workdir(),
         "engine": engine,
         # Custom CLI engine
         "command_template": template,
@@ -190,7 +211,7 @@ def default_settings() -> dict[str, str]:
 
 # Stored settings carry their one-way migration history in the
 # ``settings_version`` key; bump SETTINGS_VERSION for every new step.
-SETTINGS_VERSION = 2
+SETTINGS_VERSION = 3
 
 # The OpenCode command template as used by the generic CLI engine before
 # the first-class opencode provider existed.
@@ -212,14 +233,33 @@ def migrate_settings(values: dict[str, str]) -> dict[str, str]:
     v1 -> v2 promotes installs that ran OpenCode through the generic CLI
     engine (``engine=cli`` with the OpenCode command template) to the
     first-class ``engine=opencode`` provider with the plan-then-code
-    workflow enabled. The returned mapping is ready to pass to
-    ``Store.set_settings`` and is empty when nothing applies.
+    workflow enabled.
+
+    v2 -> v3 moves an untouched working directory to ``HANDOFF_WORKDIR``
+    when a deployment sets one (Docker's bind-mounted project folder). A
+    path the operator chose is never changed, and a target that does not
+    exist yet is left for a later start or a manual Settings change.
+
+    The returned mapping is ready to pass to ``Store.set_settings`` and is
+    empty when nothing applies.
     """
     changes: dict[str, str] = {}
-    if _settings_version(values) < 2:
+    version = _settings_version(values)
+    if version < 2:
         template = str(values.get("command_template") or "").strip()
         if values.get("engine") == "cli" and template == OPENCODE_CLI_TEMPLATE:
             changes["engine"] = "opencode"
             changes["plan_then_code"] = "1"
+            changes["settings_version"] = str(SETTINGS_VERSION)
+    if version < 3:
+        current = str(values.get("workdir") or "")
+        workdir = default_workdir()
+        if (
+            current
+            and Path(current).resolve() == BASE_DIR
+            and workdir != str(BASE_DIR)
+            and Path(workdir).is_dir()
+        ):
+            changes["workdir"] = workdir
             changes["settings_version"] = str(SETTINGS_VERSION)
     return changes
