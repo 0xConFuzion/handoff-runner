@@ -182,6 +182,71 @@ def load(target: Path | None = None) -> dict[str, Any]:
     return result
 
 
+def _write(profiles: dict[str, Any], active: str) -> str | None:
+    """Write the profile file, returning an error message on failure."""
+    try:
+        target = path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        save_data = {"active": active, "profiles": profiles}
+        target.write_text(
+            json.dumps(save_data, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        return f"Failed to write profile file: {exc}"
+    return None
+
+
+def save(name: str, data: dict[str, Any]) -> list[str]:
+    """Create or update a profile, returning validation warnings and errors."""
+    if not isinstance(name, str) or not name.strip():
+        return ["Profile name must be non-empty"]
+    name = name.strip()
+    if not re.fullmatch(r"[\w .@+-]{1,64}", name):
+        return ["Invalid profile name"]
+    if not isinstance(data, dict):
+        return ["Profile data must be an object"]
+
+    raw_settings = data.get("settings", {})
+    if not isinstance(raw_settings, dict):
+        return ["Settings must be an object"]
+
+    errors: list[str] = []
+    settings = _clean_settings(name, raw_settings, errors)
+    engine = data.get("engine") or settings.pop("engine", "")
+    if engine and not isinstance(engine, str):
+        errors.append("Engine must be text")
+        engine = ""
+    label = str(data.get("label") or name).strip() or name
+
+    current = load()
+    profiles = dict(current["profiles"])
+    profiles[name] = {
+        "label": label,
+        "engine": str(engine or "").strip(),
+        "settings": settings,
+    }
+    failure = _write(profiles, current["active"])
+    if failure:
+        errors.append(failure)
+    return errors
+
+
+def delete(name: str) -> bool:
+    """Delete a profile, returning whether it existed."""
+    if not isinstance(name, str) or not name.strip():
+        return False
+    name = name.strip()
+
+    current = load()
+    profiles = dict(current["profiles"])
+    if name not in profiles:
+        return False
+
+    del profiles[name]
+    active = current["active"] if current["active"] != name else ""
+    return _write(profiles, active) is None
+
+
 def applied_signature(data: dict[str, Any]) -> str:
     """Identify the active profile and the file content that produced it."""
     name = str(data.get("active") or "")

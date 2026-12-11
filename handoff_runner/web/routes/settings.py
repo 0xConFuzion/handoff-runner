@@ -7,7 +7,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import backup, binary_policy, config, model_profiles, sandbox
+from handoff_runner import backup, binary_policy, config, sandbox
 from handoff_runner.engines import openai_api
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.settings_schema import (
@@ -29,22 +29,6 @@ def api_settings_get():
             "sandbox": {"available": sandbox.bwrap_available()},
         }
     )
-
-
-@bp.get("/api/model-profiles")
-def api_model_profiles():
-    try:
-        return jsonify(model_profiles.load())
-    except Exception as exc:  # noqa: BLE001
-        # Log the full exception for debugging
-        logging.error("Failed to load model profiles: %s", exc)
-        logging.error("Traceback: %s", traceback.format_exc())
-        # Return a generic error message to the client
-        return jsonify({
-            "error": "Could not load model profiles.",
-            "profiles": {},
-            "active": ""
-        }), 500
 
 
 def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Path | None:

@@ -20,6 +20,7 @@ from handoff_runner.web.routes import (
     history,
     importers,
     installer,
+    model_profiles,
     model_sources,
     models,
     pages,
@@ -46,6 +47,7 @@ BLUEPRINTS = (
     models,
     installer,
     backups,
+    model_profiles,
 )
 
 
