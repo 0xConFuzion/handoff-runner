@@ -275,7 +275,7 @@ class PerfCollector:
             llama_state = str(llama.get("state") or "")
             if llama_state in {"running", "starting"}:
                 model = model or str(llama.get("model") or "")
-                self._sample_llama(llama, active, now)
+                self._sample_llama(llama, active, now, sample)
             else:
                 self._llama_prev = None
 
@@ -329,7 +329,11 @@ class PerfCollector:
         return sample
 
     def _sample_llama(
-        self, llama: dict[str, Any], active: dict[str, Any] | None, now: float
+        self,
+        llama: dict[str, Any],
+        active: dict[str, Any] | None,
+        now: float,
+        sample: dict[str, Any] | None = None,
     ) -> None:
         if now < self._llama_unavailable_until:
             return
@@ -337,6 +341,14 @@ class PerfCollector:
         if not metrics:
             self._llama_unavailable_until = now + 60
             return
+        ratio = metrics.get("kv_cache")
+        if ratio is not None and not isinstance(ratio, bool):
+            try:
+                kv_pct = round(max(0.0, min(1.0, float(ratio))) * 100.0, 1)
+            except (TypeError, ValueError):
+                kv_pct = None
+            if kv_pct is not None and sample is not None:
+                sample["kv_cache_pct"] = kv_pct
         prompt = metrics.get("prompt_tokens")
         predicted = metrics.get("predicted_tokens")
         if prompt is None and predicted is None:
@@ -421,6 +433,7 @@ class PerfCollector:
             "peak_gpu_mem": None,
             "peak_gpu_temp_c": None,
             "peak_cpu_temp_c": None,
+            "peak_kv_cache_pct": None,
             "gpu_power_sum": 0.0,
             "gpu_power_samples": 0,
             "recent_tokens": [],
@@ -448,6 +461,7 @@ class PerfCollector:
             "gpu_mem_used": "peak_gpu_mem",
             "gpu_temp_c": "peak_gpu_temp_c",
             "cpu_temp_c": "peak_cpu_temp_c",
+            "kv_cache_pct": "peak_kv_cache_pct",
         }
         for source, target in peaks.items():
             value = sample.get(source)
@@ -519,6 +533,13 @@ class PerfCollector:
         tokens_per_second = timings.get("avg_decode_tps")
         if not tokens_per_second and wall_s and completion:
             tokens_per_second = round(completion / wall_s, 1)
+        peak_context = int(timings.get("peak_context_tokens") or 0) or None
+        context_window = int(timings.get("context_window") or 0) or None
+        peak_kv = timings.get("peak_kv_cache_pct")
+        if peak_kv is None:
+            peak_kv = aggregates.get("peak_kv_cache_pct")
+        if peak_kv is None:
+            peak_kv = active.get("peak_kv_cache_pct")
 
         stats = {
             "run_id": run_id,
@@ -549,6 +570,9 @@ class PerfCollector:
             "completion_tokens": completion or None,
             "tokens_per_second": tokens_per_second,
             "models": dumps_models(models),
+            "peak_context_tokens": peak_context,
+            "context_window": context_window,
+            "peak_kv_cache_pct": peak_kv,
         }
         self.perf.upsert_run(stats, [(m["model"], m["role"]) for m in models])
         self._manager.publish("perf", {"run_finished": run_id})
@@ -595,6 +619,7 @@ class PerfCollector:
                     "ai_rss_bytes",
                     "ai_processes",
                     "model",
+                    "kv_cache_pct",
                 )
             },
             "current": self._current_payload(),

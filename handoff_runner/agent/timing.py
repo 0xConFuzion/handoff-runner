@@ -68,6 +68,12 @@ class TurnTimer:
             prompt = _int(server, "prompt_n")
         if completion is None:
             completion = _int(server, "predicted_n")
+        #: How much of the context window the turn occupied: everything the
+        #: model read plus everything it generated. ``None`` when the server
+        #: reports no usage at all (engines like OpenCode and custom CLIs).
+        context_tokens = None
+        if prompt is not None or completion is not None:
+            context_tokens = int(prompt or 0) + int(completion or 0)
         if decode_tps is None and completion:
             window_ms = wall_ms - (ttft_ms or 0.0)
             if window_ms > 0:
@@ -85,6 +91,7 @@ class TurnTimer:
             "ttft_ms": round(ttft_ms, 1) if ttft_ms is not None else None,
             "prompt_tokens": prompt,
             "completion_tokens": completion,
+            "context_tokens": context_tokens,
             "prefill_ms": round(prefill_ms, 1) if prefill_ms is not None else None,
             "decode_ms": round(decode_ms, 1) if decode_ms is not None else None,
             "prefill_tps": round(prefill_tps, 1) if prefill_tps else None,
