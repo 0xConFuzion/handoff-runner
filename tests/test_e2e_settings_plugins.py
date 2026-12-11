@@ -273,6 +273,41 @@ def test_plugin_config_modal(e2e_page_temp):
     assert app.store.get_settings()["plugin.echo-tool.enabled"] == "0"
 
 
+def test_tool_source_plugin_row_and_config(e2e_page):
+    """A bundled MCP tool source renders, configures, and toggles."""
+    page, app = e2e_page.page, e2e_page.app
+
+    page.goto(e2e_page.base)
+    page.click("#tabPlugins")
+    page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-context7"]')
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    assert row.locator(".plugin-badge", has_text="Tool source").count() == 1
+    # The schema default endpoint counts as configured; the server is not started.
+    assert "HTTP · https://mcp.context7.com/mcp" in row.inner_text()
+    assert row.evaluate("el => el.classList.contains('is-disabled')")
+
+    # Configure the endpoint through the schema-driven modal.
+    row.locator('[data-plugin-config="mcp-context7"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    assert page.locator("#modalTitle").inner_text() == "Configure Context7"
+    page.fill('[data-plugin-field="url"]', "http://127.0.0.1:9999/mcp")
+    page.click("#pluginConfigSave")
+    page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
+    assert (
+        app.store.get_settings()["plugin.mcp-context7.url"]
+        == "http://127.0.0.1:9999/mcp"
+    )
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    assert "HTTP · http://127.0.0.1:9999/mcp" in row.inner_text()
+
+    # Enable it: the flag persists even though the server is never started.
+    row.locator('[data-plugin-toggle="mcp-context7"]').click()
+    page.get_by_text("Enabled mcp-context7.", exact=True).wait_for(timeout=30_000)
+    assert app.store.get_settings()["plugin.mcp-context7.enabled"] == "1"
+
+
 # -- (c) per-machine model profiles ------------------------------------------
 
 

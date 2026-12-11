@@ -4286,11 +4286,13 @@ function renderPlugins() {
   const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
   const services = (S.plugins || []).filter((plugin) => plugin.kind === 'service');
   const modelSources = (S.plugins || []).filter((plugin) => plugin.kind === 'model_source');
+  const toolSources = (S.plugins || []).filter((plugin) => plugin.kind === 'tool_source');
   const providerRoot = $('#pluginProviders');
   const importerRoot = $('#pluginImporters');
   const workflowRoot = $('#pluginWorkflows');
   const serviceRoot = $('#pluginServices');
   const modelSourceRoot = $('#pluginModelSources');
+  const toolSourceRoot = $('#pluginToolSources');
   if (providerRoot) {
     providerRoot.innerHTML = providers.map(pluginRow).join('') ||
       '<div class="empty compact"><p>No providers installed.</p></div>';
@@ -4352,6 +4354,17 @@ function renderPlugins() {
       button.addEventListener('click', () => setTab('models'));
     });
   }
+  if (toolSourceRoot) {
+    toolSourceRoot.innerHTML = toolSources.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No tool sources installed.</p></div>';
+    applyIcons(toolSourceRoot);
+    toolSourceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    toolSourceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+  }
   const summary = $('#pluginsSummary');
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
@@ -4359,6 +4372,7 @@ function renderPlugins() {
       ' · ' + modelSources.length + ' model source' + (modelSources.length === 1 ? '' : 's') +
       ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
       ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
+      ' · ' + toolSources.length + ' tool source' + (toolSources.length === 1 ? '' : 's') +
       ' · ' + services.length + ' service' + (services.length === 1 ? '' : 's') +
       (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
   }
