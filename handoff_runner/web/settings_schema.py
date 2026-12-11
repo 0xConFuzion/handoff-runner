@@ -889,6 +889,15 @@ SETTINGS_SCHEMA = [
     },
 ]
 
+# Derive NUMERIC_SETTINGS from the schema
+NUMERIC_SETTINGS = {}
+for setting in SETTINGS_SCHEMA:
+    if setting["type"] in ("integer", "float"):
+        min_val = setting.get("min")
+        max_val = setting.get("max")
+        if min_val is not None and max_val is not None:
+            NUMERIC_SETTINGS[setting["key"]] = (min_val, max_val)
+
 # Derive ALLOWED_SETTINGS from the schema
 ALLOWED_SETTINGS = {setting["key"] for setting in SETTINGS_SCHEMA}
 
@@ -898,11 +907,3 @@ BOOLEAN_SETTINGS = {
     if setting["type"] == "boolean"
 }
 
-# Derive NUMERIC_SETTINGS from the schema
-NUMERIC_SETTINGS = {}
-for setting in SETTINGS_SCHEMA:
-    if setting["type"] in ("integer", "float"):
-        min_val = setting.get("min")
-        max_val = setting.get("max")
-        if min_val is not None and max_val is not None:
-            NUMERIC_SETTINGS[setting["key"]] = (min_val, max_val)
