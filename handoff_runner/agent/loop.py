@@ -6,6 +6,7 @@ be recorded as success without an executed call.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
@@ -70,7 +71,8 @@ class AgentLoop:
     ) -> None:
         self.client = client
         self.executor = executor
-        self.max_steps = max(1, int(max_steps))
+        # A value of 0 (or less) disables the step limit entirely.
+        self.max_steps = max(0, int(max_steps))
         self.deadline = _normalise_deadline(deadline, timeout)
         self.stop_event = stop_event
         self.on_text = on_text
@@ -121,6 +123,8 @@ class AgentLoop:
                     self.deadline = _normalise_deadline(
                         overrides.get("deadline"), overrides.get("timeout")
                     )
+                elif key == "max_steps":
+                    self.max_steps = max(0, int(overrides[key]))
                 else:
                     setattr(self, key, overrides[key])
 
@@ -134,7 +138,12 @@ class AgentLoop:
         identical_streak = 0
         last_signature: tuple[str, str] | None = None
 
-        for step in range(1, self.max_steps + 1):
+        step_range = (
+            range(1, self.max_steps + 1)
+            if self.max_steps > 0
+            else itertools.count(1)
+        )
+        for step in step_range:
             preflight = self._preflight(
                 messages, steps, tool_call_count, denied_count
             )

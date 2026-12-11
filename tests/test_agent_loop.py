@@ -178,6 +178,21 @@ def test_step_limit(workdir: Path) -> None:
     assert (workdir / "x.txt").exists()
 
 
+def test_zero_max_steps_is_unlimited(workdir: Path) -> None:
+    client = ScriptedClient(
+        [
+            tool_turn("write_file", {"path": "a.txt", "content": "a"}),
+            tool_turn("write_file", {"path": "b.txt", "content": "b"}),
+            text_turn("Done."),
+        ]
+    )
+    result = AgentLoop(client, make_executor(workdir), max_steps=0).run(messages())
+    assert result.status == "success"
+    assert result.steps == 3
+    assert (workdir / "a.txt").exists()
+    assert (workdir / "b.txt").exists()
+
+
 def test_deadline(workdir: Path) -> None:
     def slow(_messages, _kwargs):
         time.sleep(0.08)

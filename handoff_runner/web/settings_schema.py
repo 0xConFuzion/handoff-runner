@@ -89,7 +89,7 @@ NUMERIC_SETTINGS = {
     "local_temperature": (0.0, 2.0),
     "api_temperature": (0.0, 2.0),
     "api_max_tokens": (-1, 4_000_000),
-    "local_max_steps": (1, 200),
+    "local_max_steps": (0, 200),
     "per_file_timeout": (0, 86_400),
     "history_retention_runs": (0, 1_000_000),
     "max_backups": (0, 1_000_000),

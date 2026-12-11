@@ -80,7 +80,10 @@ def run_agent_loop(
     timing_total: dict[str, Any] = {}
     on_step = None
     if level in {"normal", "verbose"}:
-        on_step = lambda step, total: ctx.log(f"· step {step}/{total}", "system")
+        on_step = lambda step, total: ctx.log(
+            f"· step {step}" if total <= 0 else f"· step {step}/{total}",
+            "system",
+        )
 
     role = "plan" if ctx.options.get("_plan_pass") else "code"
     model = _model_label(

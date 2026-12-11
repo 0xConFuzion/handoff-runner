@@ -234,7 +234,9 @@ set is `read_file`, `list_dir`, `search_files`, `write_file`, `edit_file`, and
 `run_command`. Paths are confined to the working directory, writes are atomic,
 and commands use the same process supervisor and sandbox as queue runs.
 
-- `local_max_steps` (default 25, range 1–200) caps tool-call steps.
+- `local_max_steps` (default 25, range 0–200) caps tool-call steps. Set it to
+  `0` to remove the cap and let the loop run until it finishes, hits the
+  deadline, or is stopped.
 - `tool_approval_mode` is `auto_safe` by default (reads automatic, writes and
   commands ask), `always` (every tool asks), or `never` (unattended).
 - Approvals appear in the Runner as **Allow**, **Allow for this run**, and

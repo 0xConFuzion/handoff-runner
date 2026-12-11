@@ -1672,7 +1672,12 @@ class RunManager:
                 provider_options["_effective_model"] = plan_model
         timeout = int(provider_options.get("per_file_timeout", 0) or 0)
         deadline = time.monotonic() + timeout if timeout > 0 else None
-        max_steps = int(provider_options.get("local_max_steps", 25) or 25)
+        raw_max_steps = provider_options.get("local_max_steps", 25)
+        max_steps = (
+            int(raw_max_steps)
+            if raw_max_steps not in (None, "")
+            else 25
+        )
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,

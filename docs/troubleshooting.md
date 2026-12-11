@@ -146,7 +146,8 @@ opencode models
   Llama). Prose and a tool example in the same message are treated as text, so
   the example is never executed.
 - If the item fails with `tool step limit reached`, raise **Max tool steps** or
-  split the handoff. `no progress` means the same call repeated three times.
+  set it to `0` for unlimited steps, or split the handoff. `no progress` means
+  the same call repeated three times.
 - `tool call was truncated` means the response hit **Max tokens**; raise it or
   ask for a smaller step.
 
