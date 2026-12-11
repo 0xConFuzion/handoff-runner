@@ -4157,7 +4157,7 @@ function commandReviewStatusLine(status) {
   if (status.auto_allowed) bits.push(status.auto_allowed + ' auto-allowed');
   if (status.auto_denied) bits.push(status.auto_denied + ' auto-denied');
   if (status.escalated) bits.push(status.escalated + ' escalated');
-  bits.push('model: ' + (status.model || 'unknown'));
+  bits.push('model: ' + (status.model || 'unknown') + (status.model_name ? ' · ' + status.model_name : ''));
   if (status.last_verdict) {
     const verdict = status.last_verdict;
     bits.push('last: ' + verdict.decision + ' (' + verdict.risk + ' risk, ' +

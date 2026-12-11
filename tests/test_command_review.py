@@ -515,12 +515,14 @@ class TestLifecycle:
         assert service.status({})["running"] is False
         assert service._monitor_thread is None
 
-    def test_model_endpoint_prefers_configured_local_api(self, review, tmp_path):
+    def test_model_endpoint_uses_local_api_when_it_is_the_active_engine(self, review, tmp_path):
         store = FakeStore(
             {
+                "engine": "api",
                 "api_base_url": "http://127.0.0.1:1234",
                 "api_model": "tiny",
                 "api_key": "k",
+                "llama_port": "9090",
             }
         )
         service = _service(review, _ctx(FakeManager(), tmp_path, store=store))
@@ -528,12 +530,107 @@ class TestLifecycle:
         assert url == "http://127.0.0.1:1234/v1/chat/completions"
         assert model == "tiny" and key == "k"
 
-    def test_model_endpoint_falls_back_to_llama_port(self, review, tmp_path):
-        store = FakeStore({"llama_port": "9090"})
+    def test_model_endpoint_uses_llama_port_when_llama_is_active(self, review, tmp_path):
+        # A configured Local API model must not win while llama.cpp is active.
+        store = FakeStore(
+            {
+                "engine": "local",
+                "api_base_url": "http://127.0.0.1:1234",
+                "api_model": "tiny",
+                "llama_port": "9090",
+                "model_path": "/models/qwen.gguf",
+            }
+        )
         service = _service(review, _ctx(FakeManager(), tmp_path, store=store))
         url, model, key = service._model_endpoint({})
         assert url == "http://127.0.0.1:9090/v1/chat/completions"
-        assert model == "local" and key == ""
+        assert model == "qwen.gguf" and key == ""
+
+    def test_model_endpoint_is_none_for_engines_without_a_chat_api(self, review, tmp_path):
+        for engine in ("opencode", "cli", "preview"):
+            store = FakeStore(
+                {
+                    "engine": engine,
+                    "api_model": "tiny",
+                    "api_base_url": "http://127.0.0.1:1234",
+                }
+            )
+            service = _service(review, _ctx(FakeManager(), tmp_path, store=store))
+            assert service._model_endpoint({}) is None
+
+    def test_active_run_engine_and_item_model_win_over_settings(self, review, tmp_path):
+        # The run snapshots its engine and per-item model; Settings may have
+        # changed since. The review must question the model the run uses.
+        snapshot = {
+            "state": "running",
+            "run": {
+                "id": 7,
+                "engine": "api",
+                "items": [{"id": 5, "model": "override-model"}],
+            },
+            "logs": [],
+            "pending_approval": None,
+        }
+        store = FakeStore(
+            {
+                "engine": "local",
+                "api_base_url": "http://127.0.0.1:1234",
+                "api_model": "settings-model",
+                "llama_port": "9090",
+            }
+        )
+        service = _service(
+            review, _ctx(FakeManager(snapshot), tmp_path, store=store)
+        )
+        url, model, key = service._model_endpoint({}, item_id=5)
+        assert url == "http://127.0.0.1:1234/v1/chat/completions"
+        assert model == "override-model"
+
+    def test_read_only_plan_approval_prefers_the_plan_model(self, review, tmp_path):
+        snapshot = {
+            "state": "running",
+            "run": {"id": 7, "engine": "api", "items": [{"id": 5, "model": "code-model"}]},
+            "logs": [],
+            "pending_approval": None,
+        }
+        store = FakeStore(
+            {
+                "engine": "api",
+                "api_base_url": "http://127.0.0.1:1234",
+                "api_model": "settings-model",
+                "api_plan_model": "plan-model",
+                "plan_then_code": "1",
+            }
+        )
+        service = _service(
+            review, _ctx(FakeManager(snapshot), tmp_path, store=store)
+        )
+        assert service._model_endpoint({}, item_id=5, read_only=True)[1] == "plan-model"
+        # The code pass still uses the run model.
+        assert service._model_endpoint({}, item_id=5, read_only=False)[1] == "code-model"
+
+    def test_ask_model_skips_engines_without_a_chat_api_and_says_why(self, review, tmp_path):
+        store = FakeStore({"engine": "opencode", "opencode_model": "some-model"})
+        service = _service(review, _ctx(FakeManager(), tmp_path, store=store))
+        assert service._ask_model("prompt", 1.0, {}) is None
+        status = service.status({})
+        assert status["model"] == "unavailable"
+        assert "opencode" in status["last_error"]
+
+    def test_explicit_model_url_wins_and_names_the_active_model(self, review, tmp_path):
+        store = FakeStore(
+            {
+                "engine": "api",
+                "api_base_url": "http://127.0.0.1:1234",
+                "api_model": "settings-model",
+            }
+        )
+        service = _service(review, _ctx(FakeManager(), tmp_path, store=store))
+        url, model, key = service._model_endpoint(
+            {"model_url": "https://reviewer.example/v1"}
+        )
+        assert url == "https://reviewer.example/v1/chat/completions"
+        assert model == "settings-model"
 
 
 # -- delayed model verdicts ----------------------------------------------------
@@ -562,7 +659,7 @@ class TestModelVerdicts:
         manager = FakeManager(snapshot)
         service = _service(review, _ctx(manager, tmp_path))
         service._ask_model = (
-            lambda prompt, timeout, config: dict(model_json or _MODEL_JSON)
+            lambda prompt, timeout, config, **kwargs: dict(model_json or _MODEL_JSON)
         )
         return manager, service
 

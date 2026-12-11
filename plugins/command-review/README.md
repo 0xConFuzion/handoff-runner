@@ -16,12 +16,28 @@ answered. It is disabled by default; enable it in **Plugins → Services**.
    Destructive, network, and unknown commands are escalated; writes are
    allowed only when enabled and every target resolves inside the working
    directory.
-2. **Local model reviewer** (optional). Only for commands the judge could not
+2. **Model reviewer** (optional). Only for commands the judge could not
    settle. Rates risk / authorization / correctness and returns strict JSON.
-   It never auto-allows in `auto` mode.
+   It never auto-allows in `auto` mode. It questions the active model — see
+   [Review model](#review-model).
 
-If no local model is running, stage 2 is skipped and the approval simply falls
-back to you.
+If no review model is available, stage 2 is skipped and the approval simply
+falls back to you.
+
+## Review model
+
+Stage 2 uses the model the run is actually using, resolved in this order:
+
+1. An explicit `model_url` (and `model_name`) configured on the plugin.
+2. The active run's engine and the handoff or step model override, falling
+   back to the engine's saved model. During a read-only plan-then-code pass it
+   prefers the engine's plan model.
+
+Only engines with an OpenAI-compatible endpoint can answer: **Local API** and
+**llama.cpp**. With **OpenCode**, **Custom CLI**, or **Preview**, stage 2 is
+skipped and the deterministic verdict stands (the plugin status explains why).
+When `model_name` is blank alongside a `model_url`, the active model name is
+sent. The service row shows the resolved model name next to its availability.
 
 ## Modes
 
