@@ -13,9 +13,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # container as well as on bare metal. compose.yaml lifts the seccomp profile
 # Docker's default would use to block it, and AppArmor too (or, for hardened
 # deployments, applies deploy/apparmor/handoff-runner instead).
+#
+# libgomp1/libbrotli1 are runtime libraries the managed llama.cpp release
+# binaries link against; without them the downloaded llama-server fails with
+# "libgomp.so.1: cannot open shared object file".
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates bubblewrap \
+        libgomp1 libbrotli1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN userdel -r ubuntu 2>/dev/null || true \

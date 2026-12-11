@@ -164,6 +164,10 @@ opencode models
 
 ## llama-server will not start
 
+- In Docker, rebuild the image after upgrading: it ships the OpenMP and
+  brotli runtime libraries the managed llama.cpp downloads need. An error such
+  as `libgomp.so.1: cannot open shared object file` means the image is older
+  than the downloaded release.
 - Confirm the binary path is an executable file.
 - Confirm the model path is a `.gguf` file.
 - Check the port is free.
