@@ -15,6 +15,12 @@ for dir in /app/data /app/models /app/handoffs /workspace ${HANDOFF_CHOWN_DIRS:-
 done
 
 if [ "$(id -u)" = "0" ]; then
+    # Keep the supplementary groups Docker added with `group_add` (for
+    # example the host's video/render GIDs for /dev/dri). Drop only root (0).
+    GROUPS=$(id -G | tr ' ' '\n' | grep -vx '0' | paste -sd, -)
+    if [ -n "$GROUPS" ]; then
+        exec setpriv --reuid="$PUID" --regid="$PGID" --groups "$GROUPS" "$@"
+    fi
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi
 
