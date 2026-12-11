@@ -1,0 +1,41 @@
+# Coolify-friendly Vulkan deployment.
+#
+# Unlike compose.yaml this has no profiles: it is a single service built from
+# the Dockerfile's `vulkan` stage, so Coolify can build and route it normally.
+# Set the Coolify domain as `https://your-host:8765` and add the hostname to
+# HANDOFF_ALLOWED_HOSTS (without the scheme or port).
+services:
+  handoff-runner:
+    build:
+      context: .
+      target: vulkan
+    image: handoff-runner:vulkan
+    # Coolify routes to this internal port; no host port mapping is needed.
+    expose:
+      - "8765"
+    # bubblewrap needs user namespaces and the slave mount. Without these the
+    # app refuses confined runs instead of running them loose.
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render
+    volumes:
+      - /docker/handoff/data:/app/data
+      - /docker/handoff/handoffs:/app/handoffs
+      - /vm/models:/app/models
+      - ./workspace:/workspace
+    environment:
+      # Owner of the host folders above. The entrypoint chowns the bind
+      # mounts to this uid/gid at startup.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      # Required when Coolify serves the app under a domain: the app rejects
+      # any Host value that is not loopback or explicitly approved here.
+      - HANDOFF_ALLOWED_HOSTS=${HANDOFF_ALLOWED_HOSTS:-}
+      # Optional: pin the exact HTTPS origin(s), comma-separated.
+      - HANDOFF_EXPECTED_ORIGINS=${HANDOFF_EXPECTED_ORIGINS:-}
+    restart: unless-stopped
