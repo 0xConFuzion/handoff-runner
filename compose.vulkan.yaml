@@ -7,7 +7,7 @@ services:
     # The reverse proxy routes to this internal port; no host port mapping is
     # needed.
     ports:
-      -"127.0.0.1:8765:8765"
+      -"8765:8765"
     # bubblewrap needs user namespaces and the slave mount. Without these the
     # app refuses confined runs instead of running them loose.
     security_opt:
