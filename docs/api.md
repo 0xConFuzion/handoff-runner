@@ -162,6 +162,71 @@ never becomes the row's latest status.
 }
 ```
 
+## Health
+
+### `GET /healthz`
+
+Minimal, unauthenticated liveness probe for container healthchecks. The Host
+guard still applies. Answers `200` when the queue database is readable, `503`
+otherwise. Optional components never fail it:
+
+```json
+{ "ok": true, "version": "1.7.0", "db": "ok", "llama": "stopped" }
+```
+
+## Performance
+
+Performance endpoints exist only while tracking is enabled (`perf_enabled`);
+when it is off they return `{ "enabled": false }` (and `409` for export/reset).
+See [Performance tracking](performance.md) for what is recorded and retained.
+
+### `GET /api/performance/summary`
+
+```json
+{
+  "enabled": true,
+  "running": true,
+  "status": {
+    "running": true,
+    "started_at": "2026-01-01T09:00:00+00:00",
+    "last_sample_at": "2026-01-01T09:10:05+00:00",
+    "last_error": "",
+    "samples": 120,
+    "db": { "path": ".../data/perf.db", "bytes": 245760, "samples": 120, "runs": 2 }
+  },
+  "live": { "ts": 1767262205.1, "cpu_pct": 12.5, "rss_bytes": 104857600, "gpu_util": 81, "…": "…" },
+  "current": { "run_id": 12, "energy_wh": 0.42, "tokens_per_second": 31.2 },
+  "series": { "t": [1767261300], "cpu": [12.5], "rss": [104857600], "gpu": [81] },
+  "averages": { "cpu_pct": 15.1, "peak_rss_bytes": 209715200, "sample_count": 120 },
+  "totals": { "today": { "runs": 2, "success": 2 }, "all": { "runs": 9 } },
+  "runs": [ { "run_id": 12, "engine": "local", "wall_s": 240, "models": [ {"model":"qwen","role":"code"} ] } ],
+  "models": [ { "model": "qwen", "runs": 4, "avg_tokens_per_second": 31.2 } ]
+}
+```
+
+### `GET /api/performance/series?seconds=900&points=60`
+
+Downsampled trend data. `seconds` is clamped to 60–604800 and `points` to 3–240.
+
+### `GET /api/performance/history?days=14&limit=50`
+
+Tracked runs within the window, newest first. `days` is clamped to 1–3650 and
+`limit` to 1–500.
+
+### `GET /api/performance/models?days=30`
+
+Per-model aggregates: runs, success/failure counts, average and max wall time,
+average decode tokens/second, average TTFT, and last use.
+
+### `GET /api/performance/export`
+
+Downloads the stored samples, run summaries, and model aggregates as JSON
+(`Content-Disposition: attachment`).
+
+### `POST /api/performance/reset`
+
+Deletes every sample, timing, and run summary. Returns `{ "ok": true, "summary": … }`.
+
 ## Backups
 
 ### `GET /api/backups`
@@ -687,6 +752,7 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `llama_install` | managed llama.cpp install progress |
 | `model_download` | model download progress (any model source) |
 | `service` | service plugin status: `{"id","status"}` (throttled to 2 s; forced on state changes) |
+| `perf` | live sample `{"live":{…},"current":{…}}`, or `{"run_finished":<id>}` when a tracked run ends (throttled to 2 s) |
 
 A `: ping` comment is sent during idle periods.
 

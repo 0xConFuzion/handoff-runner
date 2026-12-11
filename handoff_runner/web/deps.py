@@ -19,6 +19,7 @@ from handoff_runner.integrations.model_downloads import (
     migrate_model_storage,
     rewrite_stored_path,
 )
+from handoff_runner.performance.collector import PerfCollector, perf_enabled
 from handoff_runner.plugin_api import ServiceContext
 from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager, select_retry_items
@@ -30,6 +31,7 @@ registry: PluginRegistry
 manager: RunManager
 control: ControlChannel
 model_downloads: ModelDownloadManager
+performance: PerfCollector | None = None
 installer_lock: threading.Lock
 installer_state: dict[str, Any]
 installer_cancel: threading.Event
@@ -38,6 +40,7 @@ installer_cancel: threading.Event
 installer_generation: int
 services: list[Any] = []
 _service_lock = threading.RLock()
+_perf_lock = threading.Lock()
 
 
 def _service_log(text: str) -> None:
@@ -71,6 +74,49 @@ def _service_context(service_id: str, settings: dict[str, Any]) -> ServiceContex
         retry_failed=_service_retry_failed,
         current_config=lambda: registry.config_for(service_id, store.get_settings()),
     )
+
+
+def apply_performance_state() -> None:
+    """Start or stop the sampler to match the saved opt-in toggle.
+
+    Nothing is created while tracking is off: the collector (and therefore
+    ``perf.db``) only exists after the operator enables it.
+    """
+    global performance
+    settings = store.get_settings()
+    with _perf_lock:
+        if perf_enabled(settings):
+            if performance is None:
+                performance = PerfCollector(
+                    db_path=config.DATA_DIR / "perf.db",
+                    app_store=store,
+                    manager=manager,
+                    settings_getter=lambda: store.get_settings(),
+                    log=_service_log,
+                )
+            try:
+                performance.start()
+            except Exception:  # noqa: BLE001 - never block settings save
+                traceback.print_exc()
+                performance = None
+        elif performance is not None:
+            try:
+                performance.stop()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            performance = None
+
+
+def stop_performance() -> None:
+    """Stop the sampler (shutdown and app re-import both call this)."""
+    global performance
+    with _perf_lock:
+        collector, performance = performance, None
+    if collector is not None:
+        try:
+            collector.stop()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
 
 def start_services() -> None:
@@ -124,6 +170,7 @@ def reload_plugins() -> PluginRegistry:
 
 def shutdown() -> None:
     stop_services()
+    stop_performance()
     manager.shutdown()
 
 
@@ -151,6 +198,7 @@ def initialize() -> None:
     # A re-import (the test harness does this) must not leave old service
     # threads running against the previous singletons.
     stop_services()
+    stop_performance()
     services = []
 
     # A fresh one-time bootstrap token per app import: each process start
@@ -175,6 +223,7 @@ def initialize() -> None:
     model_downloads = ModelDownloadManager(manager.publish)
     _migrate_model_storage()
     start_services()
+    apply_performance_state()
 
     installer_lock = threading.Lock()
     installer_generation = 0

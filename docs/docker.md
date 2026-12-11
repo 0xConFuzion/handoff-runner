@@ -56,6 +56,11 @@ docker compose up --build         # bare, http://127.0.0.1:8765
 docker compose --profile vulkan up -d handoff-runner-vulkan   # Vulkan, :8766
 ```
 
+Both compose files define a container `healthcheck` that calls `/healthz` with
+Python's standard library every 30 seconds (no `curl` required). `docker ps`
+shows `healthy` once the queue database is readable; a stopped llama-server or
+missing sensors do not make it unhealthy.
+
 The same per-command confinement works inside the container. The image
 ships bubblewrap, and `compose.yaml` runs the service with
 `seccomp:unconfined` and `apparmor=unconfined`. Docker's default seccomp
@@ -112,6 +117,18 @@ default **Working directory**, so a fresh install needs no Settings change. If
 you mount the project somewhere else, set `HANDOFF_WORKDIR` to the container
 path (or change it in Settings). The container path is what the app stores, so
 the same setting works on any machine that mounts the same location.
+
+For the opt-in **Performance** tab, add the sensor trees if you want host
+temperatures and package power (both are safe to mount read-only):
+
+```yaml
+volumes:
+  - /sys/class/hwmon:/sys/class/hwmon:ro
+  - /sys/class/powercap:/sys/class/powercap:ro
+```
+
+Without them the tab still works; those rows show `—`. See
+[Performance tracking](performance.md#docker-and-containers).
 
 Permissions: the entrypoint chowns `/workspace` and the default app folders to
 `PUID`/`PGID` (default 1000). For an additional custom mount point, either set

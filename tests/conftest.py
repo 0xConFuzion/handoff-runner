@@ -187,6 +187,7 @@ def _boot_app(tmp_path: Path, monkeypatch, base_dir: Path | None = None):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+        app_module.deps.stop_performance()
         app_module.manager.shutdown()
         sys.modules.pop("app", None)
 

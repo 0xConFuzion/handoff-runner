@@ -35,6 +35,8 @@ These are always enabled and cannot be removed.
 | `markdown-tasks` | Importer | Enabled |
 | `plan-then-code` | Workflow | Follows the Workspace toggle |
 | `watchdog` | Service | Disabled |
+| `notifications` | Service | Disabled |
+| `perf-exporter` | Service | Disabled |
 | `huggingface` | Model source | Enabled |
 | `modelscope` | Model source | Disabled |
 

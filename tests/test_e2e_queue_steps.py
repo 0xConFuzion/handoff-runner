@@ -94,12 +94,24 @@ def test_queue_task_model_roundtrip(e2e_page):
     page.click("#tabQueue")
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.locator('[data-act="steps-preview"]').click()
+    # toggleStepsPreview() renders once while parsing and again when the task
+    # list arrives. Filling the model field during the parsing render loses
+    # the value (and the change event) when the second render replaces it.
+    page.wait_for_function(
+        "(count) => document.querySelectorAll('.queue-steps .queue-step').length === count",
+        arg=len(TASK_TITLES),
+    )
     model_input = page.locator(
         f'.queue-model-input[data-queue-model="{HANDOFF_FILENAME}"]'
     )
     model_input.wait_for(state="visible")
     model_input.fill("test-model")
-    model_input.press("Tab")
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/queue/model")
+        and response.request.method == "POST"
+    ) as response_info:
+        model_input.press("Tab")
+    assert response_info.value.ok
     row.locator(".badge", has_text="test-model").wait_for(state="visible")
     assert app.store.get_queue_entry(HANDOFF_FILENAME)["model"] == "test-model"
 

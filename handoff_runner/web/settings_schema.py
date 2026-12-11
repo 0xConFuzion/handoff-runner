@@ -52,6 +52,15 @@ ALLOWED_SETTINGS = {
     "backup_retention_mode",
     "max_backups",
     "backup_retention_days",
+    "perf_enabled",
+    "perf_sample_seconds",
+    "perf_history_days",
+    "perf_max_mb",
+    "perf_track_ai",
+    "perf_track_gpu",
+    "perf_track_power",
+    "perf_track_temps",
+    "perf_track_disk_io",
 }
 
 BOOLEAN_SETTINGS = {
@@ -65,6 +74,12 @@ BOOLEAN_SETTINGS = {
     "plan_then_code",
     "enable_step_models",
     "step_models_all_engines",
+    "perf_enabled",
+    "perf_track_ai",
+    "perf_track_gpu",
+    "perf_track_power",
+    "perf_track_temps",
+    "perf_track_disk_io",
 }
 
 NUMERIC_SETTINGS = {
@@ -79,4 +94,7 @@ NUMERIC_SETTINGS = {
     "history_retention_runs": (0, 1_000_000),
     "max_backups": (0, 1_000_000),
     "backup_retention_days": (0, 1_000_000),
+    "perf_sample_seconds": (1, 3600),
+    "perf_history_days": (1, 3650),
+    "perf_max_mb": (0, 100_000),
 }

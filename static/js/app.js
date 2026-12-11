@@ -80,6 +80,7 @@ const S = {
   opencodeTotal: 0,
   ggufModels: [],
   apiModels: [],
+  perf: { summary: null, loaded: false, requestId: 0 },
   tab: 'queue',
   dragFilename: null,
   es: null,
@@ -339,8 +340,9 @@ function cycleTheme() {
 
 /* -- tabs / navigation --------------------------------------------------- */
 function setTab(tab, push = true) {
-  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'plugins'];
+  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'];
   if (!allowed.includes(tab)) tab = 'queue';
+  if (tab === 'performance' && !(S.settings && S.settings.perf_enabled)) tab = 'queue';
   if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
     openDirtySettingsDialog(tab);
     return;
@@ -391,6 +393,9 @@ function applyTab(tab, push = true) {
   if (tab === 'models') {
     loadModelsTab();
   }
+  if (tab === 'performance') {
+    loadPerformance();
+  }
   if (tab === 'queue') refreshFilesQuiet();
   if (tab === 'runner') {
     requestAnimationFrame(() => {
@@ -407,7 +412,7 @@ function bindTabKeyboard() {
   const tablist = $('.segmented');
   if (!tablist) return;
   tablist.addEventListener('keydown', (event) => {
-    const tabs = $$('.segmented-item', tablist);
+    const tabs = $$('.segmented-item', tablist).filter((tab) => !tab.hidden);
     const index = tabs.indexOf(document.activeElement);
     if (index < 0) return;
     let next = null;
@@ -1720,6 +1725,369 @@ function clearTerminalView() {
   toast('Visible output cleared. New output will keep streaming.', 'info');
 }
 
+/* -- performance ---------------------------------------------------------- */
+const PERF_TRENDS = [
+  { key: 'cpu', label: 'System CPU', format: (value) => perfPct(value) },
+  { key: 'rss', label: 'App RAM', format: (value) => formatBytes(value) },
+  { key: 'gpu', label: 'GPU', format: (value) => perfPct(value) },
+  { key: 'power', label: 'GPU power', format: (value) => perfWatts(value) },
+  { key: 'cpu_temp', label: 'CPU temp', format: (value) => perfTemp(value) },
+  { key: 'gpu_temp', label: 'GPU temp', format: (value) => perfTemp(value) },
+  { key: 'disk_read', label: 'Disk read', format: (value) => perfRate(value) },
+  { key: 'disk_write', label: 'Disk write', format: (value) => perfRate(value) },
+];
+
+function perfPct(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return Math.round(Number(value)) + '%';
+}
+
+function perfWatts(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return Number(value).toFixed(1) + ' W';
+}
+
+function perfTemp(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return Number(value).toFixed(0) + ' °C';
+}
+
+function perfRate(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return formatBytes(value) + '/s';
+}
+
+function perfDuration(seconds) {
+  if (seconds == null || Number.isNaN(Number(seconds))) return '—';
+  const value = Number(seconds);
+  if (value > 0 && value < 1) return Math.round(value * 1000) + ' ms';
+  return formatDuration(value * 1000);
+}
+
+function perfMs(milliseconds) {
+  if (milliseconds == null || Number.isNaN(Number(milliseconds))) return '—';
+  const value = Number(milliseconds);
+  return value < 1000 ? Math.round(value) + ' ms' : formatDuration(value);
+}
+
+function perfDate(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function perfSetText(selector, text) {
+  const element = $(selector);
+  if (element) element.textContent = text;
+}
+
+function perfSpark(values) {
+  const points = (values || [])
+    .map((value, index) => [index, value])
+    .filter(([, value]) => value != null && Number.isFinite(Number(value)));
+  if (points.length < 2) return '<span class="perf-spark-empty">not enough samples</span>';
+  let min = Math.min(...points.map((point) => point[1]));
+  let max = Math.max(...points.map((point) => point[1]));
+  if (max - min < 1e-9) {
+    max = min + 1;
+    min = Math.max(0, min - 1);
+  }
+  const last = Math.max(1, (values || []).length - 1);
+  const coords = points
+    .map(([index, value]) => {
+      const x = (index / last) * 100;
+      const y = 30 - ((value - min) / (max - min)) * 28;
+      return x.toFixed(2) + ',' + y.toFixed(2);
+    })
+    .join(' ');
+  return (
+    '<svg class="perf-spark-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">' +
+    '<polyline points="' + coords + '" vector-effect="non-scaling-stroke" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"></polyline>' +
+    '</svg>'
+  );
+}
+
+function renderPerfSparks(summary) {
+  const container = $('#perfSparks');
+  if (!container) return;
+  const series = (summary && summary.series) || {};
+  const rows = PERF_TRENDS.map((trend) => {
+    const values = series[trend.key] || [];
+    const present = values.filter((value) => value != null && Number.isFinite(Number(value)));
+    const latest = present.length ? present[present.length - 1] : null;
+    return (
+      '<div class="perf-spark-row">' +
+        '<span class="perf-spark-label">' + esc(trend.label) + '</span>' +
+        '<span class="perf-spark-value">' + esc(trend.format(latest)) + '</span>' +
+        '<span class="perf-spark-plot">' + perfSpark(values) + '</span>' +
+      '</div>'
+    );
+  });
+  container.innerHTML = rows.join('') || '<p class="muted">Waiting for samples…</p>';
+}
+
+function renderPerfStats(summary) {
+  const live = (summary && summary.live) || {};
+  const averages = (summary && summary.averages) || {};
+
+  perfSetText('#perfCpu', perfPct(live.cpu_pct));
+  perfSetText(
+    '#perfCpuSub',
+    averages.cpu_pct == null
+      ? 'System-wide busy time'
+      : '15m avg ' + perfPct(averages.cpu_pct) + ' · load ' + (live.load1 == null ? '—' : Number(live.load1).toFixed(2))
+  );
+
+  perfSetText('#perfRss', live.rss_bytes == null ? '—' : formatBytes(live.rss_bytes));
+  perfSetText(
+    '#perfRssSub',
+    averages.peak_rss_bytes == null
+      ? 'App process tree'
+      : '15m peak ' + formatBytes(averages.peak_rss_bytes) + ' · ' + (live.threads == null ? '—' : live.threads) + ' threads'
+  );
+
+  const aiBusy = Number(live.ai_processes) > 0 || Number(live.ai_rss_bytes) > 0;
+  perfSetText('#perfAiRss', aiBusy ? formatBytes(live.ai_rss_bytes || 0) : '—');
+  perfSetText(
+    '#perfAiRssSub',
+    aiBusy
+      ? (live.ai_processes == null ? 0 : live.ai_processes) + ' processes · ' + perfPct(live.ai_cpu_pct) + ' CPU'
+      : 'No AI processes running'
+  );
+
+  const vram = live.gpu_mem_used != null && live.gpu_mem_total
+    ? formatBytes(live.gpu_mem_used) + ' / ' + formatBytes(live.gpu_mem_total)
+    : 'GPU memory unavailable';
+  perfSetText('#perfGpu', live.gpu_util == null ? '—' : perfPct(live.gpu_util));
+  perfSetText(
+    '#perfGpuSub',
+    vram + ' · ' + (live.gpu_temp_c == null ? '—' : perfTemp(live.gpu_temp_c))
+  );
+}
+
+function renderPerfMeta(summary) {
+  const status = (summary && summary.status) || {};
+  const db = status.db || {};
+  const sampleSeconds = Number(S.settings.perf_sample_seconds) || 0;
+  perfSetText('#perfStatusText', status.running ? 'Collecting' : 'Paused');
+  const pill = $('#perfStatusPill');
+  if (pill) {
+    pill.classList.toggle('is-live', Boolean(status.running));
+    pill.classList.toggle('is-paused', !status.running);
+  }
+  const meta = [];
+  if (sampleSeconds) meta.push('every ' + sampleSeconds + 's');
+  if (status.last_sample_at) meta.push('last sample ' + relativeTime(status.last_sample_at));
+  if (db.samples) meta.push(db.samples.toLocaleString() + ' samples');
+  if (db.bytes) meta.push(formatBytes(db.bytes));
+  perfSetText('#perfSampleMeta', meta.join(' · ') || 'Waiting for samples…');
+  perfSetText(
+    '#perfSub',
+    status.last_error
+      ? 'Sampler warning: ' + status.last_error
+      : 'Live app, AI, and host metrics from the background sampler.'
+  );
+  if (summary && summary.error) perfSetText('#perfSub', summary.error);
+  const historyMeta = $('#perfHistoryMeta');
+  const totals = ((summary && summary.totals) || {}).today || {};
+  if (historyMeta) {
+    historyMeta.textContent = totals.runs
+      ? totals.runs + ' run' + (totals.runs === 1 ? '' : 's') + ' in the last 24h'
+      : 'No runs tracked in the last 24h';
+  }
+}
+
+function renderPerfModels(summary) {
+  const container = $('#perfModels');
+  if (!container) return;
+  const models = (summary && summary.models) || [];
+  if (!models.length) {
+    container.innerHTML = '<p class="muted">No model timings yet. Run a handoff with the local AI or OpenCode.</p>';
+    return;
+  }
+  const rows = models.map((model) => {
+    const runs = Number(model.runs) || 0;
+    const success = Number(model.success) || 0;
+    const failed = Number(model.failed) || 0;
+    const rate = success + failed ? Math.round((success / (success + failed)) * 100) + '%' : '—';
+    return (
+      '<tr>' +
+        '<td><span class="perf-model-name">' + esc(model.model) + '</span></td>' +
+        '<td>' + runs + '</td>' +
+        '<td>' + esc(rate) + '</td>' +
+        '<td>' + perfDuration(model.avg_wall_s) + '</td>' +
+        '<td>' + (model.avg_tokens_per_second == null ? '—' : Math.round(model.avg_tokens_per_second) + ' tok/s') + '</td>' +
+        '<td>' + (model.avg_ttft_ms == null ? '—' : perfMs(model.avg_ttft_ms)) + '</td>' +
+        '<td>' + esc(relativeTime(model.last_used)) + '</td>' +
+      '</tr>'
+    );
+  });
+  container.innerHTML =
+    '<div class="table-wrap"><table class="data-table perf-table">' +
+    '<thead><tr><th>Model</th><th>Runs</th><th>OK</th><th>Avg time</th><th>Speed</th><th>TTFT</th><th>Last used</th></tr></thead>' +
+    '<tbody>' + rows.join('') + '</tbody></table></div>';
+}
+
+function renderPerfRuns(summary) {
+  const container = $('#perfRuns');
+  if (!container) return;
+  const runs = (summary && summary.runs) || [];
+  if (!runs.length) {
+    container.innerHTML = '<p class="muted">No tracked runs yet. Enable tracking, then run the queue.</p>';
+    return;
+  }
+  const rows = runs.map((run) => {
+    const models = (run.models || []).map((entry) => entry.model).filter(Boolean);
+    const result = run.failed
+      ? '<span class="perf-result is-failed">' + run.failed + ' failed</span>'
+      : run.cancelled
+        ? '<span class="perf-result is-cancelled">' + run.cancelled + ' cancelled</span>'
+        : '<span class="perf-result is-ok">' + (run.success || 0) + ' ok</span>';
+    return (
+      '<tr>' +
+        '<td><a class="link-btn" href="#history/' + Number(run.run_id) + '" data-perf-run="' + Number(run.run_id) + '">#' + Number(run.run_id) + '</a></td>' +
+        '<td>' + esc(perfDate(run.finished_at || run.started_at)) + '</td>' +
+        '<td>' + esc(run.engine || '—') + '</td>' +
+        '<td>' + result + '</td>' +
+        '<td>' + perfDuration(run.wall_s) + '</td>' +
+        '<td>' + (run.peak_rss_bytes == null ? '—' : formatBytes(run.peak_rss_bytes)) + '</td>' +
+        '<td>' + (run.peak_gpu_mem == null ? '—' : formatBytes(run.peak_gpu_mem)) + '</td>' +
+        '<td>' + (run.tokens_per_second == null ? '—' : Math.round(run.tokens_per_second) + ' tok/s') + '</td>' +
+        '<td><span class="perf-run-models">' + esc(models.join(', ') || '—') + '</span></td>' +
+      '</tr>'
+    );
+  });
+  container.innerHTML =
+    '<div class="table-wrap"><table class="data-table perf-table">' +
+    '<thead><tr><th>Run</th><th>Finished</th><th>Engine</th><th>Result</th><th>Time</th><th>Peak RAM</th><th>GPU mem</th><th>Speed</th><th>Models</th></tr></thead>' +
+    '<tbody>' + rows.join('') + '</tbody></table></div>';
+}
+
+function renderPerfHealth(summary) {
+  const container = $('#perfHealth');
+  if (!container) return;
+  const status = (summary && summary.status) || {};
+  const db = status.db || {};
+  const llama = S.llama || {};
+  const rows = [
+    ['Sampler', status.running ? 'Running' : 'Paused'],
+    ['Last sample', status.last_sample_at ? relativeTime(status.last_sample_at) : '—'],
+    ['Samples stored', db.samples == null ? '—' : Number(db.samples).toLocaleString()],
+    ['Runs stored', db.runs == null ? '—' : Number(db.runs).toLocaleString()],
+    ['Database', db.bytes == null ? '—' : formatBytes(db.bytes) + ' · perf.db'],
+    ['llama.cpp', llama.state ? llama.state + (llama.model ? ' · ' + String(llama.model).split(/[\\/]/).pop() : '') : '—'],
+  ];
+  if (status.last_error) rows.push(['Last warning', status.last_error]);
+  container.innerHTML = rows
+    .map(
+      ([label, value]) =>
+        '<div class="perf-health-row"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>'
+    )
+    .join('');
+}
+
+function renderPerformance(summary) {
+  if (!summary) return;
+  renderPerfStats(summary);
+  renderPerfSparks(summary);
+  renderPerfMeta(summary);
+  renderPerfModels(summary);
+  renderPerfRuns(summary);
+  renderPerfHealth(summary);
+}
+
+function renderPerfFailure(message) {
+  perfSetText('#perfStatusText', 'Unavailable');
+  const pill = $('#perfStatusPill');
+  if (pill) {
+    pill.classList.remove('is-live');
+    pill.classList.add('is-paused');
+  }
+  perfSetText('#perfSub', message || 'Could not load performance data.');
+  const container = $('#perfSparks');
+  if (container) container.innerHTML = '<p class="muted">' + esc(message || 'Could not load performance data.') + '</p>';
+}
+
+async function loadPerformance() {
+  const stamp = (S.perf.requestId || 0) + 1;
+  S.perf.requestId = stamp;
+  try {
+    const data = await api('/api/performance/summary');
+    if (stamp !== S.perf.requestId) return;
+    if (!data || !data.enabled) {
+      applyPerformanceVisibility();
+      return;
+    }
+    S.perf.summary = data;
+    S.perf.loaded = true;
+    renderPerformance(data);
+    const samples = data.status && Number(data.status.samples);
+    if (S.tab === 'performance' && (!Number.isFinite(samples) || samples < 3)) {
+      setTimeout(() => {
+        if (S.tab === 'performance') loadPerformance();
+      }, 6000);
+    }
+  } catch (error) {
+    if (stamp !== S.perf.requestId) return;
+    renderPerfFailure(error.message);
+  }
+}
+
+function applyPerformanceState(live, current) {
+  if (!S.perf.summary) return;
+  S.perf.summary.live = live || S.perf.summary.live;
+  S.perf.summary.current = current || S.perf.summary.current;
+  if (S.runner && S.runner.state === 'running') {
+    S.perf.summary.running = true;
+  }
+  if (S.tab === 'performance') renderPerfStats(S.perf.summary);
+}
+
+function applyPerformanceVisibility() {
+  const enabled = Boolean(S.settings && S.settings.perf_enabled);
+  const tab = $('#tabPerformance');
+  if (tab) {
+    tab.hidden = !enabled;
+    if (!enabled) {
+      tab.classList.remove('is-active');
+      tab.setAttribute('aria-selected', 'false');
+    }
+  }
+  if (!enabled && S.tab === 'performance') {
+    applyTab('queue', false);
+  }
+}
+
+async function exportPerformance() {
+  const button = $('#perfExportBtn');
+  setPending(button, true, 'Exporting…');
+  try {
+    const data = await api('/api/performance/export');
+    downloadText('handoff-performance.json', JSON.stringify(data, null, 2), 'application/json');
+    toast('Performance history exported.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    setPending(button, false);
+  }
+}
+
+function resetPerformance() {
+  confirmDialog({
+    title: 'Reset performance history?',
+    text: 'Every sample, run summary, and model timing is deleted. This cannot be undone.',
+    confirm: 'Reset history',
+    danger: true,
+    onConfirm: async () => {
+      const data = await api('/api/performance/reset', { method: 'POST' });
+      S.perf.summary = data.summary || null;
+      if (S.perf.summary) renderPerformance(S.perf.summary);
+      toast('Performance history reset.', 'success');
+    },
+  });
+}
+
 /* -- live events --------------------------------------------------------- */
 function setConnected(live) {
   const badge = $('#connBadge');
@@ -1878,6 +2246,16 @@ function connectEvents() {
 
   source.addEventListener('model_download', (event) => {
     renderModelDownload(JSON.parse(event.data));
+  });
+
+  source.addEventListener('perf', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    if (data && data.run_finished != null) {
+      loadPerformance();
+      return;
+    }
+    if (data && data.live) applyPerformanceState(data.live, data.current);
   });
 }
 
@@ -2295,6 +2673,7 @@ function populateSettings(force = false) {
   updateEnginePanels();
   renderRetentionControls();
   loadModelProfiles();
+  applyPerformanceVisibility();
   S.settingsPopulated = true;
   captureSettingsSnapshot();
   setDirty(false);
@@ -3803,7 +4182,7 @@ function openPluginConfig(pluginId) {
             });
             const result = data.result || {};
             if (result.ok) {
-              toast('Test notification sent.', 'success');
+              toast(result.message || (result.results ? 'Test notification sent.' : 'Action completed.'), 'success');
             } else {
               const failures = (result.results || []).filter((entry) => !entry.ok)
                 .map((entry) => entry.provider + ': ' + entry.error).join(' · ');
@@ -4733,6 +5112,21 @@ function bindStaticEvents() {
   bindTabKeyboard();
   bindModelsTab();
 
+  if ($('#perfRefreshBtn')) $('#perfRefreshBtn').addEventListener('click', () => loadPerformance());
+  if ($('#perfExportBtn')) $('#perfExportBtn').addEventListener('click', exportPerformance);
+  if ($('#perfResetBtn')) $('#perfResetBtn').addEventListener('click', resetPerformance);
+  const perfRuns = $('#perfRuns');
+  if (perfRuns) {
+    perfRuns.addEventListener('click', (event) => {
+      const link = event.target.closest('[data-perf-run]');
+      if (!link) return;
+      event.preventDefault();
+      setTab('history');
+      const runId = Number(link.dataset.perfRun);
+      if (Number.isFinite(runId)) setTimeout(() => openRunDetail(runId), 150);
+    });
+  }
+
   $$('[data-goto]').forEach((button) => {
     button.addEventListener('click', () => setTab(button.dataset.goto));
   });
@@ -5496,7 +5890,7 @@ async function init() {
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');
   const [requestedTab, requestedDetail] = hash.split('/');
-  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'plugins'].includes(requestedTab) ? requestedTab : 'queue';
+  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'].includes(requestedTab) ? requestedTab : 'queue';
   applyTab(initialTab, false);
   await refreshState();
   connectEvents();
@@ -5510,6 +5904,11 @@ async function init() {
     if (document.visibilityState === 'visible' && S.tab === 'queue' && S.runner.state === 'idle' &&
         !S.modal && !S.dragFilename) {
       refreshFilesQuiet();
+    }
+  }, 60000);
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && S.tab === 'performance' && !S.modal) {
+      loadPerformance();
     }
   }, 60000);
 }
