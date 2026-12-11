@@ -184,6 +184,42 @@ def test_models_route_refuses_a_workdir_binary(client):
     assert "must not live in a folder the app controls" in response.get_json()["error"]
 
 
+def test_managed_llama_binary_is_trusted(client):
+    """The app's own installer path must be accepted for llama_binary.
+
+    The policy rejects the data folder as a whole, but the verified managed
+    llama.cpp install lives under data/tools/llama.cpp and is selected by the
+    installer, so saving it must not fail.
+    """
+    test_client, app_module, tmp_path = client
+    from handoff_runner import config
+
+    managed = (
+        config.TOOLS_DIR
+        / "llama.cpp"
+        / "b13146-cpu"
+        / "payload"
+        / "llama-b13146"
+        / "llama-server"
+    )
+    managed.parent.mkdir(parents=True)
+    managed.write_text("#!/bin/sh\necho managed\n", encoding="utf-8")
+    managed.chmod(0o755)
+
+    response = test_client.post("/api/settings", json={"llama_binary": str(managed)})
+    assert response.status_code == 200, response.get_json()
+    assert app_module.store.get_settings()["llama_binary"] == str(managed.resolve())
+
+    # A different script under the data folder is still rejected.
+    evil = config.DATA_DIR / "tools" / "evil"
+    evil.parent.mkdir(parents=True, exist_ok=True)
+    evil.write_text("#!/bin/sh\necho pwned\n", encoding="utf-8")
+    evil.chmod(0o755)
+    response = test_client.post("/api/settings", json={"llama_binary": str(evil)})
+    assert response.status_code == 400
+    assert "must not live in a folder the app controls" in response.get_json()["error"]
+
+
 def test_untrusted_roots_cover_app_and_work_folders(tmp_path, monkeypatch):
     from handoff_runner import binary_policy, config
 

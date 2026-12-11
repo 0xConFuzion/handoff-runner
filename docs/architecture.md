@@ -328,7 +328,9 @@ Defense in depth around the API:
 - **Binary policy** (`binary_policy.py`) – helper binaries configured in
   settings are resolved canonically and rejected if they live under a folder
   the app controls (workdir, handoff dir, data/backups/models dirs, the app
-  root), so an agent cannot point the app at code it wrote.
+  root), so an agent cannot point the app at code it wrote. The one exception
+  is `llama_binary` inside `data/tools/llama.cpp`, where the managed installer
+  writes its checksum- and version-verified builds.
 - **Environment allowlist** (`envpolicy.py`) – every helper subprocess
   (OpenCode CLI, llama-server, installer probes) runs with a scrubbed
   environment; only a fixed allowlist plus `HANDOFF_`/`OPENCODE_`/`LLAMA_`

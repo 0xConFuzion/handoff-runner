@@ -47,7 +47,13 @@ def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Pa
         workdir=str(current.get("workdir") or ""),
         handoff_dir=str(current.get("handoff_dir") or ""),
     )
-    return binary_policy.resolve_configured(value, roots, label=f"{key} binary")
+    # The managed llama.cpp installer writes into the app data folder by
+    # design, so that one subfolder is an explicit exception. OpenCode (and
+    # any other helper) stays fully untrusted under the data root.
+    allowed = (binary_policy.managed_llama_root(),) if key == "llama_binary" else ()
+    return binary_policy.resolve_configured(
+        value, roots, label=f"{key} binary", allowed_roots=allowed
+    )
 
 
 @bp.post("/api/settings")

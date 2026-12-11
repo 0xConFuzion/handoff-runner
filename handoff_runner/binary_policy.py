@@ -22,6 +22,17 @@ class UntrustedBinaryError(ValueError):
     """A helper binary resolves into an agent-writable or app-owned folder."""
 
 
+def managed_llama_root() -> Path:
+    """Folder where the app's verified llama.cpp installer writes binaries.
+
+    This is still inside the app-controlled data folder, so the general
+    policy rejects it; llama_binary alone may use it because the installer
+    downloads from the official releases and verifies the archive checksum
+    and the resulting ``--version`` output.
+    """
+    return sandbox.canonical(config.TOOLS_DIR / "llama.cpp")
+
+
 def app_untrusted_roots(*, workdir: str = "", handoff_dir: str = "") -> tuple[Path, ...]:
     """Folders a helper binary must never live in, resolved and deduplicated."""
     candidates: list[Path] = [
@@ -48,9 +59,22 @@ def app_untrusted_roots(*, workdir: str = "", handoff_dir: str = "") -> tuple[Pa
     return tuple(roots)
 
 
-def ensure_trusted(path: str | Path, roots: tuple[Path, ...], *, label: str = "helper binary") -> Path:
-    """Resolve *path* and raise :class:`UntrustedBinaryError` under any root."""
+def ensure_trusted(
+    path: str | Path,
+    roots: tuple[Path, ...],
+    *,
+    label: str = "helper binary",
+    allowed_roots: tuple[Path, ...] = (),
+) -> Path:
+    """Resolve *path* and raise :class:`UntrustedBinaryError` under any root.
+
+    ``allowed_roots`` are explicit exceptions checked first (currently the
+    app-managed llama.cpp install folder for ``llama_binary``).
+    """
     resolved = sandbox.canonical(path)
+    for allowed in allowed_roots:
+        if sandbox.is_inside(resolved, allowed):
+            return resolved
     for root in roots:
         if sandbox.is_inside(resolved, root):
             raise UntrustedBinaryError(
@@ -60,7 +84,13 @@ def ensure_trusted(path: str | Path, roots: tuple[Path, ...], *, label: str = "h
     return resolved
 
 
-def resolve_configured(configured: str, roots: tuple[Path, ...], *, label: str = "helper binary") -> Path | None:
+def resolve_configured(
+    configured: str,
+    roots: tuple[Path, ...],
+    *,
+    label: str = "helper binary",
+    allowed_roots: tuple[Path, ...] = (),
+) -> Path | None:
     """Resolve a user-supplied binary path/name and enforce the policy.
 
     Returns ``None`` when nothing resolves (the setting stays as typed and
@@ -80,7 +110,7 @@ def resolve_configured(configured: str, roots: tuple[Path, ...], *, label: str =
         resolved = Path(found) if found else None
     if resolved is None:
         return None
-    return ensure_trusted(resolved, roots, label=label)
+    return ensure_trusted(resolved, roots, label=label, allowed_roots=allowed_roots)
 
 
 def find_with_policy(configured: str, roots: tuple[Path, ...], fallback_name: str = "") -> str:
