@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -20,6 +21,8 @@ from typing import Any
 
 from handoff_runner import config
 from handoff_runner.web.settings_schema import NUMERIC_SETTINGS
+
+logger = logging.getLogger(__name__)
 
 # Engine and model settings a profile may define. Workspace, safety, and
 # secret settings are deliberately excluded.
@@ -122,13 +125,16 @@ def load(target: Path | None = None) -> dict[str, Any]:
         raw = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return result
-    except OSError as exc:
-        result["errors"].append(f"could not read the profile file: {exc}")
+    except OSError:
+        # Keep filesystem details (paths, errno text) out of the API response.
+        logger.exception("could not read the model profile file")
+        result["errors"].append("could not read the profile file")
         return result
     try:
         data = json.loads(raw)
-    except ValueError as exc:
-        result["errors"].append(f"invalid JSON: {exc}")
+    except ValueError:
+        logger.exception("invalid JSON in the model profile file")
+        result["errors"].append("invalid JSON")
         return result
     if not isinstance(data, dict):
         result["errors"].append("the profile file must contain a JSON object")
@@ -180,6 +186,72 @@ def load(target: Path | None = None) -> dict[str, Any]:
         result["active"] = ""
 
     return result
+
+
+def _write(profiles: dict[str, Any], active: str) -> str | None:
+    """Write the profile file, returning an error message on failure."""
+    try:
+        target = path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        save_data = {"active": active, "profiles": profiles}
+        target.write_text(
+            json.dumps(save_data, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        logger.exception("could not write the model profile file")
+        return "Failed to write profile file"
+    return None
+
+
+def save(name: str, data: dict[str, Any]) -> list[str]:
+    """Create or update a profile, returning validation warnings and errors."""
+    if not isinstance(name, str) or not name.strip():
+        return ["Profile name must be non-empty"]
+    name = name.strip()
+    if not re.fullmatch(r"[\w .@+-]{1,64}", name):
+        return ["Invalid profile name"]
+    if not isinstance(data, dict):
+        return ["Profile data must be an object"]
+
+    raw_settings = data.get("settings", {})
+    if not isinstance(raw_settings, dict):
+        return ["Settings must be an object"]
+
+    errors: list[str] = []
+    settings = _clean_settings(name, raw_settings, errors)
+    engine = data.get("engine") or settings.pop("engine", "")
+    if engine and not isinstance(engine, str):
+        errors.append("Engine must be text")
+        engine = ""
+    label = str(data.get("label") or name).strip() or name
+
+    current = load()
+    profiles = dict(current["profiles"])
+    profiles[name] = {
+        "label": label,
+        "engine": str(engine or "").strip(),
+        "settings": settings,
+    }
+    failure = _write(profiles, current["active"])
+    if failure:
+        errors.append(failure)
+    return errors
+
+
+def delete(name: str) -> bool:
+    """Delete a profile, returning whether it existed."""
+    if not isinstance(name, str) or not name.strip():
+        return False
+    name = name.strip()
+
+    current = load()
+    profiles = dict(current["profiles"])
+    if name not in profiles:
+        return False
+
+    del profiles[name]
+    active = current["active"] if current["active"] != name else ""
+    return _write(profiles, active) is None
 
 
 def applied_signature(data: dict[str, Any]) -> str:

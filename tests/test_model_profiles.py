@@ -167,6 +167,78 @@ def test_flat_profile_shorthand(profile_file):
     assert profile["settings"] == {"cli_model": "fast", "cli_plan_model": "tiny"}
 
 
+def test_save_profile_validation(profile_file):
+    assert "Profile name must be non-empty" in model_profiles.save("", {})
+    assert "Invalid profile name" in model_profiles.save("invalid/name", {})
+    assert "Profile data must be an object" in model_profiles.save("test", "not a dict")
+    assert model_profiles.save("test", {"engine": "local", "settings": {}}) == []
+
+
+def test_save_profile_with_settings(profile_file):
+    _write(profile_file, MINIMAL)
+
+    errors = model_profiles.save(
+        "new_profile",
+        {
+            "engine": "local",
+            "settings": {"model_path": "/models/new.gguf", "llama_ctx": 8192},
+        },
+    )
+    assert errors == []
+
+    data = model_profiles.load()
+    assert "new_profile" in data["profiles"]
+    assert data["profiles"]["new_profile"]["engine"] == "local"
+    assert data["profiles"]["new_profile"]["settings"] == {
+        "model_path": "/models/new.gguf",
+        "llama_ctx": "8192",
+    }
+    # Existing profiles are preserved.
+    assert {"small", "remote"} <= set(data["profiles"])
+
+
+def test_save_profile_drops_unknown_settings(profile_file):
+    _write(profile_file, MINIMAL)
+    errors = model_profiles.save(
+        "strict", {"settings": {"llama_port": 8080, "not_a_setting": 1}}
+    )
+    assert any("unknown setting ignored" in error for error in errors)
+    settings = model_profiles.load()["profiles"]["strict"]["settings"]
+    assert settings == {"llama_port": "8080"}
+
+
+def test_load_hides_filesystem_details(profile_file, monkeypatch):
+    def boom(self, encoding=None):
+        raise OSError(13, "Permission denied", "/secret/path/model-profiles.json")
+
+    monkeypatch.setattr(Path, "read_text", boom)
+    data = model_profiles.load()
+    assert data["errors"] == ["could not read the profile file"]
+    assert "/secret" not in " ".join(data["errors"])
+
+
+def test_save_hides_write_errors(profile_file, monkeypatch):
+    def boom(self, *args, **kwargs):
+        raise OSError(28, "No space left on device", "/secret/path")
+
+    monkeypatch.setattr(Path, "write_text", boom)
+    errors = model_profiles.save("test", {"engine": "local", "settings": {}})
+    assert errors == ["Failed to write profile file"]
+    assert "/secret" not in " ".join(errors)
+
+
+def test_delete_profile(profile_file):
+    _write(profile_file, MINIMAL)
+
+    assert model_profiles.delete("small") is True
+    data = model_profiles.load()
+    assert "small" not in data["profiles"]
+    assert "remote" in data["profiles"]
+    assert data["active"] == ""  # deleting the active profile clears it
+
+    assert model_profiles.delete("nonexistent") is False
+
+
 @pytest.fixture()
 def api_client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
@@ -208,6 +280,46 @@ def test_api_exposes_profiles(api_client):
     assert payload["active"] == "small"
     assert set(payload["profiles"]) == {"small", "remote"}
     assert payload["profiles"]["small"]["engine"] == "local"
+
+
+def test_api_model_profiles_crud(api_client):
+    client, _app_module, _tmp_path = api_client
+
+    response = client.post(
+        "/api/model-profiles",
+        json={
+            "name": "test_profile",
+            "profile": {"engine": "local", "settings": {"model_path": "/models/test.gguf"}},
+        },
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["profiles"]["test_profile"]["engine"] == "local"
+
+    response = client.post(
+        "/api/model-profiles",
+        json={
+            "name": "test_profile",
+            "profile": {
+                "engine": "api",
+                "settings": {
+                    "api_base_url": "http://localhost:1234",
+                    "api_model": "test-model",
+                },
+            },
+        },
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["profiles"]["test_profile"]["engine"] == "api"
+    assert (
+        payload["profiles"]["test_profile"]["settings"]["api_base_url"]
+        == "http://localhost:1234"
+    )
+
+    response = client.delete("/api/model-profiles/test_profile")
+    assert response.status_code == 200
+    assert "test_profile" not in response.get_json()["profiles"]
 
 
 def test_profiles_are_not_committed_but_the_example_is():

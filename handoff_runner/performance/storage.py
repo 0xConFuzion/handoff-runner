@@ -340,7 +340,8 @@ class PerfStore:
                 SELECT CAST((ts - ?) / ? AS INTEGER) AS bucket,
                        AVG(cpu_pct), MAX(rss_bytes), AVG(gpu_util), AVG(gpu_power_w),
                        AVG(cpu_temp_c), AVG(gpu_temp_c), AVG(disk_read_bps),
-                       AVG(disk_write_bps), AVG(ai_cpu_pct), AVG(kv_cache_pct)
+                       AVG(disk_write_bps), AVG(ai_cpu_pct), AVG(kv_cache_pct),
+                       AVG(gpu_mem_used), AVG(gpu_mem_total)
                 FROM samples
                 WHERE ts >= ?
                 GROUP BY bucket
@@ -360,6 +361,8 @@ class PerfStore:
             "disk_write": [],
             "ai_cpu": [],
             "kv_cache": [],
+            "gpu_mem_used": [],
+            "gpu_mem_total": [],
         }
         for row in rows:
             series["t"].append(round(cutoff + (row[0] or 0) * bucket, 1))
@@ -373,6 +376,8 @@ class PerfStore:
             series["disk_write"].append(_round(row[8]))
             series["ai_cpu"].append(_round(row[9]))
             series["kv_cache"].append(_round(row[10]))
+            series["gpu_mem_used"].append(_round(row[11]))
+            series["gpu_mem_total"].append(_round(row[12]))
         return series
 
     def averages(self, seconds: float = 900.0) -> dict[str, Any]:
