@@ -4,10 +4,10 @@ services:
       context: .
       target: vulkan
     image: handoff-runner:vulkan
-    # The reverse proxy routes to this internal port; no host port mapping is
-    # needed.
+    # Publish the app port. A reverse proxy can also route directly to the
+    # container's internal 8765; the mapping keeps it reachable on the host.
     ports:
-      -"8765:8765"
+      - "8765:8765"
     # bubblewrap needs user namespaces and the slave mount. Without these the
     # app refuses confined runs instead of running them loose.
     security_opt:
