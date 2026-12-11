@@ -106,6 +106,7 @@ def test_settings_sections_are_ordered_and_jumpable(e2e_page):
         "settings-engine",
         "settings-workspace",
         "settings-data",
+        "settings-performance",
         "settings-system",
     ]
 
