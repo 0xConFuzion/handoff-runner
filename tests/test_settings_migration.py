@@ -6,6 +6,10 @@ template). On upgrade, such settings are promoted to ``engine=opencode``
 with the plan-then-code workflow enabled, and a ``settings_version`` stamp
 ensures the migration runs exactly once.
 
+A later step (v2 -> v3) moves a working directory the operator never
+changed to ``HANDOFF_WORKDIR`` when the deployment sets one - the Docker
+compose files point it at the bind-mounted project folder.
+
 The policy is a pure function (``config.migrate_settings``) and the store
 exposes a small persistence helper (``Store.migrate_settings``). Both
 levels are covered here, in temp directories only.
@@ -207,6 +211,52 @@ class TestFreshInstall:
         assert store.get_settings()["engine"] == "opencode"
         # A fresh install keeps plan-then-code at its default (off).
         assert store.get_settings()["plan_then_code"] == "0"
+
+
+class TestWorkdirDefault:
+    """v2 -> v3: an untouched workdir follows HANDOFF_WORKDIR."""
+
+    def test_env_sets_default_workdir(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(config.ENV_WORKDIR, str(tmp_path))
+        assert config.default_settings()["workdir"] == str(tmp_path.resolve())
+
+    def test_without_env_the_default_is_the_checkout_root(self, monkeypatch):
+        monkeypatch.delenv(config.ENV_WORKDIR, raising=False)
+        assert config.default_settings()["workdir"] == str(config.BASE_DIR)
+
+    def test_relative_env_is_resolved_against_the_checkout(self, monkeypatch):
+        monkeypatch.setenv(config.ENV_WORKDIR, "project")
+        expected = str((config.BASE_DIR / "project").resolve())
+        assert config.default_settings()["workdir"] == expected
+
+    def test_unchanged_workdir_follows_env(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(config.ENV_WORKDIR, str(tmp_path))
+        changes = migrate_settings({"workdir": str(config.BASE_DIR)})
+        assert changes["workdir"] == str(tmp_path.resolve())
+        assert changes["settings_version"] == str(SETTINGS_VERSION)
+
+    def test_chosen_workdir_is_kept(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(config.ENV_WORKDIR, str(tmp_path))
+        assert migrate_settings({"workdir": "/srv/project"}) == {}
+
+    def test_missing_target_is_skipped(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(config.ENV_WORKDIR, str(tmp_path / "missing"))
+        assert migrate_settings({"workdir": str(config.BASE_DIR)}) == {}
+
+    def test_no_env_leaves_the_default_alone(self, monkeypatch):
+        monkeypatch.delenv(config.ENV_WORKDIR, raising=False)
+        assert migrate_settings({"workdir": str(config.BASE_DIR)}) == {}
+
+    def test_store_upgrade_moves_unchanged_workdir(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config, "detect_clis", lambda: [])
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.setenv(config.ENV_WORKDIR, str(project))
+        store = Store(tmp_path / "app.db")
+        store.set_settings({"workdir": str(config.BASE_DIR)})
+        store.ensure_settings(config.default_settings())
+        store.migrate_settings(config.migrate_settings)
+        assert store.get_settings()["workdir"] == str(project.resolve())
 
 
 def test_visibility_settings_are_known() -> None:

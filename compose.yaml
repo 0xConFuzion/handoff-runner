@@ -25,11 +25,16 @@ services:
       - /docker/handoff/data:/app/data       # default: ./data
       - /vm/models:/app/models               # default: ./models
       - /docker/handoff/handoffs:/app/handoffs  # default: ./handoffs
-      # Mount the projects agents may edit here, then set it as the
-      # Working directory in Settings (for example /workspace).
-      - ./workspace:/workspace
+      # The host project folder agents edit. It is mounted at /workspace and
+      # HANDOFF_WORKDIR below makes it the default Working directory, so a
+      # fresh install needs no Settings change. Point both at another host
+      # folder to work on a different project.
+      - /docker/handoff/workspace:/workspace
     environment:
-      # Must match the uid/gid that owns the host folders above.
+      # Owner of the host folders above. The entrypoint chowns the bind
+      # mounts to this uid/gid at startup.
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
+      # Default working directory inside the container (the mount above).
+      - HANDOFF_WORKDIR=/workspace
     restart: unless-stopped

@@ -14,7 +14,7 @@ and which optional integrations work out of the box.
 | GPU-accelerated llama.cpp | Native detection + managed install | Vulkan image with `/dev/dri`, or a host `llama-server` through **Local API** |
 | bubblewrap confinement | Works when installed | Shipped in the image; compose enables it (see below) |
 | OpenCode / other CLIs | Host install and sign-in | Install or mount them into the container |
-| Working directory | Any host path | Must be bind-mounted; set it in Settings |
+| Working directory | Any host path | Bind-mounted project folder, `/workspace` by default |
 | Data | `./data`, `./models`, `./handoffs` | The same folders as volumes |
 | Network | `127.0.0.1`, or `--host 0.0.0.0` + explicit `--allow-host` | Published on `127.0.0.1` only by default |
 
@@ -97,19 +97,21 @@ diff it against `profiles/apparmor/template.go` in that release.
 
 ### Using your own local mounts
 
-`compose.yaml` maps `./workspace` to `/workspace` and the app folders to
-`/app/...`. To work on an existing host project instead, edit the volume list:
+`compose.yaml` maps `/docker/handoff/workspace` to `/workspace` and the app
+folders to `/app/...`. To work on an existing host project instead, edit the
+volume list:
 
 ```yaml
 volumes:
   - /home/you/project:/workspace
-  - ./data:/app/data
+  - /docker/handoff/data:/app/data
 ```
 
-Then open **Settings** and set **Working directory** to `/workspace` (and
-**Handoff folder** to wherever your `.md` files live inside the container).
-The container path is what the app stores, so the same setting works on any
-machine that mounts the same location.
+`HANDOFF_WORKDIR=/workspace` (set in both compose files) makes that mount the
+default **Working directory**, so a fresh install needs no Settings change. If
+you mount the project somewhere else, set `HANDOFF_WORKDIR` to the container
+path (or change it in Settings). The container path is what the app stores, so
+the same setting works on any machine that mounts the same location.
 
 Permissions: the entrypoint chowns `/workspace` and the default app folders to
 `PUID`/`PGID` (default 1000). For an additional custom mount point, either set
@@ -129,9 +131,11 @@ need write access to the working directory.
 ### One-time container setup
 
 The image's defaults (`/app/handoffs`, `/app/models`, `/app/data`) are already
-mounted by `compose.yaml`. The working directory is not: mount the projects the
-agent may edit (the compose file maps `./workspace` to `/workspace`) and set
-**Settings → Working directory** to `/workspace` before the first real run.
+mounted by `compose.yaml`, and the host project folder is mounted at
+`/workspace` with `HANDOFF_WORKDIR=/workspace`, so it is the default **Working
+directory** on a fresh install. An existing installation keeps its saved
+Working directory; if it still points at the old default (`/app`) it is
+migrated to `/workspace` once on startup, otherwise set it in **Settings**.
 
 Settings are stored as absolute paths in `data/app.db`. If you move an existing
 installation into Docker, either mount host folders at the same paths or update
