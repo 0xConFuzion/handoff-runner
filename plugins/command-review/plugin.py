@@ -657,12 +657,13 @@ class CommandReviewService(BaseService):
             allow_workdir_writes=_truthy(config.get("allow_workdir_writes")),
             read_only=_truthy(approval.get("read_only")),
         )
+        # Add item_id and command to the verdict for consistency
+        judged["item_id"] = approval.get("item_id")
+        judged["command"] = command
         self._record_verdict(approval, judged, mode)
         if mode == "auto" and self._auto_act(approval_id, judged, config):
             return
-        self._publish_review({"kind": "approval", "approval_id": approval_id,
-                              "item_id": approval.get("item_id"),
-                              "command": command, "verdict": judged})
+        self._publish_approval_review(approval_id, approval.get("item_id"), command, judged)
         if judged["decision"] == "escalate" or judged["confidence"] != "high":
             self._enqueue_model_job(
                 {"kind": "approval", "approval_id": approval_id,
@@ -685,6 +686,8 @@ class CommandReviewService(BaseService):
                 with self._lock:
                     self._status["auto_allowed"] += 1
                 self._audit({"kind": "approval", "action": "auto_allow", "approval_id": approval_id, "verdict": judged})
+                # Broadcast auto-allowed verdict as a review event
+                self._publish_approval_review(approval_id, judged.get("item_id"), judged.get("command"), judged)
                 self._publish_status(force=True)
                 return True
         elif judged["decision"] == "deny" and judged["risk"] == "too_destructive":
@@ -693,6 +696,8 @@ class CommandReviewService(BaseService):
                 with self._lock:
                     self._status["auto_denied"] += 1
                 self._audit({"kind": "approval", "action": "auto_deny", "approval_id": approval_id, "verdict": judged})
+                # Broadcast auto-denied verdict as a review event
+                self._publish_approval_review(approval_id, judged.get("item_id"), judged.get("command"), judged)
                 self._publish_status(force=True)
                 return True
         return False
@@ -833,10 +838,11 @@ class CommandReviewService(BaseService):
                 return  # the human already decided; the verdict would be stale
             with self._lock:
                 self._status["model_verdicts"] += 1
-            self._publish_review(
-                {"kind": "approval", "approval_id": job.get("approval_id"),
-                 "item_id": job.get("item_id"), "command": job.get("command"),
-                 "verdict": model_verdict}
+            self._publish_approval_review(
+                job.get("approval_id"),
+                job.get("item_id"),
+                job.get("command"),
+                model_verdict
             )
             self._publish_status(force=True)
         elif job["kind"] == "failure":
@@ -1056,6 +1062,21 @@ class CommandReviewService(BaseService):
             self._ctx.manager.publish("review", payload)
         except Exception:  # noqa: BLE001
             pass
+
+    def _create_approval_review_payload(self, approval_id: str, item_id: int, command: str, verdict: dict[str, Any]) -> dict[str, Any]:
+        """Create a standardized review event payload for approval verdicts."""
+        return {
+            "kind": "approval",
+            "approval_id": approval_id,
+            "item_id": item_id,
+            "command": command,
+            "verdict": verdict
+        }
+
+    def _publish_approval_review(self, approval_id: str, item_id: int, command: str, verdict: dict[str, Any]) -> None:
+        """Publish an approval review event with consistent payload structure."""
+        payload = self._create_approval_review_payload(approval_id, item_id, command, verdict)
+        self._publish_review(payload)
 
     def _publish_status(self, force: bool = False) -> None:
         now = time.monotonic()
