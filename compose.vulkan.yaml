@@ -1,3 +1,8 @@
+# Vulkan deployment without Compose profiles.
+#
+#   docker compose -f compose.vulkan.yaml up -d --build
+#
+# Set HANDOFF_ALLOWED_HOSTS to the hostname(s) used to reach the app.
 services:
   handoff-runner:
     build:
@@ -16,8 +21,9 @@ services:
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
     group_add:
-      # Host GID for /dev/dri/renderD128 (`getent group render`).
-      - 989
+      # Host GID for /dev/dri/renderD128 (`getent group render`). Override
+      # RENDER_GID when the host uses a different value.
+      - "${RENDER_GID:-989}"
     volumes:
       - /docker/handoff/data:/app/data
       - /docker/handoff/handoffs:/app/handoffs
