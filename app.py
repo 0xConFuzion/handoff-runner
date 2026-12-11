@@ -22,6 +22,7 @@ from handoff_runner.web.routes import (
     model_sources,
     models,
     pages,
+    performance,
     plugins,
     queue,
     runs,
@@ -31,6 +32,7 @@ from handoff_runner.web.routes import (
 
 BLUEPRINTS = (
     pages,
+    performance,
     system,
     files,
     queue,

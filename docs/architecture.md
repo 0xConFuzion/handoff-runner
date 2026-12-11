@@ -22,6 +22,7 @@ handoff_runner/
   backup.py     Pre-run working-directory snapshots
   engines/      opencode.py, llamacpp.py, openai_api.py
   integrations/ downloads.py, llama_installer.py, huggingface.py
+  performance/  Opt-in sampler: probes.py, storage.py, collector.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, extensions
 templates/      Single-page shell + first-run check-in page
 static/         CSS design system and vanilla JS client
@@ -86,6 +87,31 @@ run_logs(id, run_id, item_id, ts, stream, text)
 - `run_logs` stores the streamed output. History lazy-loads item logs.
 - Parent run items are the source for the queue's “last run” and “changed since
   run” badges, so a child step never appears as a file's latest status.
+
+Performance history is separate, opt-in, and disposable:
+
+```sql
+-- data/perf.db (created on first enable, pruned in the background)
+samples(id, ts, run_id, item_id, cpu_pct, rss_bytes, pss_bytes, threads, fds,
+        sys_mem_used, sys_mem_total, sys_mem_pct, load1, gpu_util,
+        gpu_mem_used, gpu_mem_total, gpu_power_w, gpu_temp_c, cpu_temp_c,
+        nvme_temp_c, disk_read_bps, disk_write_bps, ai_rss_bytes, ai_cpu_pct,
+        app_cpu_pct, ai_processes, model)
+run_stats(run_id, engine, started_at, started_ts, finished_at, wall_s, items,
+          success, failed, cancelled, skipped, peak_rss_bytes,
+          peak_ai_rss_bytes, peak_gpu_mem, peak_gpu_temp_c, peak_cpu_temp_c,
+          gpu_power_avg_w, energy_wh, disk_read_bytes, disk_write_bytes,
+          prompt_tokens, completion_tokens, tokens_per_second, models)
+run_models(run_id, model, role)
+timings(id, ts, run_id, item_id, step, model, role, wall_ms, ttft_ms,
+        prompt_tokens, completion_tokens, prefill_ms, decode_ms,
+        prefill_tps, decode_tps)
+```
+
+The sampler is a single daemon thread owned by `web/deps.py`. Providers push
+per-step timings through `performance.emit_timing()`, which is a no-op while
+tracking is off. Run summaries are finalized when the run manager's snapshot
+turns terminal.
 
 ## Queue context query
 
@@ -345,6 +371,9 @@ rebuilds its terminal from the snapshot on reconnect and clears it when a new ru
 ID appears. `snapshot`, `status`, and the dedicated `approval` event carry
 `pending_approval`, so a reload reopens an active prompt. `tool` events carry
 structured tool activity; the same lines are persisted with `stream: "tool"`.
+A `perf` event carries throttled live performance samples while the opt-in
+sampler is enabled, and a `{"run_finished": id}` marker when a run summary is
+finalized.
 
 The start response is an older snapshot than the live stream. The client ignores
 it once SSE has reported running state for the same run, so a fast approval

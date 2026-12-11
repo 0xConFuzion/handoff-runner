@@ -11,9 +11,27 @@ from handoff_runner.agent.timing import (
     totals_summary,
 )
 from handoff_runner.agent.tools import ToolExecutor
+from handoff_runner.performance import emit_timing
 from handoff_runner.plugin_api import ProviderContext, ProviderResult
 from handoff_runner.providers.common import LineEmitter
 from handoff_runner.visibility import detail_level
+
+
+def _model_label(value: Any) -> str:
+    """Turn a model path into the short name the UI shows."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "/" in text or "\\" in text:
+        return text.replace("\\", "/").rsplit("/", 1)[-1]
+    return text
+
+
+def _llama_model(llama: Any) -> str:
+    try:
+        return str(llama.status().get("model") or "")
+    except Exception:  # noqa: BLE001 - telemetry must never break a run
+        return ""
 
 
 def run_agent_loop(
@@ -60,13 +78,39 @@ def run_agent_loop(
     level = detail_level(ctx.options)
     timing_total: dict[str, Any] = {}
     on_step = None
-    on_timing = None
     if level in {"normal", "verbose"}:
         on_step = lambda step, total: ctx.log(f"· step {step}/{total}", "system")
 
-        def on_timing(step: int, timing: dict[str, Any]) -> None:
-            append(timing_total, timing)
+    role = "plan" if ctx.options.get("_plan_pass") else "code"
+    model = _model_label(
+        ctx.options.get("_effective_model")
+        or ctx.item.get("model")
+        or _llama_model(ctx.llama)
+    )
+
+    def on_timing(step: int, timing: dict[str, Any]) -> None:
+        append(timing_total, timing)
+        if level in {"normal", "verbose"}:
             ctx.log(format_step(step, timing), "system")
+        emit_timing(
+            {
+                "run_id": ctx.run_id,
+                "item_id": ctx.item.get("id"),
+                "step": step,
+                "model": model,
+                "role": role,
+                **{key: timing.get(key) for key in (
+                    "wall_ms",
+                    "ttft_ms",
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "prefill_ms",
+                    "decode_ms",
+                    "prefill_tps",
+                    "decode_tps",
+                )},
+            }
+        )
 
     reasoning = None
     if level == "verbose":

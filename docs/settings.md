@@ -323,6 +323,25 @@ For manual cleanup, copy the desired path with the buttons above and remove it
 from the filesystem. For a manual restore, unzip the snapshot over the working
 directory with `unzip <snapshot>.zip -d /path/to/workdir`.
 
+## Performance
+
+The **Performance** card controls opt-in telemetry. It is off by default; no
+sampling happens and no database is created until you enable it.
+
+- **Track performance** (`perf_enabled`) starts a background sampler and shows
+  the **Performance** tab. The tab is hidden while tracking is off.
+- **Sample every N seconds** (`perf_sample_seconds`, 1–3600, default 5).
+- **Keep N days of history** (`perf_history_days`, 1–3650, default 14).
+- **Storage cap MB** (`perf_max_mb`, default 512; `0` disables the cap).
+- **What to sample**: AI processes, GPU, power, temperatures, and disk I/O can
+  each be turned off independently.
+
+History lives in its own `data/perf.db` and is pruned automatically. The
+Performance tab shows live stats, a 15-minute trend strip, model aggregates,
+run history, a health card, **Export** (JSON), and **Reset**. See
+[Performance tracking](performance.md) for the metrics, Docker mounts for
+sensors, and `/healthz`.
+
 ## Plugins
 
 The **Plugins** view lists providers and workflows:

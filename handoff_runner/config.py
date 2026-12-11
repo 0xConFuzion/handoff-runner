@@ -185,6 +185,16 @@ def default_settings() -> dict[str, str]:
         "backup_retention_mode": "keep_all",
         "max_backups": "0",
         "backup_retention_days": "0",
+        # Performance tracking (opt-in)
+        "perf_enabled": "0",
+        "perf_sample_seconds": "5",
+        "perf_history_days": "14",
+        "perf_max_mb": "512",
+        "perf_track_ai": "1",
+        "perf_track_gpu": "1",
+        "perf_track_power": "1",
+        "perf_track_temps": "1",
+        "perf_track_disk_io": "1",
     }
 
 

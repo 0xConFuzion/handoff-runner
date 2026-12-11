@@ -32,6 +32,7 @@
         </button>
         <button class="segmented-item" id="tabHistory" data-tab="history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1">History</button>
         <button class="segmented-item" id="tabModels" data-tab="models" role="tab" aria-selected="false" aria-controls="panel-models" tabindex="-1">Models</button>
+        <button class="segmented-item" id="tabPerformance" data-tab="performance" role="tab" aria-selected="false" aria-controls="panel-performance" tabindex="-1" hidden>Performance</button>
         <button class="segmented-item" id="tabSettings" data-tab="settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
         <button class="segmented-item" id="tabPlugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1">Plugins</button>
       </nav>
@@ -341,6 +342,95 @@
       </div>
     </section>
 
+    <!-- Performance -->
+    <section class="tab-panel" id="panel-performance" data-panel="performance" role="tabpanel" aria-labelledby="tabPerformance">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Telemetry</p>
+          <h1>Performance</h1>
+          <p class="page-sub" id="perfSub">Live app, AI, and host metrics from the background sampler.</p>
+        </div>
+        <div class="page-head-actions">
+          <span class="perf-status" id="perfStatusPill">
+            <span class="perf-status-dot" aria-hidden="true"></span>
+            <span id="perfStatusText">Starting…</span>
+          </span>
+          <button class="btn btn-small btn-secondary" id="perfRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+          <button class="btn btn-small btn-secondary" id="perfExportBtn" type="button">Export</button>
+          <button class="btn btn-small btn-secondary" id="perfResetBtn" data-icon="trash" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div class="perf-stats" id="perfStats">
+        <div class="perf-stat">
+          <span class="perf-stat-label">System CPU</span>
+          <strong id="perfCpu">—</strong>
+          <span class="perf-stat-sub" id="perfCpuSub">Waiting for the first sample</span>
+        </div>
+        <div class="perf-stat">
+          <span class="perf-stat-label">App memory</span>
+          <strong id="perfRss">—</strong>
+          <span class="perf-stat-sub" id="perfRssSub">—</span>
+        </div>
+        <div class="perf-stat">
+          <span class="perf-stat-label">AI memory</span>
+          <strong id="perfAiRss">—</strong>
+          <span class="perf-stat-sub" id="perfAiRssSub">—</span>
+        </div>
+        <div class="perf-stat">
+          <span class="perf-stat-label">GPU</span>
+          <strong id="perfGpu">—</strong>
+          <span class="perf-stat-sub" id="perfGpuSub">—</span>
+        </div>
+      </div>
+
+      <section class="card perf-trends-card">
+        <div class="card-head">
+          <div>
+            <h2>Last 15 minutes</h2>
+            <p class="muted">Averaged per sample. Values refresh as the collector writes new rows.</p>
+          </div>
+          <span class="perf-window" id="perfSampleMeta">—</span>
+        </div>
+        <div class="perf-sparks" id="perfSparks">
+          <p class="muted">Waiting for samples…</p>
+        </div>
+      </section>
+
+      <div class="perf-columns">
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Models in use</h2>
+              <p class="muted">Grouped from run records and per-step timings.</p>
+            </div>
+          </div>
+          <div id="perfModels"><p class="muted">No model timings yet.</p></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Health</h2>
+              <p class="muted">Sampler, storage, and the local model server.</p>
+            </div>
+          </div>
+          <div class="perf-health" id="perfHealth"><p class="muted">Loading…</p></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Run history</h2>
+            <p class="muted">Per-run peaks and totals captured while the sampler was enabled.</p>
+          </div>
+          <span class="perf-window" id="perfHistoryMeta">—</span>
+        </div>
+        <div id="perfRuns"><p class="muted">No tracked runs yet.</p></div>
+      </section>
+    </section>
+
     <!-- Settings -->
     <section class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tabSettings">
       <div class="page-head">
@@ -355,6 +445,7 @@
         <button type="button" data-settings-jump="settings-engine" class="is-active">Engine</button>
         <button type="button" data-settings-jump="settings-workspace">Workspace</button>
         <button type="button" data-settings-jump="settings-data">Data &amp; backups</button>
+        <button type="button" data-settings-jump="settings-performance">Performance</button>
         <button type="button" data-settings-jump="settings-system">System</button>
       </nav>
 
@@ -818,6 +909,73 @@
                 alone. The restore action creates a pre-restore backup first.
               </div>
             </div>
+          </div>
+        </section>
+
+        <section class="card settings-card" id="settings-performance">
+          <div class="card-head">
+            <div>
+              <h2>Performance</h2>
+              <p class="muted">Opt-in telemetry for the app, the local AI, and the host.</p>
+            </div>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>Track performance</strong>
+              <p class="muted">Samples CPU, memory, GPU, temperatures, and disk I/O in the background and shows a Performance tab. Off by default; no database is created until you enable it.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="perf_enabled" aria-label="Track performance"><span></span></label>
+          </div>
+
+          <div class="field-grid two">
+            <label class="field">
+              <span>Sample every <em>seconds</em></span>
+              <input name="perf_sample_seconds" type="number" min="1" max="3600" step="1">
+              <small class="field-hint">1–3600 seconds. 5 seconds is a good balance.</small>
+            </label>
+            <label class="field">
+              <span>Keep <em>days</em> of history</span>
+              <input name="perf_history_days" type="number" min="1" max="3650" step="1">
+              <small class="field-hint">Older samples are pruned automatically.</small>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Storage cap <em>MB</em></span>
+            <input name="perf_max_mb" type="number" min="0" max="100000" step="1">
+            <small class="field-hint">0 = no size cap. The oldest samples are dropped first.</small>
+          </label>
+
+          <h3 class="settings-subhead">What to sample</h3>
+          <div class="perf-track-grid">
+            <div class="switch-row switch-row-compact">
+              <div><strong>AI processes</strong><p class="muted">RSS and CPU for llama.cpp and agent subprocesses.</p></div>
+              <label class="switch"><input type="checkbox" name="perf_track_ai" aria-label="Track AI process usage"><span></span></label>
+            </div>
+            <div class="switch-row switch-row-compact">
+              <div><strong>GPU</strong><p class="muted">Utilisation, VRAM, and temperature via <code>nvidia-smi</code> or sysfs.</p></div>
+              <label class="switch"><input type="checkbox" name="perf_track_gpu" aria-label="Track GPU usage"><span></span></label>
+            </div>
+            <div class="switch-row switch-row-compact">
+              <div><strong>Power</strong><p class="muted">GPU watts plus RAPL package energy when readable.</p></div>
+              <label class="switch"><input type="checkbox" name="perf_track_power" aria-label="Track power draw"><span></span></label>
+            </div>
+            <div class="switch-row switch-row-compact">
+              <div><strong>Temperatures</strong><p class="muted">CPU, GPU, and NVMe sensors from <code>/sys/class/hwmon</code>.</p></div>
+              <label class="switch"><input type="checkbox" name="perf_track_temps" aria-label="Track temperatures"><span></span></label>
+            </div>
+            <div class="switch-row switch-row-compact">
+              <div><strong>Disk I/O</strong><p class="muted">Physical device throughput from <code>/proc/diskstats</code>.</p></div>
+              <label class="switch"><input type="checkbox" name="perf_track_disk_io" aria-label="Track disk throughput"><span></span></label>
+            </div>
+          </div>
+
+          <div class="note">
+            <strong>Running in Docker?</strong>
+            Temperatures and package power need <code>/sys/class/hwmon</code> and
+            <code>/sys/class/powercap</code> mounted read-only into the container.
+            Everything else degrades to “unavailable” when a probe is missing.
           </div>
         </section>
 

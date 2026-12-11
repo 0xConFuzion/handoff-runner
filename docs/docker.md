@@ -111,6 +111,18 @@ Then open **Settings** and set **Working directory** to `/workspace` (and
 The container path is what the app stores, so the same setting works on any
 machine that mounts the same location.
 
+For the opt-in **Performance** tab, add the sensor trees if you want host
+temperatures and package power (both are safe to mount read-only):
+
+```yaml
+volumes:
+  - /sys/class/hwmon:/sys/class/hwmon:ro
+  - /sys/class/powercap:/sys/class/powercap:ro
+```
+
+Without them the tab still works; those rows show `—`. See
+[Performance tracking](performance.md#docker-and-containers).
+
 Permissions: the entrypoint chowns `/workspace` and the default app folders to
 `PUID`/`PGID` (default 1000). For an additional custom mount point, either set
 `PUID`/`PGID` to your host user's ids, or list the container path in

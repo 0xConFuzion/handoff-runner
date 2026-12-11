@@ -232,6 +232,8 @@ def api_settings_save():
         deps.manager.llama.stop()
 
     deps.store.set_settings(updated)
+    if any(key.startswith("perf_") for key in updated):
+        deps.apply_performance_state()
     if "handoff_dir" in updated or "workdir" in updated:
         deps.store.sync_queue(helpers.resolve_dir(helpers.raw_settings()["handoff_dir"]))
     if not deps.manager.is_running:
