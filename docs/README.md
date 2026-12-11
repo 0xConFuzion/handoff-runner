@@ -48,7 +48,8 @@ The recent UI and engine pass added:
   estimates;
 - a fourth **Local API** engine for existing OpenAI-compatible servers;
 - an opt-in **Performance** tab with app/AI/GPU metrics, model throughput,
-  run history, retention, `/healthz`, and Docker sensor mounts;
+  run history, retention, `/healthz`, Docker sensor mounts, and a scheduled
+  exporter/alert service;
 - a modular provider/importer/workflow registry with bundled OpenCode, Markdown
   Tasks, and Plan-then-code plugins;
 - **Import tasks**: preview a markdown plan or checklist as individual queue

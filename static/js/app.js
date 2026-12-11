@@ -4182,7 +4182,7 @@ function openPluginConfig(pluginId) {
             });
             const result = data.result || {};
             if (result.ok) {
-              toast('Test notification sent.', 'success');
+              toast(result.message || (result.results ? 'Test notification sent.' : 'Action completed.'), 'success');
             } else {
               const failures = (result.results || []).filter((entry) => !entry.ok)
                 .map((entry) => entry.provider + ': ' + entry.error).join(' · ');

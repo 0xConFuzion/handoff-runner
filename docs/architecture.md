@@ -23,7 +23,7 @@ handoff_runner/
   engines/      opencode.py, llamacpp.py, openai_api.py
   integrations/ downloads.py, llama_installer.py, huggingface.py
   performance/  Opt-in sampler: probes.py, storage.py, collector.py
-plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, extensions
+plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, perf exporter, extensions
 templates/      Single-page shell + first-run check-in page
 static/         CSS design system and vanilla JS client
 ```

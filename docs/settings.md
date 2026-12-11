@@ -338,7 +338,9 @@ sampling happens and no database is created until you enable it.
 
 History lives in its own `data/perf.db` and is pruned automatically. The
 Performance tab shows live stats, a 15-minute trend strip, model aggregates,
-run history, a health card, **Export** (JSON), and **Reset**. See
+run history, a health card, **Export** (JSON), and **Reset**. For scheduled JSON
+snapshots, webhook pushes, and thermal/memory alerts, enable the bundled
+**Performance exporter** service in Plugins. See
 [Performance tracking](performance.md) for the metrics, Docker mounts for
 sensors, and `/healthz`.
 

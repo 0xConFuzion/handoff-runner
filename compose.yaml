@@ -33,3 +33,22 @@ services:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
     restart: unless-stopped
+    healthcheck:
+      # The app answers /healthz without a session (Host-guarded). A stopped
+      # llama-server or missing sensors do not fail it; only an unreadable
+      # queue database does.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              with urllib.request.urlopen("http://127.0.0.1:8765/healthz", timeout=3) as response:
+                  sys.exit(0 if response.status == 200 else 1)
+          except Exception:
+              sys.exit(1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

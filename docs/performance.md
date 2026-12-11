@@ -82,6 +82,39 @@ Inside a container, host-wide CPU and disk numbers describe the container's
 view of `/proc` (usually the host namespace unless a PID namespace limits it).
 Treat them as host values, and use the AI/app rows for the container's own use.
 
+## Exporter and alerts (optional plugin)
+
+Enable **Performance exporter** in **Plugins** to consume the history without a
+browser session:
+
+- every interval (default 60 seconds) it writes
+  `data/perf-export/latest.json` atomically, owner-readable only. The snapshot
+  contains the tracking summary, the latest sample, today/all totals, recent
+  runs, and per-model aggregates from the last seven days;
+- an optional **POST snapshot URL** receives the same JSON. Use `https://`
+  anywhere; plain `http://` is accepted only for loopback addresses;
+- **Export now** in the plugin's actions writes/pushes immediately.
+
+The exporter also raises alerts on the same event bus as the watchdog, so the
+bundled **Notifications** service can deliver them to Slack, Discord, and the
+rest:
+
+| Rule | Default trigger |
+| --- | --- |
+| `perf.cpu_temp` | CPU temperature ≥ 85 °C |
+| `perf.gpu_temp` | GPU temperature ≥ 85 °C |
+| `perf.app_memory` | App RSS ≥ 4096 MB |
+| `perf.stalled` | no new sample for 300 seconds while tracking is enabled |
+| `perf.export_failed` | three failed webhook pushes in a row |
+
+Thresholds are plugin settings; `0` disables a rule. `cooldown_seconds` limits
+repeat alerts, and each rule publishes a recovery (`resolve`) when it clears, so
+pager-style notifiers close the incident. Export failures never include the
+webhook URL in status or alerts.
+
+Alerting requires tracking to be enabled; with tracking off the exporter waits
+quietly and writes nothing. It never creates or writes `perf.db`.
+
 ## Health endpoint
 
 `GET /healthz` is a minimal, unauthenticated liveness probe for container
@@ -93,7 +126,8 @@ otherwise. A stopped llama-server or missing sensors do **not** fail it:
 ```
 
 The Host guard still applies, so the probe must use `127.0.0.1`/`localhost` or
-an approved host.
+an approved host. Both bundled compose files use it as their `healthcheck`
+command (Python standard library, no `curl` needed).
 
 ## API
 

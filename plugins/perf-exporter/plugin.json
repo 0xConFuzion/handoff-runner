@@ -1,0 +1,10 @@
+{
+  "id": "perf-exporter",
+  "name": "Performance exporter",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "service",
+  "entry": "plugin.py",
+  "description": "Snapshots opt-in performance history to JSON, optionally POSTs it to a webhook, and raises alerts for hot CPUs/GPUs, high app memory, a stalled sampler, or repeated export failures.",
+  "enabled_by_default": false
+}

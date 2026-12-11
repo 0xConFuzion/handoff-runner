@@ -56,6 +56,11 @@ docker compose up --build         # bare, http://127.0.0.1:8765
 docker compose --profile vulkan up -d handoff-runner-vulkan   # Vulkan, :8766
 ```
 
+Both compose files define a container `healthcheck` that calls `/healthz` with
+Python's standard library every 30 seconds (no `curl` required). `docker ps`
+shows `healthy` once the queue database is readable; a stopped llama-server or
+missing sensors do not make it unhealthy.
+
 The same per-command confinement works inside the container. The image
 ships bubblewrap, and `compose.yaml` runs the service with
 `seccomp:unconfined` and `apparmor=unconfined`. Docker's default seccomp
