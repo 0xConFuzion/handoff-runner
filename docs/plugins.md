@@ -36,6 +36,7 @@ These are always enabled and cannot be removed.
 | `opencode` | Provider | Enabled |
 | `markdown-tasks` | Importer | Enabled |
 | `plan-then-code` | Workflow | Follows the Workspace toggle |
+| `git-branch-per-run` | Workflow | Disabled |
 | `watchdog` | Service | Disabled |
 | `notifications` | Service | Disabled |
 | `perf-exporter` | Service | Disabled |
