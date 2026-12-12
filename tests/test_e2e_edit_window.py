@@ -57,10 +57,10 @@ def test_edit_window_model_and_mode_change(e2e_page):
     # Wait for the modal to close and verify the save was successful
     page.wait_for_selector(".modal.is-active", state="detached")
     
-    # Verify the model was saved by checking the queue item
+    # One compact chip: steps mode wins over the model chip.
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.wait_for(state="visible")
-    assert row.locator(".badge.is-model").text_content() == "test-model-123"
+    assert row.locator(".badge.is-steps").text_content() == "Steps"
     
     # Reopen to verify changes persist
     edit_button.click()
@@ -83,16 +83,12 @@ def test_edit_window_model_and_mode_change(e2e_page):
 
 
 def test_edit_window_step_model_change(e2e_page):
-    """Test changing step models when steps exist."""
+    """The steps panel is read-only; step models live in the Edit window."""
     page, app = e2e_page.page, e2e_page.app
-    
-    # Create a test handoff file with steps
+
     (e2e_page.handoffs / HANDOFF_FILENAME).write_text(HANDOFF_TEXT, encoding="utf-8")
 
-    # Navigate to the queue
     page.goto(e2e_page.base)
-    
-    # Enable per-step models through Settings form
     page.click("#tabSettings")
     toggle = page.locator('[name="enable_step_models"]')
     toggle.wait_for(state="visible")
@@ -101,55 +97,32 @@ def test_edit_window_step_model_change(e2e_page):
     page.wait_for_function(
         "document.querySelector('#saveState').textContent === 'All changes saved'"
     )
-    
-    # Go back to queue tab
     page.click("#tabQueue")
-    
-    # Find our test item in the queue and open preview to enable steps mode
+
     row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
     row.wait_for(state="visible")
-    
-    # Enable steps mode through preview
     row.locator('[data-act="steps-preview"]').click()
     page.wait_for_selector(".queue-steps")
-    
-    # Verify the step model field appears
     page.wait_for_function(
-        "(count) => document.querySelectorAll('.queue-step-model').length === count",
-        arg=2  # Two steps in our test file
+        "(count) => document.querySelectorAll('.queue-steps .queue-step').length === count",
+        arg=2,
     )
-    
-    # Change the first step model
-    step_model_field = page.locator(".queue-step-model").first
-    step_model_field.fill("step-model-1")
-    
-    # Save the change (simulating tab press to trigger save)
-    with page.expect_response(
-        lambda response: response.url.endswith("/api/queue/step-model")
-        and response.request.method == "POST"
-    ) as response_info:
-        step_model_field.press("Tab")
-    assert response_info.value.ok
-    
-    # Verify the model was saved in the store
-    entry = app.store.get_queue_entry(HANDOFF_FILENAME)
-    assert len(entry["step_models"]) == 1
-    
-    # Reopen edit window to verify the change persists
+    # No editable step-model inputs in the panel.
+    assert page.locator(".queue-step-model").count() == 0
+
+    # The Edit window owns the step-model inputs.
     row.locator('[data-act="edit"]').click()
     modal = page.locator(".modal.is-active")
     modal.wait_for(state="visible")
-    
-    # Verify step model is shown in the edit form (this might be more complex depending on implementation)
-    # For now, we'll just ensure the edit window opens and we can save
-    
-    # Close modal
-    page.locator("#cancelEditBtn").click()
+    fields = modal.locator('[name^="step_model:"]')
+    assert fields.count() == 2
+    step_key = fields.first.get_attribute("name").split("step_model:", 1)[1]
+    fields.first.fill("step-model-1")
+    modal.locator("#saveHandoffBtn").click()
     page.wait_for_selector(".modal.is-active", state="detached")
-    
-    # Verify step models are still saved in database
+
     entry = app.store.get_queue_entry(HANDOFF_FILENAME)
-    assert len(entry["step_models"]) == 1
+    assert entry["step_models"][step_key]["model"] == "step-model-1"
 
 
 def test_edit_window_save_path_regression(e2e_page):
@@ -211,4 +184,45 @@ def test_edit_window_save_path_regression(e2e_page):
     
     # Close modal without saving to avoid interfering with other tests
     page.locator("#cancelEditBtn").click()
+    page.wait_for_selector(".modal.is-active", state="detached")
+
+def test_edit_window_step_models_persist(e2e_page):
+    """Step-model overrides are edited in the Edit window and persist."""
+    page, app = e2e_page.page, e2e_page.app
+
+    (e2e_page.handoffs / HANDOFF_FILENAME).write_text(HANDOFF_TEXT, encoding="utf-8")
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    toggle = page.locator('[name="enable_step_models"]')
+    toggle.wait_for(state="visible")
+    toggle.check()
+    page.click("#saveBtn")
+    page.wait_for_function(
+        "document.querySelector('#saveState').textContent === 'All changes saved'"
+    )
+    page.click("#tabQueue")
+
+    row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
+    row.wait_for(state="visible")
+    row.locator('[data-act="edit"]').click()
+    modal = page.locator(".modal.is-active")
+    modal.wait_for(state="visible")
+
+    fields = modal.locator('[name^="step_model:"]')
+    assert fields.count() == 2
+    step_key = fields.first.get_attribute("name").split("step_model:", 1)[1]
+    fields.first.fill("step-model-1")
+    modal.locator("#saveHandoffBtn").click()
+    page.wait_for_selector(".modal.is-active", state="detached")
+
+    entry = app.store.get_queue_entry(HANDOFF_FILENAME)
+    assert entry["step_models"][step_key]["model"] == "step-model-1"
+
+    # Reopen the window: the saved value is shown again.
+    row.locator('[data-act="edit"]').click()
+    modal = page.locator(".modal.is-active")
+    modal.wait_for(state="visible")
+    assert modal.locator('[name="step_model:' + step_key + '"]').input_value() == "step-model-1"
+    modal.locator("#cancelEditBtn").click()
     page.wait_for_selector(".modal.is-active", state="detached")

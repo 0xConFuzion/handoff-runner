@@ -328,3 +328,58 @@ def test_model_profile_fills_fields_and_saves(e2e_page):
     assert saved["engine"] == "api"
     assert saved["api_model"] == "qwen3-coder"
     assert saved["api_plan_model"] == "qwen3-8b"
+
+
+def test_model_profile_save_update_reload_delete(e2e_page):
+    import json
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "local", "model_path": ""})
+
+    data_dir = e2e_page.config.DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "model-profiles.json").write_text(
+        json.dumps({"profiles": {}}), encoding="utf-8"
+    )
+
+    answers = {"name": "profile-one"}
+    page.on("dialog", lambda dialog: dialog.accept(answers["name"]))
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#modelProfileSelect")
+    page.click("#modelProfileReload")
+
+    # Save the current settings as a new profile.
+    page.click("#modelProfileSave")
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    saved = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" in saved["profiles"]
+
+    # Update the stored profile from the form.
+    page.select_option("#modelProfileSelect", "profile-one")
+    page.locator('[name="llama_ctx"]').fill("8192")
+    page.click("#modelProfileUpdate")
+    page.wait_for_function(
+        "() => document.querySelector('#modelProfileSelect').value === 'profile-one'"
+    )
+    updated = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert updated["profiles"]["profile-one"]["settings"]["llama_ctx"] in ("8192", 8192)
+
+    # It survives a reload of the profile list.
+    page.click("#modelProfileReload")
+    assert page.locator(
+        "#modelProfileSelect option[value='profile-one']"
+    ).count() == 1
+
+    # Delete it and confirm the list updates.
+    page.click("#modelProfileDelete")
+    page.wait_for_function(
+        "() => !Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    deleted = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" not in deleted["profiles"]

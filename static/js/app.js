@@ -782,20 +782,19 @@ function renderQueue(preserveFocus = true) {
     row.setAttribute('aria-label', file.filename + (file.enabled ? '' : ' (paused)'));
     const disableAttr = running ? ' disabled' : '';
     const runTitle = running ? 'A run is already in progress' : 'Run this handoff';
-    // Create compact status chips with tooltips
+    // One compact status chip: Steps -> Model -> Paused -> Changed -> last run.
     let statusChip = '';
     if (file.mode === 'steps') {
-      statusChip += '<span class="badge is-steps" title="Steps mode">Steps</span>';
-    }
-    if (file.model) {
-      statusChip += '<span class="badge is-model" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
-    }
-    if (!file.enabled) {
-      statusChip += '<span class="badge" title="Paused">Paused</span>';
+      statusChip = '<span class="badge is-steps" title="Steps mode">Steps</span>';
+    } else if (file.model) {
+      statusChip = '<span class="badge is-model" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
+    } else if (!file.enabled) {
+      statusChip = '<span class="badge" title="Paused">Paused</span>';
     } else if (file.changed_since_run) {
-      statusChip += '<span class="badge is-stale" title="Changed since last run">Changed</span>';
+      statusChip = '<span class="badge is-stale" title="Changed since last run">Changed</span>';
+    } else {
+      statusChip = lastRunBadge(file);
     }
-    if (!statusChip) statusChip = lastRunBadge(file);
     row.innerHTML =
       '<button class="grip" type="button" tabindex="-1" aria-label="Drag to reorder">' + icon('grip') + '</button>' +
       '<span class="queue-index">' + String(index + 1).padStart(2, '0') + '</span>' +
@@ -841,12 +840,9 @@ function renderQueue(preserveFocus = true) {
             '<span class="queue-step-title">' + esc(task.title) + '</span>' +
             '<span class="queue-step-lines">' + esc(task.start_line) + '–' + esc(task.end_line) + '</span>' +
             (task.completed ? '<span class="badge">Done</span>' : '') +
-            (configured
-              ? '<input class="queue-step-model" data-step-model="" data-step-file="' + esc(file.filename) +
-                '" data-step-key="' + esc(task.key) + '" value="' + esc(stepValue) +
-                '" placeholder="Default · ' + esc(inherited) + '" list="stepModelOptions" aria-label="Model for ' +
-                esc(task.title) + '">' + modelIgnoredBadge(stepEngine)
-              : '') +
+            // Read-only: step models are edited from the Edit window.
+            (configured ? '<span class="queue-step-model-read-only" data-step-model="" data-step-file="' + esc(file.filename) +
+              '" data-step-key="' + esc(task.key) + '">' + esc(stepValue) + '</span>' : '') +
           '</div>';
         }).join('');
       }
@@ -3273,29 +3269,12 @@ function populateSettings(force = false) {
   const form = $('#settingsForm');
   if (!form) return;
   
-  // If we have a schema and it has fields, render them dynamically
-  if (S.settingsSchema && S.settingsSchema.length > 0) {
-    // We'll handle the field population by using renderFields where appropriate,
-    // but keep existing custom widgets intact
-    const plainFields = S.settingsSchema.filter(field => !field.custom_widget);
-    
-    // For now, just populate existing form elements normally - 
-    // this is a minimal change to ensure we can use the schema
-    Object.entries(S.settings).forEach(([key, value]) => {
-      const element = form.elements[key];
-      if (!element) return;
-      if (element.type === 'checkbox') element.checked = Boolean(value);
-      else element.value = value == null ? '' : value;
-    });
-  } else {
-    // Fall back to original behavior
-    Object.entries(S.settings).forEach(([key, value]) => {
-      const element = form.elements[key];
-      if (!element) return;
-      if (element.type === 'checkbox') element.checked = Boolean(value);
-      else element.value = value == null ? '' : value;
-    });
-  }
+  Object.entries(S.settings).forEach(([key, value]) => {
+    const element = form.elements[key];
+    if (!element) return;
+    if (element.type === 'checkbox') element.checked = Boolean(value);
+    else element.value = value == null ? '' : value;
+  });
   
   const apiKey = form.elements.api_key;
   if (apiKey) {
@@ -3437,6 +3416,17 @@ function applyBackupsCollapsed(collapsed) {
   const button = $('#backupsCollapseBtn');
   if (body) body.hidden = collapsed;
   if (button) button.setAttribute('aria-expanded', String(!collapsed));
+}
+
+function applyPluginsCollapsed(collapsed) {
+  const body = $('#pluginsBody');
+  const button = $('#pluginsCollapseBtn');
+  if (body) body.hidden = collapsed;
+  if (button) {
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.innerHTML = icon(collapsed ? 'chevronDown' : 'chevronUp');
+    button.title = collapsed ? 'Expand plugins settings' : 'Collapse plugins settings';
+  }
 }
 
 function updateEnginePanels() {
@@ -4623,21 +4613,66 @@ async function loadLocalModels() {
 
 function applyLocalModelFilters() {
   const searchInput = $('#localModelSearch');
-  if (!searchInput) return;
+  const sortSelect = $('#localModelSort');
+  if (!searchInput || !sortSelect) return;
   
   const searchTerm = searchInput.value.toLowerCase().trim();
+  const sortValue = sortSelect.value;
   const listContainer = $('#modelsLocalList');
   if (!listContainer) return;
   
-  const rows = listContainer.querySelectorAll('.hf-file-row');
+  // Get all model data to sort properly
+  const rows = Array.from(listContainer.querySelectorAll('.hf-file-row'));
   let visibleCount = 0;
   
-  rows.forEach(row => {
+  // Filter rows first
+  const filteredRows = rows.filter(row => {
     const name = row.querySelector('strong').textContent.toLowerCase();
     const isVisible = searchTerm === '' || name.includes(searchTerm);
-    row.hidden = !isVisible;
-    if (isVisible) visibleCount++;
+    return isVisible;
   });
+  
+  // Sort based on selection
+  if (sortValue === 'size-asc') {
+    filteredRows.sort((a, b) => {
+      // Find the model sizes by matching names from S.ggufModels
+      const nameA = a.querySelector('strong').textContent;
+      const nameB = b.querySelector('strong').textContent;
+      
+      const modelA = S.ggufModels.find(model => model.name === nameA);
+      const modelB = S.ggufModels.find(model => model.name === nameB);
+      
+      const sizeA = modelA ? modelA.size || 0 : 0;
+      const sizeB = modelB ? modelB.size || 0 : 0;
+      
+      return sizeA - sizeB;
+    });
+  } else if (sortValue === 'size-desc') {
+    filteredRows.sort((a, b) => {
+      // Find the model sizes by matching names from S.ggufModels
+      const nameA = a.querySelector('strong').textContent;
+      const nameB = b.querySelector('strong').textContent;
+      
+      const modelA = S.ggufModels.find(model => model.name === nameA);
+      const modelB = S.ggufModels.find(model => model.name === nameB);
+      
+      const sizeA = modelA ? modelA.size || 0 : 0;
+      const sizeB = modelB ? modelB.size || 0 : 0;
+      
+      return sizeB - sizeA;
+    });
+  } else { // name sort
+    filteredRows.sort((a, b) => {
+      const nameA = a.querySelector('strong').textContent.toLowerCase();
+      const nameB = b.querySelector('strong').textContent.toLowerCase();
+      return nameA.localeCompare(nameB);
+    });
+  }
+  
+  // Re-append sorted rows to container
+  filteredRows.forEach(row => listContainer.appendChild(row));
+  
+  visibleCount = filteredRows.length;
   
   // Update empty state
   const empty = $('#modelsLocalEmpty');
@@ -4694,8 +4729,13 @@ function loadModelsTab() {
   
   // Set up event listeners for filters
   const localSearch = $('#localModelSearch');
+  const localSort = $('#localModelSort');
+  
   if (localSearch) {
     localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  if (localSort) {
+    localSort.addEventListener('change', applyLocalModelFilters);
   }
   
   const browserSearch = $('#modelSearch');
@@ -4765,8 +4805,13 @@ function bindModelsTab() {
   
   // Add event listeners for new filters
   const localSearch = $('#localModelSearch');
+  const localSort = $('#localModelSort');
+  
   if (localSearch) {
     localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  if (localSort) {
+    localSort.addEventListener('change', applyLocalModelFilters);
   }
   
   const quantizationFilter = $('#quantizationFilter');
@@ -5224,6 +5269,17 @@ function openModal(options) {
     modal,
     keyHandler: null,
   };
+
+  // Handle focus trapping for the modal
+  const focusables = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', modal);
+  if (!focusables.length) {
+    // If no focusable elements, focus the modal itself
+    modal.focus();
+  } else {
+    // Focus first focusable element
+    const first = focusables[0];
+    first.focus();
+  }
 
   $$('[data-close]', root).forEach((button) => button.addEventListener('click', () => requestCloseModal()));
   $('.modal-backdrop', root).addEventListener('mousedown', (event) => {
@@ -5914,9 +5970,39 @@ async function openEditHandoff(filename) {
     return;
   }
 
+  let steps = [];
+  if (S.settings.enable_step_models) {
+    try {
+      const data = await api('/api/files/' + encodeURIComponent(filename) + '/steps');
+      steps = data.tasks || [];
+    } catch (error) {
+      steps = [];
+    }
+  }
+
   let dirty = false;
   const defaultModel = defaultModelForEngine();
   const modelOptions = modelOptionsHtml();
+  const savedStepModels = file.step_models || {};
+  const stepValue = (key) => {
+    const saved = savedStepModels[key];
+    return typeof saved === 'string' ? saved : (saved && saved.model) || '';
+  };
+  const stepsHtml = steps.length
+    ? '<div class="edit-window-steps"><h3>Sub-steps</h3>' +
+      steps.map((task) => {
+        const saved = savedStepModels[task.key];
+        const engine = saved && typeof saved === 'object' ? saved.engine || '' : '';
+        return '<label class="field"><span>' + esc(task.title) + '</span>' +
+          '<input name="step_model:' + esc(task.key) + '" type="text" list="editModelOptions" spellcheck="false"' +
+          ' value="' + esc(stepValue(task.key)) + '"' +
+          ' placeholder="Default · ' + esc(defaultModel) + '">' +
+          modelIgnoredBadge(engine) +
+        '</label>';
+      }).join('') +
+      '</div>'
+    : '';
+
   openFormModal({
     title: 'Edit ' + filename,
     subtitle: 'Update the handoff and the way it runs.',
@@ -5937,6 +6023,7 @@ async function openEditHandoff(filename) {
             '<span class="switch"><input name="enabled" type="checkbox"><span></span></span>' +
           '</label>' +
         '</div>' +
+        stepsHtml +
       '</div>',
     focus: 'first',
     footer:
@@ -5950,11 +6037,12 @@ async function openEditHandoff(filename) {
       const modelInput = $('[name="model"]', root);
       const modeSelect = $('[name="mode"]', root);
       const enabledInput = $('[name="enabled"]', root);
+      const stepInputs = $$('[name^="step_model:"]', root);
       textarea.value = content;
       modelInput.value = file.model || '';
       modeSelect.value = file.mode === 'steps' ? 'steps' : 'single';
       enabledInput.checked = Boolean(file.enabled);
-      [textarea, modelInput, modeSelect, enabledInput].forEach((input) => {
+      [textarea, modelInput, modeSelect, enabledInput, ...stepInputs].forEach((input) => {
         input.addEventListener('input', () => { dirty = true; });
         input.addEventListener('change', () => { dirty = true; });
       });
@@ -5970,12 +6058,20 @@ async function openEditHandoff(filename) {
               body: { content: textarea.value },
             });
           }
+          const stepModels = {};
+          stepInputs.forEach((input) => {
+            const key = input.name.slice('step_model:'.length);
+            const value = input.value.trim();
+            if (value) stepModels[key] = { model: value };
+            else if (savedStepModels[key]) stepModels[key] = { model: '' };
+          });
           const payload = {
             filename,
             model: modelInput.value.trim(),
             mode: modeSelect.value,
             enabled: enabledInput.checked,
           };
+          if (Object.keys(stepModels).length) payload.step_models = stepModels;
           const data = await api('/api/queue/files/' + encodeURIComponent(filename), {
             method: 'PATCH',
             body: payload,
@@ -6248,6 +6344,140 @@ function bindStaticEvents() {
   }
   const profileReload = $('#modelProfileReload');
   if (profileReload) profileReload.addEventListener('click', () => loadModelProfiles());
+  
+  // Save current settings as a new model profile
+  const profileSave = $('#modelProfileSave');
+  if (profileSave) {
+    profileSave.addEventListener('click', async () => {
+      const form = $('#settingsForm');
+      if (!form) return;
+      
+      // Collect current settings from the form
+      const formData = new FormData(form);
+      const settings = {};
+      for (const [key, value] of formData.entries()) {
+        if (key.startsWith('plugin.')) {
+          // Handle plugin settings
+          settings[key] = value;
+        } else if (key === 'engine') {
+          // For engine setting, we need to check if it's a custom engine or not
+          settings.engine = value;
+        } else {
+          // Standard settings
+          settings[key] = value;
+        }
+      }
+      
+      // Prompt for profile name
+      const profileName = prompt('Enter a name for this model profile:');
+      if (!profileName) return;
+      
+      try {
+        setPending(profileSave, true, 'Saving...');
+        const response = await api('/api/model-profiles', {
+          method: 'POST',
+          body: {
+            name: profileName,
+            profile: { engine: settings.engine || '', settings }
+          }
+        });
+        
+        // Reload profiles to include the new one
+        await loadModelProfiles();
+        
+        toast('Profile saved successfully.', 'success');
+      } catch (error) {
+        toast('Failed to save profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileSave, false);
+      }
+    });
+  }
+  
+  // Update the selected model profile
+  const profileUpdate = $('#modelProfileUpdate');
+  if (profileUpdate) {
+    profileUpdate.addEventListener('click', async () => {
+      const select = $('#modelProfileSelect');
+      if (!select || !select.value) {
+        toast('Please select a profile to update.', 'info');
+        return;
+      }
+      
+      const profileName = select.value;
+      const form = $('#settingsForm');
+      if (!form) return;
+      
+      // Collect current settings from the form
+      const formData = new FormData(form);
+      const settings = {};
+      for (const [key, value] of formData.entries()) {
+        if (key.startsWith('plugin.')) {
+          // Handle plugin settings
+          settings[key] = value;
+        } else if (key === 'engine') {
+          // For engine setting, we need to check if it's a custom engine or not
+          settings.engine = value;
+        } else {
+          // Standard settings
+          settings[key] = value;
+        }
+      }
+      
+      try {
+        setPending(profileUpdate, true, 'Updating...');
+        const response = await api('/api/model-profiles', {
+          method: 'POST',
+          body: {
+            name: profileName,
+            profile: { engine: settings.engine || '', settings }
+          }
+        });
+        
+        // Reload profiles to reflect changes
+        await loadModelProfiles();
+        
+        toast('Profile updated successfully.', 'success');
+      } catch (error) {
+        toast('Failed to update profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileUpdate, false);
+      }
+    });
+  }
+  
+  // Delete the selected model profile
+  const profileDelete = $('#modelProfileDelete');
+  if (profileDelete) {
+    profileDelete.addEventListener('click', async () => {
+      const select = $('#modelProfileSelect');
+      if (!select || !select.value) {
+        toast('Please select a profile to delete.', 'info');
+        return;
+      }
+      
+      const profileName = select.value;
+      if (!confirm(`Are you sure you want to delete the profile "${profileName}"?`)) {
+        return;
+      }
+      
+      try {
+        setPending(profileDelete, true, 'Deleting...');
+        await api('/api/model-profiles/' + encodeURIComponent(profileName), {
+          method: 'DELETE'
+        });
+        
+        // Reload profiles to remove the deleted one
+        await loadModelProfiles();
+        
+        toast('Profile deleted successfully.', 'success');
+      } catch (error) {
+        toast('Failed to delete profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileDelete, false);
+      }
+    });
+  }
   $('#discardBtn').addEventListener('click', discardSettings);
   $('#enginePicker').addEventListener('click', (event) => {
     const button = event.target.closest('.engine-option[data-engine]');
@@ -6272,6 +6502,12 @@ function bindStaticEvents() {
     const collapsed = body ? !body.hidden : false;
     applyBackupsCollapsed(collapsed);
     prefSet('hr-backups-open', collapsed ? '0' : '1');
+  });
+  $('#pluginsCollapseBtn').addEventListener('click', () => {
+    const body = $('#pluginsBody');
+    const collapsed = body ? !body.hidden : false;
+    applyPluginsCollapsed(collapsed);
+    prefSet('hr-plugins-open', collapsed ? '0' : '1');
   });
   $$('[data-settings-jump]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -6847,6 +7083,7 @@ async function init() {
   bindStaticEvents();
   applyEngineCollapsed(prefGet('hr-engine-open', '1') !== '1');
   applyBackupsCollapsed(prefGet('hr-backups-open', '0') !== '1');
+  applyPluginsCollapsed(prefGet('hr-plugins-open', '1') !== '1');
   applyIcons();
   applyTheme(document.documentElement.dataset.themeMode || 'system', false);
   const autoScroll = prefGet('hr-auto-scroll', '1') === '1';

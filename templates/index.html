@@ -113,12 +113,12 @@
         </section>
 
         <div class="side-stack">
-          <section class="card dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add handoff markdown files">
+          <section class="card dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add handoff markdown files" aria-describedby="dropzoneHint">
             <span class="dropzone-icon" data-icon="plus" aria-hidden="true"></span>
             <h3>Add handoffs</h3>
             <p>Drop <code>.md</code> files here, or choose them from your computer.</p>
             <button class="btn btn-secondary" id="chooseBtn" type="button">Choose files</button>
-            <p class="micro">Files are copied into your handoff folder and appended to the queue.</p>
+            <p class="micro" id="dropzoneHint">Files are copied into your handoff folder and appended to the queue.</p>
           </section>
 
           <section class="card engine-card">
@@ -350,6 +350,11 @@
                 <span data-icon="search" aria-hidden="true"></span>
                 <input id="localModelSearch" type="search" placeholder="Search local models" aria-label="Search local models" autocomplete="off">
               </label>
+              <select id="localModelSort" class="select" aria-label="Sort local models">
+                <option value="name">Name (A-Z)</option>
+                <option value="size-asc">Size (smallest first)</option>
+                <option value="size-desc">Size (largest first)</option>
+              </select>
             </div>
           </div>
           <div class="scroll-container" id="modelsLocalListContainer">

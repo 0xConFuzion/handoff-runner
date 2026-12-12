@@ -938,6 +938,17 @@ code {
   font-size: 12px;
 }
 
+.queue-step-model-read-only {
+  flex: 0 1 180px;
+  min-width: 110px;
+  padding: 3px 7px;
+  font-size: 12px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
 .badge.is-steps {
   color: var(--accent-hover);
   background: var(--accent-soft);
