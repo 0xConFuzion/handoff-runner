@@ -16,11 +16,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #
 # libgomp1/libbrotli1 are runtime libraries the managed llama.cpp release
 # binaries link against; without them the downloaded llama-server fails with
-# "libgomp.so.1: cannot open shared object file".
+# "libgomp.so.1: cannot open shared object file". libatomic1 is what
+# Playwright's bundled Node driver needs to start.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates bubblewrap \
-        libgomp1 libbrotli1 \
+        libgomp1 libbrotli1 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN userdel -r ubuntu 2>/dev/null || true \
@@ -28,11 +29,22 @@ RUN userdel -r ubuntu 2>/dev/null || true \
 
 WORKDIR /app
 
-# Runtime dependencies only: pytest and playwright stay out of the image.
+# Runtime dependencies plus pip and the test tooling. The image doubles as an
+# agent workspace, so a container must be able to install any project's
+# requirements.txt and run its pytest/Playwright suite without host tooling.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
-    && rm -rf /opt/venv/lib/python*/site-packages/pip* /opt/venv/bin/pip*
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir \
+        "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
+        "pytest>=9.2.0" "playwright>=1.65.3"
+
+# One shared, world-readable Chromium build for every project venv and the
+# runtime user (PUID can be overridden at startup). The default cache path
+# under HOME is what both Playwright Python and the MCP browser expect, so no
+# env override is needed. --with-deps pulls the system libraries in as root.
+RUN /opt/venv/bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /home/runner/.cache/ms-playwright
 
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app
