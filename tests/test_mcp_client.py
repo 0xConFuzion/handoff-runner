@@ -61,6 +61,16 @@ class TestStdioTransport:
         finally:
             source.close()
 
+    def test_answers_server_requests_during_initialize(self):
+        # A server that asks for roots and waits for the answer must not
+        # deadlock the client's next call.
+        source = _stdio_source()
+        try:
+            tools = source.list_tools(_options(env="FAKE_MCP_REQUEST_ROOTS=1"))
+            assert [tool["name"] for tool in tools] == ["echo", "write_note", "slow"]
+        finally:
+            source.close()
+
     def test_dead_server_raises(self):
         source = _stdio_source()
         try:

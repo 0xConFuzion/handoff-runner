@@ -221,6 +221,34 @@ class _StdioClient:
         except OSError as exc:
             raise McpError(f"MCP server stopped accepting input: {exc}") from exc
 
+    def _answer_server_request(self, message: dict[str, Any]) -> None:
+        """Answer a request the server sent to us (MCP is bidirectional).
+
+        Servers may ask for roots during startup and wait for the answer
+        before serving anything else, so an unanswered request would deadlock
+        the next call. We advertise no capabilities, so roots is empty and
+        anything else is declined politely.
+        """
+        request_id = message.get("id")
+        method = str(message.get("method") or "")
+        if request_id is None:
+            return  # a notification: nothing to answer
+        if method == "ping":
+            self._write({"jsonrpc": "2.0", "id": request_id, "result": {}})
+            return
+        if method == "roots/list":
+            self._write(
+                {"jsonrpc": "2.0", "id": request_id, "result": {"roots": []}}
+            )
+            return
+        self._write(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32601, "message": f"Method not supported: {method}"},
+            }
+        )
+
     def _roundtrip(self, method: str, params: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
         self._next_id += 1
         request_id = self._next_id
@@ -239,6 +267,9 @@ class _StdioClient:
                 raise McpError(f"MCP server timed out after {timeout:.0f}s on {method}.") from None
             if message is None:
                 raise McpError("MCP server exited before answering.")
+            if "method" in message:
+                self._answer_server_request(message)
+                continue
             if message.get("id") != request_id:
                 continue  # notifications or unrelated responses
             if "error" in message:

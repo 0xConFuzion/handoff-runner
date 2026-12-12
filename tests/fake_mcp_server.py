@@ -5,6 +5,9 @@ Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout:
 
 Env knobs:
   FAKE_MCP_IGNORE_INIT=1  never answer initialize (timeout tests)
+  FAKE_MCP_REQUEST_ROOTS=1
+                        send a roots/list request during initialize and wait
+                        for the client's answer before continuing
   FAKE_MCP_EXIT=1        exit immediately (dead-server tests)
 """
 from __future__ import annotations
@@ -51,6 +54,7 @@ def main() -> int:
     if os.environ.get("FAKE_MCP_EXIT"):
         return 0
     ignore_init = bool(os.environ.get("FAKE_MCP_IGNORE_INIT"))
+    request_roots = bool(os.environ.get("FAKE_MCP_REQUEST_ROOTS"))
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -61,9 +65,22 @@ def main() -> int:
             continue
         method = message.get("method")
         request_id = message.get("id")
+        if method is None:
+            continue  # a response to something we sent
         if method == "initialize":
             if ignore_init:
                 continue
+            if request_roots:
+                # Ask the client for its roots and block until it answers,
+                # like servers that need roots before serving tools.
+                _send({"jsonrpc": "2.0", "id": 900, "method": "roots/list"})
+                for reply_line in sys.stdin:
+                    try:
+                        reply = json.loads(reply_line)
+                    except ValueError:
+                        continue
+                    if reply.get("id") == 900 and "method" not in reply:
+                        break
             _send(
                 {
                     "jsonrpc": "2.0",
