@@ -180,6 +180,8 @@ def default_settings() -> dict[str, str]:
         "local_max_tokens": "4096",
         "llama_variant": "",
         "llama_tag": "",
+        "llama_log_history": "1",
+        "llama_log_max_lines": "5000",
         # Existing OpenAI-compatible local API (LM Studio, Ollama, vLLM, …)
         "api_base_url": "http://127.0.0.1:1234",
         "api_model": "",

@@ -238,6 +238,25 @@ def _redact(text: str, secrets: tuple[str, ...]) -> str:
     return text
 
 
+def _llama_log_settings(settings: dict[str, Any]) -> tuple[bool, int]:
+    """Return (enabled, per-run line cap) for llama.cpp history capture."""
+    raw_enabled = settings.get("llama_log_history")
+    enabled = True
+    if raw_enabled is not None:
+        enabled = str(raw_enabled).strip().lower() not in {
+            "0",
+            "",
+            "false",
+            "no",
+            "off",
+        }
+    try:
+        cap = int(str(settings.get("llama_log_max_lines") or 5000))
+    except (TypeError, ValueError):
+        cap = 5000
+    return enabled, max(0, cap)
+
+
 def _tool_name(command: str) -> str:
     """Best-effort name of the program a shell command will launch."""
     try:
@@ -287,7 +306,13 @@ class RunManager:
         self._last_leaf_model: str | None = None
         #: Latest context snapshot reported by the active provider (runner view).
         self._run_context: dict | None = None
-        self.llama = LlamaServer(self._broadcast)
+        #: llama.cpp history capture, configured from settings at run start.
+        self._llama_log_enabled = True
+        self._llama_log_cap = 5000
+        self._llama_log_lines = 0
+        self.llama = LlamaServer(
+            self._broadcast, line_sink=self._on_llama_line
+        )
         self.tasks = TaskSupervisor(
             store,
             run_id=lambda: self._run["id"] if self._run else None,
@@ -657,6 +682,10 @@ class RunManager:
                     resolvable[key] = usable_override(filename, value, owner)
                 step_models[filename] = resolvable
 
+        llama_log_enabled, llama_log_cap = _llama_log_settings(
+            self._store.get_settings()
+        )
+
         with self._lock:
             if self._state != "idle":
                 # A conflict, not a configuration error: a caller that
@@ -750,6 +779,9 @@ class RunManager:
             self._current_item_id = None
             self._last_leaf_model = None
             self._run_context = None
+            self._llama_log_enabled = llama_log_enabled
+            self._llama_log_cap = llama_log_cap
+            self._llama_log_lines = 0
             self._run = {
                 "id": run_id,
                 "status": "running",
@@ -1110,6 +1142,25 @@ class RunManager:
         with self._lock:
             self._run_context = dict(payload)
         self._broadcast("context", payload)
+
+    def _on_llama_line(self, text: str) -> None:
+        """Persist one llama-server line as part of the active run's history.
+
+        Called from the server's reader thread. Lines that arrive while no run
+        is active only reach the live status strip, never a run log.
+        """
+        if not text:
+            return
+        with self._lock:
+            if self._state != "running" or not self._run:
+                return
+            if not self._llama_log_enabled:
+                return
+            if self._llama_log_lines >= self._llama_log_cap:
+                return
+            self._llama_log_lines += 1
+            item_id = self._current_item_id
+        self._log(item_id, text, "llama")
 
     def _flush_logs(self) -> None:
         with self._log_lock:

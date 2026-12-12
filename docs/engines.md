@@ -213,6 +213,11 @@ The server is managed by the app:
 - Changing the binary, model, port, or context stops a running server so the
   next run starts with the new configuration.
 - The Runner shows a local-model strip with status and a start/stop control.
+- While a run is active, `llama-server` output is stored in that run's history
+  (stream `llama`). **Data & backups** has a toggle to disable it and a per-run
+  line cap (default 5000). Run detail scans the stored output for load failures,
+  OOM, GPU/CUDA errors, unexpected server exits, context pressure, and
+  unparseable tool calls, and shows them as an issue list above the step logs.
 
 ### Generation settings
 

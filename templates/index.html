@@ -859,6 +859,20 @@
             <small class="field-hint">0 = keep every run. Older runs are pruned at startup.</small>
           </label>
 
+          <div class="switch-row">
+            <div>
+              <strong>Keep llama.cpp server logs</strong>
+              <p class="muted">Store <code>llama-server</code> output as part of each run, so load errors, OOM, and GPU failures can be inspected later.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="llama_log_history" aria-label="Keep llama.cpp server logs"><span></span></label>
+          </div>
+
+          <label class="field">
+            <span>llama.cpp log lines <em>per run</em></span>
+            <input name="llama_log_max_lines" type="number" min="100" max="100000" step="100">
+            <small class="field-hint">Caps how much server output is stored for one run. 100–100000 lines.</small>
+          </label>
+
           <h3 class="settings-subhead">Backups</h3>
 
           <div class="switch-row">

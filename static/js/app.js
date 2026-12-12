@@ -2677,7 +2677,8 @@ function formatLogs(logs) {
     : '(no output recorded)';
 }
 
-function buildHistoryItem(item, run, totalSteps) {
+function buildHistoryItem(item, run, totalSteps, filterState) {
+  filterState = filterState || { hideLlama: false };
   const details = document.createElement('details');
   details.className = 'history-item is-' + item.status + (totalSteps ? ' is-substep' : '');
   details.dataset.itemId = item.id;
@@ -2704,13 +2705,25 @@ function buildHistoryItem(item, run, totalSteps) {
   const pre = document.createElement('pre');
   pre.textContent = '';
   pre.dataset.loaded = '0';
+  pre._renderLogs = () => {
+    if (!pre._logs) return;
+    const logs = pre._logs;
+    const visible = filterState.hideLlama
+      ? logs.filter((log) => log.stream !== 'llama')
+      : logs;
+    pre.textContent = formatLogs(visible);
+    if (filterState.hideLlama && logs.length && !visible.length) {
+      pre.textContent = '(llama.cpp output hidden)';
+    }
+  };
   const loadLogs = async () => {
     if (pre.dataset.loaded === '1') return;
     pre.dataset.loaded = '1';
     pre.textContent = 'Loading output…';
     try {
       const logData = await api('/api/history/' + run.id + '/items/' + item.id + '/logs');
-      pre.textContent = formatLogs(logData.logs || []);
+      pre._logs = logData.logs || [];
+      pre._renderLogs();
     } catch (error) {
       pre.dataset.loaded = '0';
       pre.textContent = '(could not load output: ' + error.message + ')';
@@ -2719,6 +2732,7 @@ function buildHistoryItem(item, run, totalSteps) {
   details.addEventListener('toggle', () => {
     if (details.open) loadLogs();
   });
+  details._renderLogs = pre._renderLogs;
   details.append(summary, pre);
   if (item.status !== 'success') {
     details.open = true;
@@ -2744,9 +2758,48 @@ async function openRunDetail(runId) {
         '<button class="link-btn" type="button" id="expandFailedBtn">Expand failed</button>' +
         '<button class="link-btn" type="button" id="collapseAllBtn">Collapse all</button>' +
         '<button class="link-btn" type="button" id="jumpFailureBtn">Jump to first failure</button>' +
+        '<button class="link-btn" type="button" id="llamaFilterBtn">Hide llama.cpp logs</button>' +
       '</div>' +
       '<div class="history-items"></div>';
 
+    const issues = Array.isArray(run.llama_issues) ? run.llama_issues : [];
+    if (issues.length) {
+      const panel = document.createElement('div');
+      panel.className = 'llama-issues';
+      const head = document.createElement('div');
+      head.className = 'llama-issues-head';
+      const title = document.createElement('strong');
+      title.textContent = 'llama.cpp issues';
+      const errors = issues.filter((issue) => issue.severity === 'error').length;
+      const warnings = issues.filter((issue) => issue.severity === 'warning').length;
+      const counts = document.createElement('span');
+      counts.className = 'llama-issues-counts';
+      counts.textContent = [
+        errors ? errors + ' error' + (errors === 1 ? '' : 's') : '',
+        warnings ? warnings + ' warning' + (warnings === 1 ? '' : 's') : '',
+      ].filter(Boolean).join(' · ');
+      head.append(title, counts);
+      panel.append(head);
+      const list = document.createElement('ul');
+      issues.forEach((issue) => {
+        const li = document.createElement('li');
+        li.className = 'llama-issue is-' + (issue.severity || 'info');
+        const msg = document.createElement('span');
+        msg.className = 'llama-issue-msg';
+        msg.textContent = issue.message || issue.category || 'Issue';
+        li.append(msg);
+        if (issue.line) {
+          const code = document.createElement('code');
+          code.textContent = issue.line;
+          li.append(code);
+        }
+        list.append(li);
+      });
+      panel.append(list);
+      $('.detail-path', body).after(panel);
+    }
+
+    const filterState = { hideLlama: false };
     const wrap = $('.history-items', body);
     const parents = run.items.filter((item) => !item.parent_id);
     const children = new Map();
@@ -2758,7 +2811,7 @@ async function openRunDetail(runId) {
     parents.forEach((parent) => {
       const steps = children.get(parent.id) || [];
       if (!steps.length) {
-        wrap.append(buildHistoryItem(parent, run, 0));
+        wrap.append(buildHistoryItem(parent, run, 0, filterState));
         return;
       }
       const heading = document.createElement('div');
@@ -2769,7 +2822,7 @@ async function openRunDetail(runId) {
         '<span class="history-group-count">' + steps.length + ' steps</span>';
       $('.hi-name', heading).textContent = parent.filename;
       wrap.append(heading);
-      steps.forEach((step) => wrap.append(buildHistoryItem(step, run, steps.length)));
+      steps.forEach((step) => wrap.append(buildHistoryItem(step, run, steps.length, filterState)));
     });
 
     const files = [...new Set(parents.map((item) => item.filename))];
@@ -2803,6 +2856,17 @@ async function openRunDetail(runId) {
           } else {
             toast('This run has no failed steps.', 'info');
           }
+        });
+        const llamaFilter = $('#llamaFilterBtn', root);
+        llamaFilter.addEventListener('click', () => {
+          filterState.hideLlama = !filterState.hideLlama;
+          llamaFilter.textContent = filterState.hideLlama
+            ? 'Show llama.cpp logs'
+            : 'Hide llama.cpp logs';
+          llamaFilter.setAttribute('aria-pressed', String(filterState.hideLlama));
+          details.forEach((node) => {
+            if (node._renderLogs) node._renderLogs();
+          });
         });
       },
     });

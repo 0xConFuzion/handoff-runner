@@ -123,8 +123,14 @@ def scan_models(*directories: str | Path) -> list[dict]:
 class LlamaServer:
     """Owns a llama-server child process and talks to its OpenAI-style API."""
 
-    def __init__(self, publish: Callable[[str, Any], None]) -> None:
+    def __init__(
+        self,
+        publish: Callable[[str, Any], None],
+        *,
+        line_sink: Callable[[str], None] | None = None,
+    ) -> None:
         self._publish = publish
+        self._line_sink = line_sink
         self._lock = threading.RLock()
         self._lifecycle = threading.Lock()
         self._proc: subprocess.Popen | None = None
@@ -171,9 +177,15 @@ class LlamaServer:
         text = ANSI_RE.sub("", text).replace("\x00", "").rstrip()
         if not text:
             return
+        text = text[:2000]
         with self._lock:
-            self._logs.append(text[:2000])
-        self._publish("llama_log", {"text": text[:2000], "ts": now_iso()})
+            self._logs.append(text)
+        self._publish("llama_log", {"text": text, "ts": now_iso()})
+        if self._line_sink is not None:
+            try:
+                self._line_sink(text)
+            except Exception:  # noqa: BLE001 - logging must not stop the server
+                pass
 
     # -- lifecycle --------------------------------------------------------
     def ensure_running(self, config: dict, stop_event: threading.Event | None = None) -> dict:
@@ -613,4 +625,5 @@ class LlamaServer:
         except Exception:
             return
         message = f"llama-server stopped unexpectedly (exit code {code})."
+        self._append_log(message)
         self._set_state("error", message, message)

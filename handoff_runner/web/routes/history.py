@@ -3,9 +3,19 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
+from handoff_runner.llama_log_analysis import analyze_llama_logs
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("history", __name__)
+
+
+def _llama_issues(run_id: int) -> list[dict]:
+    """Best-effort issue scan over the run's stored llama.cpp output."""
+    try:
+        logs = deps.store.get_stream_logs(run_id, "llama")
+        return analyze_llama_logs(logs)
+    except Exception:  # noqa: BLE001 - analysis must never fail the request
+        return []
 
 
 @bp.get("/api/history")
@@ -23,6 +33,7 @@ def api_history_detail(run_id: int):
     run = deps.store.get_run(run_id, include_logs=not lazy)
     if run is None:
         return helpers.error("Run not found.", 404)
+    run["llama_issues"] = _llama_issues(run_id)
     return jsonify({"run": run})
 
 
