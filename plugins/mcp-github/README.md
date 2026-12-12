@@ -14,3 +14,18 @@ Gives the local agent loop GitHub's repository, issue, and pull-request tools.
 The token is stored server-side and never returned to the browser. Write tools
 prompt for approval according to your tool approval mode; read-only tools are
 also available during plan passes.
+
+## Limiting what the agent can do
+
+The PAT's repository list is the outer boundary; these fields narrow it further:
+
+| Field | Header | Effect |
+| --- | --- | --- |
+| Toolsets | `X-MCP-Toolsets` | Only these toolsets are listed (default `repos,pull_requests`). |
+| Excluded tools | `X-MCP-Exclude-Tools` | Hide individual tools by name. |
+| Read-only | `X-MCP-Readonly` | Hides every write tool, even if the token allows writes. |
+
+Use a fine-grained PAT scoped to the repositories the agent needs. For branch
+work it needs **Contents: Read and write**, **Pull requests: Read and write**,
+and the mandatory **Metadata: Read**. Keep the read-only switch on while you
+are testing, then turn it off when the agent should push branches or open PRs.

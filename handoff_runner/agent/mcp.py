@@ -68,6 +68,22 @@ def _parse_env(raw: Any) -> dict[str, str]:
     return env
 
 
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+
+def _parse_headers(raw: Any) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for line in str(raw or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if _HEADER_NAME.fullmatch(key):
+            headers[key] = value.strip()
+    return headers
+
+
 def _content_text(result: dict[str, Any]) -> str:
     """Flatten an MCP ``tools/call`` result into plain text."""
     parts: list[str] = []
@@ -403,8 +419,10 @@ class McpToolSource(BaseToolSource):
     """A plugin-facing tool source backed by one MCP server.
 
     Config fields (all optional, per plugin schema): ``command``, ``args``,
-    ``env`` (KEY=VALUE lines), ``url``, ``api_key``, ``timeout``.  A ``command``
-    selects the stdio transport; otherwise ``url`` selects HTTP.
+    ``env`` (KEY=VALUE lines), ``url``, ``api_key``, ``headers`` (KEY=VALUE
+    lines), ``timeout``.  A ``command`` selects the stdio transport; otherwise
+    ``url`` selects HTTP.  Subclasses may override :meth:`http_headers` to map
+    friendly config fields onto request headers.
     """
 
     version = "1.0.0"
@@ -414,6 +432,7 @@ class McpToolSource(BaseToolSource):
         {"key": "env", "label": "Environment (KEY=VALUE per line)", "type": "textarea", "optional": True},
         {"key": "url", "label": "HTTP endpoint", "type": "text", "optional": True},
         {"key": "api_key", "label": "API key", "type": "secret", "optional": True},
+        {"key": "headers", "label": "Extra HTTP headers (KEY=VALUE per line)", "type": "textarea", "optional": True},
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "30"},
     ]
 
@@ -442,13 +461,26 @@ class McpToolSource(BaseToolSource):
         merged.update({key: value for key, value in (options or {}).items() if value not in (None, "")})
         return merged
 
+    def http_headers(self, options: dict[str, Any]) -> dict[str, str]:
+        """Headers sent with every HTTP request; subclasses may extend this."""
+        return _parse_headers(options.get("headers"))
+
     def _client_for(self, options: dict[str, Any]) -> Any:
         merged = self._options(options)
         command, args, env = _stdio_headers(merged)
         url = str(merged.get("url") or "").strip()
         # ``token`` is an accepted alias for servers whose schema names it that.
         api_key = str(merged.get("api_key") or merged.get("token") or "").strip()
-        signature = (command, tuple(args), tuple(sorted(env.items())), url, api_key)
+        headers = self.http_headers(merged)
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        signature = (
+            command,
+            tuple(args),
+            tuple(sorted(env.items())),
+            url,
+            tuple(sorted(headers.items())),
+        )
         with self._lock:
             if self._client is not None and self._signature == signature:
                 return self._client
@@ -461,7 +493,6 @@ class McpToolSource(BaseToolSource):
             if command:
                 self._client = _StdioClient(command, args, env)
             elif url:
-                headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
                 self._client = _HttpClient(url, headers)
             else:
                 raise McpError(

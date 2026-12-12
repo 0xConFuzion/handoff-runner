@@ -61,6 +61,45 @@ def test_github_token_becomes_a_bearer_header(registry):
     assert client.headers == {"Authorization": "Bearer ghp_test"}
 
 
+def test_github_restrictions_become_headers(registry):
+    source = registry.tool_source("mcp-github")
+    client = source._client_for(
+        {
+            "url": "http://127.0.0.1:9/mcp",
+            "token": "ghp_test",
+            "toolsets": "repos,pull_requests",
+            "exclude_tools": "delete_repository",
+            "readonly": "1",
+        }
+    )
+    assert client.headers == {
+        "Authorization": "Bearer ghp_test",
+        "X-MCP-Toolsets": "repos,pull_requests",
+        "X-MCP-Exclude-Tools": "delete_repository",
+        "X-MCP-Readonly": "true",
+    }
+
+
+def test_github_readonly_is_off_unless_toggled(registry):
+    source = registry.tool_source("mcp-github")
+    client = source._client_for({"url": "http://127.0.0.1:9/mcp", "token": "ghp_test"})
+    assert "X-MCP-Readonly" not in client.headers
+
+
+def test_github_extra_headers_merge_and_token_wins(registry):
+    source = registry.tool_source("mcp-github")
+    client = source._client_for(
+        {
+            "url": "http://127.0.0.1:9/mcp",
+            "token": "ghp_test",
+            "headers": "X-MCP-Lockdown=true\nAuthorization=Bearer stale",
+        }
+    )
+    assert client.headers["X-MCP-Lockdown"] == "true"
+    assert client.headers["Authorization"] == "Bearer ghp_test"
+
+
+
 def test_tavily_defaults_to_http(registry):
     source = registry.tool_source("mcp-tavily")
     options = registry.config_for("mcp-tavily", {})
