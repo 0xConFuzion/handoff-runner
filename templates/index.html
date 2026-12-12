@@ -95,6 +95,7 @@
             <div class="empty-actions">
               <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button">Choose files</button>
               <button class="btn btn-secondary" id="emptyImportBtn" data-action="import" type="button">Import tasks</button>
+              <button class="btn btn-secondary" id="emptyRepoBtn" data-action="repo" type="button">Import repo</button>
               <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button">New handoff</button>
             </div>
           </div>
@@ -765,6 +766,33 @@
             <span>Working directory</span>
             <input name="workdir" spellcheck="false">
           </label>
+
+          <div class="toolchain-card" id="workspaceImport">
+            <div class="toolchain-main">
+              <span class="status-dot" id="workspaceImportDot"></span>
+              <div>
+                <strong id="workspaceImportTitle">Import a repository</strong>
+                <p class="muted" id="workspaceImportLine">Clone a GitHub repository into the workspace and make it the working directory.</p>
+              </div>
+            </div>
+            <div class="field-grid two">
+              <label class="field">
+                <span>Repository URL</span>
+                <input id="workspaceRepoUrl" spellcheck="false" placeholder="https://github.com/owner/repo" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Branch <em>optional</em></span>
+                <input id="workspaceRepoBranch" spellcheck="false" placeholder="Default branch" autocomplete="off">
+              </label>
+            </div>
+            <div class="toolchain-actions">
+              <button class="btn btn-secondary btn-small" id="workspaceImportBtn" type="button">Import repository</button>
+              <button class="btn btn-secondary btn-small" id="workspaceImportCancel" type="button" hidden>Cancel</button>
+            </div>
+            <div class="download-progress" id="workspaceImportProgress" hidden><div class="download-progress-fill" id="workspaceImportProgressFill"></div></div>
+            <p class="hint" id="workspaceImportMeta">The repository is cloned into the workspace folder and the folder it replaces is backed up for 3 days.</p>
+            <div class="workspace-import-backups" id="workspaceImportBackups" hidden></div>
+          </div>
 
           <div class="field-grid two">
             <label class="field">

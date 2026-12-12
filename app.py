@@ -30,6 +30,7 @@ from handoff_runner.web.routes import (
     runs,
     settings,
     system,
+    workspace,
 )
 
 BLUEPRINTS = (
@@ -48,6 +49,7 @@ BLUEPRINTS = (
     installer,
     backups,
     model_profiles,
+    workspace,
 )
 
 
@@ -73,6 +75,9 @@ model_downloads = deps.model_downloads
 installer_lock = deps.installer_lock
 installer_state = deps.installer_state
 installer_cancel = deps.installer_cancel
+workspace_lock = deps.workspace_lock
+workspace_state = deps.workspace_state
+workspace_cancel = deps.workspace_cancel
 control = deps.control
 
 app = _create_app()

@@ -4334,6 +4334,41 @@ code {
   transition: width 0.35s var(--spring);
 }
 
+.workspace-import-backups {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.workspace-backup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+.workspace-backup-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace-backup strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.workspace-backup span {
+  color: var(--muted);
+}
+
+.workspace-backup button {
+  flex: none;
+}
+
 .download-card {
   margin-top: 14px;
   padding: 12px 13px;

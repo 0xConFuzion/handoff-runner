@@ -62,6 +62,7 @@ const S = {
   gpu: {},
   installer: {},
   installOptions: null,
+  workspaceImport: {},
   modelDownload: {},
   plugins: [],
   models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
@@ -386,6 +387,7 @@ function applyTab(tab, push = true) {
     loadLlamaInstallOptions(false);
     renderApiMeta();
     renderLlamaInstaller();
+    loadWorkspaceImport();
     renderModelDownload(S.modelDownload);
   }
   if (tab === 'plugins') {
@@ -2489,6 +2491,13 @@ function connectEvents() {
     renderInstallerState(JSON.parse(event.data));
   });
 
+  source.addEventListener('workspace_import', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    applyWorkspaceImportState(data);
+    if (['done', 'error', 'cancelled'].includes(data.state)) loadWorkspaceImport();
+  });
+
   source.addEventListener('model_download', (event) => {
     renderModelDownload(JSON.parse(event.data));
   });
@@ -3716,6 +3725,137 @@ async function cancelLlamaInstall() {
     S.installer = data;
     renderLlamaInstaller();
     toast('Cancelling install…', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+/* -- workspace repository import ---------------------------------------- */
+const WORKSPACE_IMPORT_ACTIVE = ['cloning', 'backing-up', 'clearing', 'restoring', 'cancelling'];
+
+function renderWorkspaceImport() {
+  const state = S.workspaceImport || {};
+  const active = WORKSPACE_IMPORT_ACTIVE.includes(state.state);
+  const backups = Array.isArray(state.backups) ? state.backups : [];
+  const dot = $('#workspaceImportDot');
+  const line = $('#workspaceImportLine');
+  const meta = $('#workspaceImportMeta');
+  const button = $('#workspaceImportBtn');
+  const cancel = $('#workspaceImportCancel');
+  const progress = $('#workspaceImportProgress');
+  const fill = $('#workspaceImportProgressFill');
+  if (!line) return;
+
+  if (dot) {
+    dot.className = 'status-dot ' + (state.state === 'error' ? 'is-error' : active ? 'is-loading' : state.state === 'done' ? 'is-running' : '');
+  }
+  line.textContent = state.target
+    ? 'Target: ' + state.target
+    : 'Clone a GitHub repository into the workspace and make it the working directory.';
+  if (button) {
+    button.disabled = active;
+    button.textContent = active ? 'Importing…' : 'Import repository';
+  }
+  if (cancel) cancel.hidden = !active;
+  if (progress && fill) {
+    progress.hidden = !active || state.percent == null;
+    fill.style.width = (active ? (state.percent || 0) : 0) + '%';
+  }
+  if (meta) {
+    const retention = state.retention_days || 3;
+    if (state.state === 'error') meta.textContent = state.error || state.message || 'Import failed.';
+    else if (active) meta.textContent = (state.message || 'Working…') + (state.percent != null ? ' · ' + state.percent + '%' : '');
+    else if (state.state === 'done' || state.state === 'cancelled') meta.textContent = state.message || '';
+    else meta.textContent = 'The repository is cloned into the workspace folder and the folder it replaces is backed up for ' + retention + ' days.';
+  }
+
+  const host = $('#workspaceImportBackups');
+  if (!host) return;
+  host.hidden = backups.length === 0;
+  host.innerHTML = backups.map((entry) => {
+    const when = entry.created_at ? relativeTime(entry.created_at) : '';
+    const size = entry.archive_bytes ? formatBytes(entry.archive_bytes) : '';
+    const target = entry.target || entry.name || entry.path;
+    return '<div class="workspace-backup">' +
+      '<div class="workspace-backup-main"><strong>' + esc(target) + '</strong>' +
+      '<span>' + esc([when, size].filter(Boolean).join(' · ')) + '</span></div>' +
+      '<button class="btn btn-secondary btn-small" type="button" data-workspace-restore="' + esc(entry.path) + '"' + (active || !entry.restorable ? ' disabled' : '') + '>Restore</button>' +
+      '<button class="btn btn-secondary btn-small" type="button" data-workspace-delete="' + esc(entry.path) + '"' + (active ? ' disabled' : '') + '>Delete</button>' +
+    '</div>';
+  }).join('');
+}
+
+function applyWorkspaceImportState(state) {
+  S.workspaceImport = { ...(S.workspaceImport || {}), ...(state || {}) };
+  renderWorkspaceImport();
+}
+
+async function loadWorkspaceImport() {
+  try {
+    const data = await api('/api/workspace/import');
+    S.workspaceImport = data;
+    if (data.state === 'done' && data.workdir) {
+      S.settings.workdir = data.workdir;
+      const form = $('#settingsForm');
+      if (form && form.elements.workdir) form.elements.workdir.value = data.workdir;
+    }
+    renderWorkspaceImport();
+  } catch (error) {
+    // Leave the panel idle; the settings form still works.
+  }
+}
+
+async function startWorkspaceImport() {
+  const urlField = $('#workspaceRepoUrl');
+  const branchField = $('#workspaceRepoBranch');
+  const url = urlField ? urlField.value.trim() : '';
+  if (!url) {
+    toast('Enter a repository URL first.', 'info');
+    return;
+  }
+  try {
+    const data = await api('/api/workspace/import', {
+      method: 'POST',
+      body: { url, branch: branchField ? branchField.value.trim() : '' },
+    });
+    S.workspaceImport = data;
+    renderWorkspaceImport();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function cancelWorkspaceImport() {
+  try {
+    const data = await api('/api/workspace/import/cancel', { method: 'POST' });
+    applyWorkspaceImportState(data);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function restoreWorkspaceBackup(path) {
+  if (!window.confirm('Restore this backup over its workspace folder? The current contents are backed up first.')) return;
+  try {
+    const data = await api('/api/workspace/import/restore', {
+      method: 'POST',
+      body: { path },
+    });
+    S.workspaceImport = data;
+    renderWorkspaceImport();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deleteWorkspaceBackup(path) {
+  try {
+    const data = await api('/api/workspace/import/delete', {
+      method: 'POST',
+      body: { path },
+    });
+    S.workspaceImport = { ...S.workspaceImport, backups: data.backups || [] };
+    renderWorkspaceImport();
   } catch (error) {
     toast(error.message, 'error');
   }
@@ -5432,6 +5572,11 @@ function bindStaticEvents() {
   $('#newBtn').addEventListener('click', openNewHandoff);
   $('#importTasksBtn').addEventListener('click', openTaskImport);
   $('#emptyImportBtn').addEventListener('click', openTaskImport);
+  $('#emptyRepoBtn').addEventListener('click', () => {
+    setTab('settings');
+    const card = $('#settings-workspace');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('#stopBtn').addEventListener('click', stopRun);
   $('#approvalAllowBtn').addEventListener('click', () => decideApproval('allow'));
   $('#approvalRunBtn').addEventListener('click', () => decideApproval('allow_all_run'));
@@ -5653,6 +5798,14 @@ function bindStaticEvents() {
   $('#apiRefresh').addEventListener('click', loadApiModels);
   $('#llamaInstallBtn').addEventListener('click', installLlama);
   $('#llamaInstallCancel').addEventListener('click', cancelLlamaInstall);
+  $('#workspaceImportBtn').addEventListener('click', startWorkspaceImport);
+  $('#workspaceImportCancel').addEventListener('click', cancelWorkspaceImport);
+  $('#workspaceImportBackups').addEventListener('click', (event) => {
+    const restore = event.target.closest('[data-workspace-restore]');
+    if (restore) { restoreWorkspaceBackup(restore.dataset.workspaceRestore); return; }
+    const remove = event.target.closest('[data-workspace-delete]');
+    if (remove) deleteWorkspaceBackup(remove.dataset.workspaceDelete);
+  });
   $('#browseModelsBtn').addEventListener('click', () => setTab('models'));
   $('#modelDownloadCancel').addEventListener('click', cancelModelDownload);
   $('#opencodeRefresh').addEventListener('click', async (event) => {

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import backup, config, model_profiles
+from handoff_runner.integrations import repo_import
 from handoff_runner.integrations.model_downloads import (
     ModelDownloadManager,
     migrate_model_storage,
@@ -38,6 +39,10 @@ installer_cancel: threading.Event
 # Bumped by every install start (under installer_lock); the worker of an
 # older generation must not publish state or finalize installation files.
 installer_generation: int
+workspace_lock: threading.Lock
+workspace_state: dict[str, Any]
+workspace_cancel: threading.Event
+workspace_generation: int
 services: list[Any] = []
 _service_lock = threading.RLock()
 _perf_lock = threading.Lock()
@@ -194,6 +199,7 @@ def initialize() -> None:
     """Create the process-wide singletons for the current app import."""
     global store, registry, manager, model_downloads, services
     global installer_lock, installer_state, installer_cancel, installer_generation
+    global workspace_lock, workspace_state, workspace_cancel, workspace_generation
     global control
 
     # A re-import (the test harness does this) must not leave old service
@@ -214,6 +220,10 @@ def initialize() -> None:
     try:
         backup.prune_backups_from_settings(config.BACKUPS_DIR, store.get_settings())
     except Exception:  # noqa: BLE001 - startup must survive a bad backup folder
+        pass
+    try:
+        repo_import.prune_temp_backups()
+    except Exception:  # noqa: BLE001 - startup must survive a bad temp folder
         pass
     registry = PluginRegistry()
     try:
@@ -244,3 +254,21 @@ def initialize() -> None:
         "updated_at": None,
     }
     installer_cancel = threading.Event()
+
+    workspace_lock = threading.Lock()
+    workspace_generation = 0
+    workspace_state = {
+        "state": "idle",
+        "url": "",
+        "repo": "",
+        "target": "",
+        "branch": "",
+        "message": "",
+        "percent": None,
+        "error": "",
+        "backup": None,
+        "started_at": None,
+        "finished_at": None,
+        "updated_at": None,
+    }
+    workspace_cancel = threading.Event()

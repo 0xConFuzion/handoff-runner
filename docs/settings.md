@@ -170,6 +170,22 @@ and existing llama.cpp servers.
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
 
+### Importing a repository
+
+**Import a repository** clones a GitHub repository into
+`<working directory>/<repo>`, replaces that folder, and makes it the working
+directory (the handoff folder is unchanged). Git must be installed. The clone
+uses the PAT configured for the GitHub MCP tool source through the
+environment, never through the URL or the repo's `.git/config`, and the
+repository list on that token limits what it can reach.
+
+Before the folder is cleared it is zipped under `data/tmp/workspace-import/`.
+The zip is kept for three days and the same panel lists the backups with
+**Restore** and **Delete**. Restoring first backs up the current contents, so an
+undo can itself be undone. Cache and temp folders (`__pycache__`,
+`node_modules`, `tmp`, …) are left out of the zip. The import is refused while a
+run or a backup restore is active.
+
 ### Per-step models
 
 **Per-step model overrides** shows a model field on a handoff row and on each

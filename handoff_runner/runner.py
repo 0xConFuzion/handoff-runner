@@ -423,6 +423,10 @@ class RunManager:
         if not self._op_gate.acquire(blocking=False):
             with self._lock:
                 current = self._op_holder
+            if current == "workspace":
+                if holder == "workspace":
+                    raise RunnerConflict("A repository import is already in progress.")
+                raise RunnerConflict("A repository import is in progress.")
             if current == "restore":
                 if holder == "restore":
                     raise RunnerConflict("A restore is already in progress.")
@@ -455,6 +459,21 @@ class RunManager:
             yield
         finally:
             self._release_operation()
+
+    def begin_workspace_operation(self) -> None:
+        """Hold the gate for a repository import; ``end_workspace_operation``
+        releases it (possibly from the worker thread)."""
+        self._acquire_operation(
+            "workspace", "Stop the active run before importing a repository."
+        )
+        if self.is_running:
+            self._release_operation()
+            raise RunnerConflict(
+                "Stop the active run before importing a repository."
+            )
+
+    def end_workspace_operation(self) -> None:
+        self._release_operation()
 
     # -- run lifecycle ------------------------------------------------------
     def start(

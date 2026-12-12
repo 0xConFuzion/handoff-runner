@@ -170,3 +170,10 @@ def test_headless_chromium_launches(image):
         f"Chromium launch failed:\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
     )
     assert _last_line(result) == "chromium-ok"
+
+
+@pytest.mark.e2e
+def test_git_is_present(image):
+    result = _docker("run", "--rm", image, "git", "--version")
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.startswith("git version")
