@@ -55,11 +55,12 @@ RUN npm install -g @playwright/mcp mcp-shrimp-task-manager @upstash/context7-mcp
 
 WORKDIR /app
 
-# Runtime dependencies only: pytest and playwright stay out of the image.
+# Runtime dependencies. pip stays installed: the image doubles as the agent
+# workspace, so projects can install their own requirements.txt.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
-    && rm -rf /opt/venv/lib/python*/site-packages/pip* /opt/venv/bin/pip*
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0"
 
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app

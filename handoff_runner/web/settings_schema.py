@@ -906,4 +906,3 @@ BOOLEAN_SETTINGS = {
     setting["key"] for setting in SETTINGS_SCHEMA 
     if setting["type"] == "boolean"
 }
-
