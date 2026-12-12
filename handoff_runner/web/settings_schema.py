@@ -33,6 +33,21 @@ SETTINGS_SCHEMA = [
         "placeholder": "/path/to/workdir"
     },
     {
+        "key": "workspace_root",
+        "type": "string",
+        "section": "general",
+        "label": "Workspace Root",
+        "hint": "Folder that repository imports are placed under; blank uses the working directory",
+        "advanced": False,
+        "show_if": None,
+        "options": None,
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": None,
+        "placeholder": "/path/to/workspace"
+    },
+    {
         "key": "engine",
         "type": "string",
         "section": "model",

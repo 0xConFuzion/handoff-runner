@@ -20,7 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates curl bubblewrap \
-        libgomp1 libbrotli1 git \
+        libgomp1 libbrotli1 git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Node.js 22 from the official tarball: the MCP servers require Node >= 20,

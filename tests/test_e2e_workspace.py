@@ -67,6 +67,10 @@ def test_import_repository_round_trip(e2e_page):
         "(expected) => document.querySelector('[name=workdir]').value === expected",
         arg=str(target),
     )
+    page.wait_for_function(
+        "(expected) => document.querySelector('[name=workspace_root]').value === expected",
+        arg=str(tmp_path),
+    )
 
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("[data-workspace-restore]").first.click()

@@ -716,9 +716,11 @@ class ToolExecutor:
                         and annotations.get("readOnlyHint")
                     )
                     # The hint is the server's own claim: only honour it when
-                    # the operator trusted the server or named the tool.
+                    # the operator trusted the server or named the tool. Users
+                    # see the namespaced name in the approval banner, so accept
+                    # either that or the server's raw name.
                     read_only = annotated_read_only and self._trusts_read_only(
-                        options, raw
+                        options, raw, exposed
                     )
                     index[exposed] = {
                         "source": source,
@@ -733,8 +735,15 @@ class ToolExecutor:
             return index
 
     @staticmethod
-    def _trusts_read_only(options: dict[str, Any], tool_name: str) -> bool:
-        """Whether the operator trusts this server's or tool's readOnlyHint."""
+    def _trusts_read_only(
+        options: dict[str, Any], tool_name: str, exposed_name: str = ""
+    ) -> bool:
+        """Whether the operator trusts this server's or tool's readOnlyHint.
+
+        ``trusted_readonly_tools`` accepts the server's raw tool name, the
+        namespaced name shown in the approval banner (for example
+        ``mcp__fake-mcp__echo``), or ``*`` for every tool in the server.
+        """
         config = options or {}
         if _truthy_setting(config.get("trust_readonly_hints")):
             return True
@@ -743,7 +752,11 @@ class ToolExecutor:
             for part in str(config.get("trusted_readonly_tools") or "").split(",")
             if part.strip()
         }
-        return "*" in trusted or tool_name in trusted
+        return (
+            "*" in trusted
+            or tool_name in trusted
+            or bool(exposed_name and exposed_name in trusted)
+        )
 
     @staticmethod
     def _mcp_name(source_id: str, tool: str, index: dict[str, Any]) -> str:
@@ -761,11 +774,10 @@ class ToolExecutor:
     def _mcp_schema(schema: Any) -> dict[str, Any]:
         if not isinstance(schema, dict):
             return {"type": "object", "properties": {}}
-        cleaned = {
-            key: value
-            for key, value in schema.items()
-            if key in {"type", "properties", "required", "description", "enum", "items", "default", "additionalProperties", "anyOf", "oneOf", "allOf"}
-        }
+        # Pass the server's JSON Schema through unchanged: dropping keywords
+        # (``$ref``/``$defs``, pattern, minimum, maxLength, format, const, …)
+        # silently degrades what the model is told the tool accepts.
+        cleaned = dict(schema)
         cleaned.setdefault("type", "object")
         if cleaned.get("type") == "object":
             cleaned.setdefault("properties", {})

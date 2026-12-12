@@ -354,8 +354,10 @@ How the core treats contributed tools:
   tools. A tool is treated as **mutating** unless the server's tool annotation
   sets `readOnlyHint: true` *and* you have explicitly trusted it: turn on
   **Trust read-only annotations** for that server, or list the tool under
-  **Trusted read-only tools**. The hint is the server's own claim, so it is not
-  trusted by default.
+  **Trusted read-only tools**. The list accepts either the server's raw name
+  (`echo`) or the namespaced name shown in the approval banner
+  (`mcp__<plugin-id>__echo`); use `*` to trust every read-only tool from that
+  server. The hint is the server's own claim, so it is not trusted by default.
 - Read-only (planning) passes only expose trusted read-only tools.
 - Arguments are validated against the tool's `inputSchema` (required fields and
   size limits); results are capped to the tool output limit.

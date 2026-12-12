@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from handoff_runner.agent.mcp import McpError, McpToolSource
+from handoff_runner.agent.mcp import MCP_PROTOCOL_VERSION, McpError, McpToolSource
 
 FAKE_SERVER = str(Path(__file__).with_name("fake_mcp_server.py"))
 
@@ -22,6 +22,18 @@ def _options(**config) -> dict:
     options = {"command": sys.executable, "args": FAKE_SERVER, "timeout": "10"}
     options.update(config)
     return options
+
+
+def _header_value(headers: dict, name: str) -> str | None:
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted:
+            return value
+    return None
+
+
+def _has_header(headers: dict, name: str) -> bool:
+    return _header_value(headers, name) is not None
 
 
 class TestStdioTransport:
@@ -205,6 +217,133 @@ class TestHttpTransport:
             headers.get("Authorization") == "Bearer sekret-token"
             for headers in _Handler.seen_headers
         )
+
+    def test_protocol_version_header_is_sent_after_initialize(self, http_url):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            source.list_tools({"url": http_url})
+        finally:
+            source.close()
+        assert not _has_header(_Handler.seen_headers[0], "MCP-Protocol-Version")
+        assert any(
+            _has_header(headers, "MCP-Protocol-Version")
+            and _header_value(headers, "MCP-Protocol-Version") == MCP_PROTOCOL_VERSION
+            for headers in _Handler.seen_headers[1:]
+        )
+
+
+class _ExpiringHandler(BaseHTTPRequestHandler):
+    initializations = 0
+    expired = False
+    seen: list[tuple[str, dict]] = []
+
+    def log_message(self, *args):  # silence the test output
+        return
+
+    def _send(
+        self, code: int, payload: dict | None = None, *, session: str = ""
+    ) -> None:
+        body = b"" if payload is None else json.dumps(payload).encode()
+        self.send_response(code)
+        if session:
+            self.send_header("Mcp-Session-Id", session)
+        if payload is not None:
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length") or 0)
+        message = json.loads(self.rfile.read(length) or b"{}")
+        method = message.get("method")
+        type(self).seen.append((str(method), dict(self.headers)))
+        session = self.headers.get("Mcp-Session-Id") or ""
+        if method == "initialize":
+            type(self).initializations += 1
+            sid = f"session-{type(self).initializations}"
+            self._send(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": message.get("id"),
+                    "result": {
+                        "protocolVersion": MCP_PROTOCOL_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "expiring", "version": "1.0"},
+                    },
+                },
+                session=sid,
+            )
+            return
+        if method == "notifications/initialized":
+            self._send(202)
+            return
+        if method == "tools/list":
+            if session == "session-1" and not type(self).expired:
+                type(self).expired = True
+                self._send(
+                    404,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": message.get("id"),
+                        "error": {"code": -32001, "message": "Session not found"},
+                    },
+                )
+                return
+            self._send(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": message.get("id"),
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "echo",
+                                "inputSchema": {"type": "object"},
+                            }
+                        ]
+                    },
+                },
+            )
+            return
+        self._send(200, {"jsonrpc": "2.0", "id": message.get("id"), "result": {}})
+
+
+@pytest.fixture()
+def expiring_url():
+    _ExpiringHandler.initializations = 0
+    _ExpiringHandler.expired = False
+    _ExpiringHandler.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ExpiringHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/mcp"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_expired_http_session_is_reinitialized_and_retried(expiring_url):
+    source = McpToolSource(id="expiring-mcp", name="Expiring MCP")
+    try:
+        tools = source.list_tools({"url": expiring_url, "timeout": "10"})
+    finally:
+        source.close()
+
+    assert [tool["name"] for tool in tools] == ["echo"]
+    assert _ExpiringHandler.expired is True
+    assert _ExpiringHandler.initializations == 2
+    retried = [
+        headers
+        for method, headers in _ExpiringHandler.seen
+        if method == "tools/list" and headers.get("Mcp-Session-Id") == "session-2"
+    ]
+    assert retried
+    assert _header_value(retried[0], "MCP-Protocol-Version") == MCP_PROTOCOL_VERSION
 
 
 class TestHttpCredentialSafety:

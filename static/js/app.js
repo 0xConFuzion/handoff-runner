@@ -3798,6 +3798,12 @@ async function loadWorkspaceImport() {
       S.settings.workdir = data.workdir;
       const form = $('#settingsForm');
       if (form && form.elements.workdir) form.elements.workdir.value = data.workdir;
+      if (data.workspace_root) {
+        S.settings.workspace_root = data.workspace_root;
+        if (form && form.elements.workspace_root) {
+          form.elements.workspace_root.value = data.workspace_root;
+        }
+      }
     }
     renderWorkspaceImport();
   } catch (error) {

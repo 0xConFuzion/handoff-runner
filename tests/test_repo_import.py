@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -313,6 +314,29 @@ def test_clone_does_not_send_the_token_to_a_lookalike_host(tmp_path, monkeypatch
     assert "GIT_IMPORT_TOKEN" not in env_log.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@github.com:owner/repo.git",
+        "ssh://git@github.com/owner/repo.git",
+    ],
+)
+def test_ssh_clone_without_a_client_or_key_gives_a_clear_error(
+    tmp_path, monkeypatch, url
+):
+    argv_log, _env_log = _fake_git(tmp_path, monkeypatch)
+    monkeypatch.setattr(repo_import, "_ssh_available", lambda: False)
+
+    with pytest.raises(repo_import.RepoImportError, match="SSH client and key"):
+        repo_import.clone_repository(
+            url,
+            tmp_path / "clone",
+            host="github.com",
+        )
+
+    assert not argv_log.exists()
+
+
 def test_clone_errors_are_redacted(tmp_path, monkeypatch):
     _fake_git(tmp_path, monkeypatch, exit_code=1)
     with pytest.raises(repo_import.RepoImportError) as caught:
@@ -397,6 +421,25 @@ def test_restore_aborts_when_the_pre_restore_backup_is_incomplete(
 
     with pytest.raises(repo_import.RepoImportError, match="incomplete"):
         repo_import.restore_temp_backup(manifest["path"], app_dirs)
+
+    assert (target / "changed.txt").read_text(encoding="utf-8") == "changed\n"
+    assert not (target / "old.txt").exists()
+
+
+def test_restore_aborts_when_cancelled_before_clearing(app_dirs):
+    target = app_dirs / "workspace" / "repo"
+    target.mkdir(parents=True)
+    (target / "old.txt").write_text("old\n", encoding="utf-8")
+    manifest = repo_import.create_temp_backup(target)
+    (target / "old.txt").unlink()
+    (target / "changed.txt").write_text("changed\n", encoding="utf-8")
+    cancel = threading.Event()
+    cancel.set()
+
+    with pytest.raises(repo_import.RepoImportCancelled, match="cancelled"):
+        repo_import.restore_temp_backup(
+            manifest["path"], app_dirs, cancel_event=cancel
+        )
 
     assert (target / "changed.txt").read_text(encoding="utf-8") == "changed\n"
     assert not (target / "old.txt").exists()

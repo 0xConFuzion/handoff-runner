@@ -767,6 +767,12 @@
             <input name="workdir" spellcheck="false">
           </label>
 
+          <label class="field">
+            <span>Workspace root <em>optional</em></span>
+            <input name="workspace_root" spellcheck="false">
+            <small class="field-hint">Repository imports are placed here. Leave blank to use the working directory.</small>
+          </label>
+
           <div class="toolchain-card" id="workspaceImport">
             <div class="toolchain-main">
               <span class="status-dot" id="workspaceImportDot"></span>
@@ -779,6 +785,7 @@
               <label class="field">
                 <span>Repository URL</span>
                 <input id="workspaceRepoUrl" spellcheck="false" placeholder="https://github.com/owner/repo" autocomplete="off">
+                <small class="field-hint">HTTPS uses the GitHub token; SSH needs a server-side SSH client and key.</small>
               </label>
               <label class="field">
                 <span>Branch <em>optional</em></span>

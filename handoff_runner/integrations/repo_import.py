@@ -102,6 +102,32 @@ def _git_env(token: str = "") -> dict[str, str]:
     return env
 
 
+def _ssh_available() -> bool:
+    """Whether this deployment can authenticate an SSH clone.
+
+    An ``ssh://`` or ``git@host:owner/repo`` URL fails deep inside git when the
+    server has no OpenSSH client or no agent/key. Check for those first so the
+    UI can return a clear message instead of a confusing clone failure.
+    """
+    if os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH"):
+        return True
+    if not shutil.which("ssh"):
+        return False
+    if os.environ.get("SSH_AUTH_SOCK"):
+        return True
+    try:
+        for entry in (Path.home() / ".ssh").iterdir():
+            if (
+                entry.name.startswith("id_")
+                and not entry.name.endswith(".pub")
+                and entry.is_file()
+            ):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 # -- URLs --------------------------------------------------------------------
 def parse_repo_url(raw: object) -> dict:
     """Return ``{clone_url, clean_url, host, owner, repo, local}`` for *raw*.
@@ -296,6 +322,11 @@ def _require_complete_backup(manifest: dict, action: str) -> None:
         )
 
 
+def _raise_if_cancelled(cancel_event) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise RepoImportCancelled("Workspace operation cancelled.")
+
+
 def list_temp_backups() -> list[dict]:
     root = backup_root()
     if not root.is_dir():
@@ -375,7 +406,9 @@ def delete_temp_backup(raw: object) -> None:
         raise RepoImportError(f"Could not delete the backup: {exc}") from exc
 
 
-def restore_temp_backup(raw: object, workdir: str | Path) -> dict:
+def restore_temp_backup(
+    raw: object, workdir: str | Path, *, cancel_event=None
+) -> dict:
     """Restore one temp backup into its recorded target (which is re-backed up)."""
     archive = _backup_path(raw)
     manifest = _read_manifest(archive)
@@ -394,15 +427,19 @@ def restore_temp_backup(raw: object, workdir: str | Path) -> dict:
     if not archive.is_file():
         raise RepoImportError("That workspace backup no longer exists.")
 
+    _raise_if_cancelled(cancel_event)
     safety = create_temp_backup(target, reason="pre-restore")
+    _raise_if_cancelled(cancel_event)
     _require_complete_backup(safety, "pre-restore")
     staging = Path(tempfile.mkdtemp(prefix=".handoff-restore-", dir=str(target.parent)))
     try:
         backup.restore_backup(archive, staging)
+        _raise_if_cancelled(cancel_event)
         try:
             (staging / backup.MANIFEST_NAME).unlink()
         except OSError:
             pass
+        _raise_if_cancelled(cancel_event)
         clear_directory(target)
         target.mkdir(parents=True, exist_ok=True)
         _move_contents(staging, target)
@@ -504,6 +541,17 @@ def clone_repository(
     parsed_url = urlparse(clone_url)
     scheme = (parsed_url.scheme or "").lower()
     url_host = (parsed_url.hostname or "").lower()
+    ssh_url = scheme == "ssh" or (
+        not scheme
+        and "://" not in clone_url
+        and "@" in clone_url
+        and ":" in clone_url
+    )
+    if ssh_url and not _ssh_available():
+        raise RepoImportError(
+            "SSH repository URLs need an SSH client and key on the server; "
+            "use https://github.com/owner/repo with the GitHub token instead."
+        )
     # A credential helper only authenticates HTTPS requests safely. SSH and
     # scp-style URLs use their own keys, and http/git would expose the token.
     use_token = (
@@ -637,6 +685,7 @@ def import_repository(
         report("backing-up", "Backing up the current workspace folder…")
         manifest = create_temp_backup(target, reason="import")
         _require_complete_backup(manifest, "import")
+        _raise_if_cancelled(cancel_event)
         report("clearing", f"Clearing {target}…")
         clear_directory(target)
         cleared = True

@@ -121,7 +121,9 @@ def _run_import(parsed: dict, target, branch: str, generation: int, root) -> Non
 
 def _run_restore(path: str, root: str, generation: int) -> None:
     try:
-        result = repo_import.restore_temp_backup(path, root)
+        result = repo_import.restore_temp_backup(
+            path, root, cancel_event=deps.workspace_cancel
+        )
         if not workspace_is_current(generation):
             return
         update_workspace(
@@ -131,6 +133,11 @@ def _run_restore(path: str, root: str, generation: int) -> None:
             message=f"Restored {result['target']} from the backup.",
             finished_at=_now(),
         )
+    except repo_import.RepoImportCancelled:
+        if workspace_is_current(generation):
+            update_workspace(
+                state="cancelled", message="Restore cancelled.", finished_at=_now()
+            )
     except repo_import.RepoImportError as exc:
         _error(generation, str(exc))
     except Exception:  # noqa: BLE001 - the worker must report, not crash

@@ -107,6 +107,54 @@ class TestMcpExecutor:
         assert echo.mutating is False
         assert note.mutating is True
 
+    def test_per_tool_trust_accepts_the_namespaced_name(self, tmp_path):
+        executor = _executor(
+            tmp_path,
+            FakeSource(),
+            source_options={"trusted_readonly_tools": "mcp__fake-mcp__echo"},
+        )
+        echo = executor.validate(
+            ToolCall("c1", "mcp__fake-mcp__echo", json.dumps({"text": "hi"}))
+        )
+        note = executor.validate(
+            ToolCall("c2", "mcp__fake-mcp__write_note", json.dumps({"note": "x"}))
+        )
+        assert echo.mutating is False
+        assert note.mutating is True
+
+    def test_per_tool_trust_star_allows_every_tool(self, tmp_path):
+        executor = _executor(
+            tmp_path, FakeSource(), source_options={"trusted_readonly_tools": "*"}
+        )
+        echo = executor.validate(
+            ToolCall("c1", "mcp__fake-mcp__echo", json.dumps({"text": "hi"}))
+        )
+        assert echo.mutating is False
+
+    def test_mcp_schema_keywords_are_preserved(self, tmp_path):
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {"type": "integer", "minimum": 0, "maximum": 10},
+            },
+            "required": ["value"],
+            "$defs": {
+                "Name": {"type": "string", "pattern": "^[a-z]+$", "maxLength": 8},
+            },
+            "additionalProperties": False,
+        }
+        tools = [{"name": "constrained", "inputSchema": schema}]
+        executor = _executor(tmp_path, FakeSource(tools=tools))
+        spec = next(
+            item
+            for item in executor.specs()
+            if item["function"]["name"] == "mcp__fake-mcp__constrained"
+        )
+        parameters = spec["function"]["parameters"]
+        assert parameters["$defs"]["Name"]["pattern"] == "^[a-z]+$"
+        assert parameters["properties"]["value"]["minimum"] == 0
+        assert parameters["additionalProperties"] is False
+
     def test_untrusted_read_only_tools_are_hidden_from_planning(self, tmp_path):
         executor = _executor(tmp_path, FakeSource(), read_only=True)
         assert "mcp__fake-mcp__echo" not in _names(executor)

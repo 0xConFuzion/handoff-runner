@@ -155,6 +155,7 @@ and existing llama.cpp servers.
 | --- | --- |
 | Handoff folder | Where `.md` files are discovered |
 | Working directory | Where commands and agents execute |
+| Workspace root | Folder repository imports are placed under; blank uses the working directory |
 | Per-file timeout | Seconds before a stuck process is killed; `0` disables |
 | Stop on failure | Stop the queue after a failed item |
 | Plan first, then code | Run a read-only planning pass first |
@@ -173,11 +174,14 @@ folder.
 ### Importing a repository
 
 **Import a repository** clones a GitHub repository into
-`<working directory>/<repo>`, replaces that folder, and makes it the working
-directory (the handoff folder is unchanged). Git must be installed. The clone
-uses the PAT configured for the GitHub MCP tool source through the
-environment, never through the URL or the repo's `.git/config`, and the
-repository list on that token limits what it can reach.
+`<workspace root>/<repo>`, replaces that folder, and makes it the working
+directory (the handoff folder is unchanged). The workspace root defaults to the
+working directory; set it explicitly in Settings to import several repositories
+side by side. Git must be installed. An HTTPS clone uses the PAT configured for
+the GitHub MCP tool source through the environment, never through the URL or
+the repo's `.git/config`, and the repository list on that token limits what it
+can reach. SSH URLs require an SSH client and key on the server; the container
+includes the client but has no key, so use HTTPS there unless you mount one.
 
 Before the folder is cleared it is zipped under `data/tmp/workspace-import/`.
 The zip is kept for three days and the same panel lists the backups with

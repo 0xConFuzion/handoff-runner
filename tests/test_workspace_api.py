@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -152,6 +153,48 @@ def test_delete_rejects_an_unknown_backup(client):
         "/api/workspace/import/delete", json={"path": "/not/a/backup.zip"}
     )
     assert response.status_code == 400
+
+
+def test_cancel_during_restore_reports_cancelled(client, monkeypatch):
+    test_client, _app, tmp_path = client
+    from handoff_runner.integrations import repo_import
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_restore(path, root, *, cancel_event=None):
+        started.set()
+        release.wait(5)
+        if cancel_event is not None and cancel_event.is_set():
+            raise repo_import.RepoImportCancelled("cancelled")
+        return {"target": str(root)}
+
+    monkeypatch.setattr(repo_import, "restore_temp_backup", slow_restore)
+
+    response = test_client.post(
+        "/api/workspace/import/restore", json={"path": "whatever.zip"}
+    )
+    assert response.status_code == 202
+    assert started.wait(5)
+
+    cancel = test_client.post("/api/workspace/import/cancel", json={})
+    assert cancel.status_code == 202
+    release.set()
+
+    data = _wait_terminal(test_client)
+    assert data["state"] == "cancelled"
+    assert data["message"] == "Restore cancelled."
+
+
+def test_settings_api_accepts_the_workspace_root(client):
+    test_client, app_module, tmp_path = client
+    root = tmp_path / "custom-root"
+    root.mkdir()
+
+    response = test_client.post("/api/settings", json={"workspace_root": str(root)})
+
+    assert response.status_code == 200
+    assert app_module.store.get_settings()["workspace_root"] == str(root)
 
 
 def test_second_import_stays_in_the_workspace_root_and_restore_still_works(client):

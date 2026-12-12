@@ -45,7 +45,7 @@ TRUST_CONFIG_FIELDS = [
     },
     {
         "key": "trusted_readonly_tools",
-        "label": "Trusted read-only tools (comma separated)",
+        "label": "Trusted read-only tools (raw or mcp__ names; * = all)",
         "type": "text",
         "optional": True,
     },
@@ -54,6 +54,14 @@ TRUST_CONFIG_FIELDS = [
 
 class McpError(RuntimeError):
     """An MCP server could not be reached, started, or answered."""
+
+
+class _HttpStatusError(McpError):
+    """An HTTP transport request returned a non-success status."""
+
+    def __init__(self, code: int, detail: str) -> None:
+        self.code = code
+        super().__init__(f"MCP endpoint returned HTTP {code}: {detail}")
 
 
 def _timeout(options: dict[str, Any]) -> float:
@@ -372,11 +380,22 @@ class _HttpClient:
         self._next_id = 0
         self._session_id = ""
         self._initialized = False
+        self._protocol_version = MCP_PROTOCOL_VERSION
 
     def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
         with self._lock:
             self._ensure_ready(timeout)
-            return self._roundtrip(method, params, timeout)
+            try:
+                return self._roundtrip(method, params, timeout)
+            except _HttpStatusError as exc:
+                # A 404 with a session id means the server forgot the session.
+                # Start a fresh one and retry the request once; a request that
+                # was not answered by a live session was not executed.
+                if exc.code != 404 or not self._session_id:
+                    raise
+                self._reset()
+                self._ensure_ready(timeout)
+                return self._roundtrip(method, params, timeout)
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         with self._lock:
@@ -386,13 +405,16 @@ class _HttpClient:
                 payload["params"] = params
             try:
                 self._post(payload, DEFAULT_TIMEOUT, expect_id=None)
+            except _HttpStatusError as exc:
+                if exc.code == 404:
+                    self._reset()
             except McpError:
                 pass  # notifications are best-effort
 
     def _ensure_ready(self, timeout: float) -> None:
         if self._initialized:
             return
-        self._roundtrip(
+        result = self._roundtrip(
             "initialize",
             {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
@@ -401,11 +423,16 @@ class _HttpClient:
             },
             timeout,
         )
+        self._protocol_version = str(
+            result.get("protocolVersion") or MCP_PROTOCOL_VERSION
+        )
+        # The version header applies to every request after the initialize
+        # response, including the initialized notification.
+        self._initialized = True
         try:
             self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout, expect_id=None)
         except McpError:
             pass
-        self._initialized = True
 
     def _roundtrip(self, method: str, params: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
         self._next_id += 1
@@ -425,6 +452,8 @@ class _HttpClient:
             "Accept": "application/json, text/event-stream",
             **self.headers,
         }
+        if self._initialized:
+            headers["MCP-Protocol-Version"] = self._protocol_version
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
         request = urllib.request.Request(
@@ -445,7 +474,7 @@ class _HttpClient:
                 detail = exc.read().decode("utf-8", "replace")[:300]
             except Exception:  # noqa: BLE001
                 detail = ""
-            raise McpError(f"MCP endpoint returned HTTP {exc.code}: {detail}") from exc
+            raise _HttpStatusError(exc.code, detail) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"Could not reach the MCP endpoint: {exc}") from exc
 
@@ -474,7 +503,13 @@ class _HttpClient:
         return message
 
     def close(self) -> None:
-        return
+        self._reset()
+
+    def _reset(self) -> None:
+        """Drop the session state so the next call starts a fresh one."""
+        self._session_id = ""
+        self._initialized = False
+        self._protocol_version = MCP_PROTOCOL_VERSION
 
 
 def _sse_payloads(body: str):
