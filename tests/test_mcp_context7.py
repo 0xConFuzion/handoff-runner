@@ -105,6 +105,7 @@ def test_context7_tools_reach_the_executor(registry, context7_url, tmp_path):
     settings = {
         "plugin.mcp-context7.enabled": "1",
         "plugin.mcp-context7.url": context7_url,
+        "plugin.mcp-context7.trust_readonly_hints": "1",
     }
     tool_sources = registry.enabled_tool_sources(settings)
     assert [source.id for source, _config in tool_sources] == ["mcp-context7"]

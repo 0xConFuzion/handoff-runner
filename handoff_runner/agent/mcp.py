@@ -32,6 +32,24 @@ MAX_RESULT_CHARS = 60_000
 DEFAULT_TIMEOUT = 30.0
 MAX_TIMEOUT = 600.0
 
+# ``readOnlyHint`` is the server's own claim about a tool, so the executor
+# only treats a tool as side-effect-free when the operator has explicitly
+# trusted the server or named the tool.
+TRUST_CONFIG_FIELDS = [
+    {
+        "key": "trust_readonly_hints",
+        "label": "Trust read-only annotations (skip approval)",
+        "type": "switch",
+        "default": "0",
+    },
+    {
+        "key": "trusted_readonly_tools",
+        "label": "Trusted read-only tools (comma separated)",
+        "type": "text",
+        "optional": True,
+    },
+]
+
 
 class McpError(RuntimeError):
     """An MCP server could not be reached, started, or answered."""
@@ -157,12 +175,14 @@ class _StdioClient:
             )
         except OSError as exc:
             raise McpError(f"Could not start MCP server {self.command!r}: {exc}") from exc
+        lines = queue.Queue()
+        self._lines = lines
         self._reader = threading.Thread(
-            target=self._read_lines, args=(self._proc,), daemon=True, name="mcp-stdio"
+            target=self._read_lines, args=(self._proc, lines), daemon=True, name="mcp-stdio"
         )
         self._reader.start()
 
-    def _read_lines(self, proc: subprocess.Popen) -> None:
+    def _read_lines(self, proc: subprocess.Popen, lines: queue.Queue) -> None:
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
@@ -174,11 +194,11 @@ class _StdioClient:
                 except ValueError:
                     continue
                 if isinstance(message, dict):
-                    self._lines.put(message)
+                    lines.put(message)
         except Exception:  # noqa: BLE001 - the reader must never crash the app
             pass
         finally:
-            self._lines.put(None)
+            lines.put(None)
 
     # -- protocol --------------------------------------------------------
     def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
@@ -195,6 +215,8 @@ class _StdioClient:
             self._write(payload)
 
     def _ensure_ready(self, timeout: float) -> None:
+        if self._proc is not None and self._proc.poll() is not None:
+            self._reset()
         if self._proc is None:
             self._spawn()
         if self._initialized:
@@ -219,6 +241,7 @@ class _StdioClient:
             proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
             proc.stdin.flush()
         except OSError as exc:
+            self._reset()
             raise McpError(f"MCP server stopped accepting input: {exc}") from exc
 
     def _answer_server_request(self, message: dict[str, Any]) -> None:
@@ -266,6 +289,7 @@ class _StdioClient:
             except queue.Empty:
                 raise McpError(f"MCP server timed out after {timeout:.0f}s on {method}.") from None
             if message is None:
+                self._reset()
                 raise McpError("MCP server exited before answering.")
             if "method" in message:
                 self._answer_server_request(message)
@@ -279,38 +303,49 @@ class _StdioClient:
 
     def close(self) -> None:
         with self._lock:
-            proc = self._proc
-            self._proc = None
-            self._initialized = False
-            if proc is None:
-                return
+            self._reset()
+
+    def _reset(self) -> None:
+        """Drop a dead server so the next call spawns and initializes a new one."""
+        proc = self._proc
+        reader = self._reader
+        self._proc = None
+        self._initialized = False
+        self._reader = None
+        # A fresh queue: the old reader must not poison the new session with
+        # its end-of-stream marker.
+        self._lines = queue.Queue()
+        if proc is not None:
+            self._stop_process(proc)
+        if reader is not None and reader is not threading.current_thread():
             try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                reader.join(timeout=2)
+            except RuntimeError:
+                pass
+
+    @staticmethod
+    def _stop_process(proc: subprocess.Popen) -> None:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):
                 try:
-                    proc.terminate()
+                    proc.kill()
                 except Exception:  # noqa: BLE001
                     pass
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=3)
             except Exception:  # noqa: BLE001
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        proc.kill()
-                    except Exception:  # noqa: BLE001
-                        pass
-                try:
-                    proc.wait(timeout=3)
-                except Exception:  # noqa: BLE001
-                    pass
-            if self._reader is not None:
-                try:
-                    self._reader.join(timeout=2)
-                except RuntimeError:
-                    pass
-                self._reader = None
+                pass
 
 
 class _HttpClient:

@@ -10,7 +10,7 @@ every write tool. Limits can only narrow what the token allows, never widen it.
 """
 from __future__ import annotations
 
-from handoff_runner.agent.mcp import McpToolSource
+from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
 
 
 def _truthy(value: object) -> bool:
@@ -80,5 +80,6 @@ TOOL_SOURCE = GithubToolSource(
             "optional": True,
         },
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "30"},
+        *TRUST_CONFIG_FIELDS,
     ],
 )

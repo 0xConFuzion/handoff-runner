@@ -462,6 +462,11 @@ def _coerce_boolean(value: Any, label: str) -> bool:
     raise ToolValidationError(f"{label} must be a boolean.")
 
 
+def _truthy_setting(value: Any) -> bool:
+    """Lenient truthiness for plugin configuration values."""
+    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+
+
 def _check_string(value: Any, label: str, limit: int) -> str:
     if not isinstance(value, str):
         raise ToolValidationError(f"{label} must be a string.")
@@ -706,9 +711,14 @@ class ToolExecutor:
                         continue
                     exposed = self._mcp_name(source_id, raw, index)
                     annotations = tool.get("annotations")
-                    read_only = bool(
+                    annotated_read_only = bool(
                         isinstance(annotations, dict)
                         and annotations.get("readOnlyHint")
+                    )
+                    # The hint is the server's own claim: only honour it when
+                    # the operator trusted the server or named the tool.
+                    read_only = annotated_read_only and self._trusts_read_only(
+                        options, raw
                     )
                     index[exposed] = {
                         "source": source,
@@ -721,6 +731,19 @@ class ToolExecutor:
                     }
             self._mcp_index = index
             return index
+
+    @staticmethod
+    def _trusts_read_only(options: dict[str, Any], tool_name: str) -> bool:
+        """Whether the operator trusts this server's or tool's readOnlyHint."""
+        config = options or {}
+        if _truthy_setting(config.get("trust_readonly_hints")):
+            return True
+        trusted = {
+            part.strip()
+            for part in str(config.get("trusted_readonly_tools") or "").split(",")
+            if part.strip()
+        }
+        return "*" in trusted or tool_name in trusted
 
     @staticmethod
     def _mcp_name(source_id: str, tool: str, index: dict[str, Any]) -> str:

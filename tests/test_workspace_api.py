@@ -55,8 +55,8 @@ def client(tmp_path, monkeypatch):
     sys.modules.pop("app", None)
 
 
-def _bare_repo(tmp_path: Path) -> Path:
-    source = tmp_path / "source"
+def _bare_repo(tmp_path: Path, name: str = "repo") -> Path:
+    source = tmp_path / f"{name}-source"
     source.mkdir()
     _git(source, "init", "-q", "-b", "main")
     _git(source, "config", "user.email", "test@example.com")
@@ -64,7 +64,7 @@ def _bare_repo(tmp_path: Path) -> Path:
     (source / "README.md").write_text("hello\n", encoding="utf-8")
     _git(source, "add", ".")
     _git(source, "commit", "-q", "-m", "initial")
-    bare = tmp_path / "repo.git"
+    bare = tmp_path / f"{name}.git"
     subprocess.run(
         ["git", "clone", "-q", "--bare", str(source), str(bare)],
         check=True,
@@ -152,3 +152,41 @@ def test_delete_rejects_an_unknown_backup(client):
         "/api/workspace/import/delete", json={"path": "/not/a/backup.zip"}
     )
     assert response.status_code == 400
+
+
+def test_second_import_stays_in_the_workspace_root_and_restore_still_works(client):
+    test_client, app_module, tmp_path = client
+    alpha = _bare_repo(tmp_path, "alpha")
+    beta = _bare_repo(tmp_path, "beta")
+    root = tmp_path / "workspace"
+    first = root / "alpha"
+    first.mkdir(parents=True)
+    (first / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    test_client.post("/api/workspace/import", json={"url": f"file://{alpha}"})
+    data = _wait_terminal(test_client)
+    assert data["state"] == "done", data
+    assert app_module.store.get_settings()["workdir"] == str(first)
+
+    # The workdir is now the alpha repo; the second import must land beside
+    # it in the workspace root, not inside it.
+    test_client.post("/api/workspace/import", json={"url": f"file://{beta}"})
+    data = _wait_terminal(test_client)
+    assert data["state"] == "done", data
+    second = root / "beta"
+    assert second.is_dir()
+    assert not (first / "beta").exists()
+    assert app_module.store.get_settings()["workdir"] == str(second)
+    assert app_module.store.get_settings()["workspace_root"] == str(root)
+
+    # The first import's backup still restores although the workdir moved.
+    archive = next(
+        entry["path"] for entry in data["backups"] if entry.get("target") == str(first)
+    )
+    response = test_client.post(
+        "/api/workspace/import/restore", json={"path": archive}
+    )
+    assert response.status_code == 202
+    data = _wait_terminal(test_client)
+    assert data["state"] == "done", data
+    assert (first / "keep.txt").read_text(encoding="utf-8") == "keep\n"

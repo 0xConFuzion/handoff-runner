@@ -29,3 +29,8 @@ Use a fine-grained PAT scoped to the repositories the agent needs. For branch
 work it needs **Contents: Read and write**, **Pull requests: Read and write**,
 and the mandatory **Metadata: Read**. Keep the read-only switch on while you
 are testing, then turn it off when the agent should push branches or open PRs.
+
+The server's `readOnlyHint` annotations are not trusted by default, so GitHub
+tools ask for approval like any write. Turn on **Trust read-only annotations**
+(or list specific tools under **Trusted read-only tools**) once you are happy
+with the server.

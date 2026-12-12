@@ -218,6 +218,26 @@ def resolve_target(workdir: str | Path, repo_name: str) -> Path:
     return ensure_clearable(target)
 
 
+def workspace_root(workdir: str | Path, settings: dict | None = None) -> Path:
+    """The folder imports live under, kept separate from the active workdir.
+
+    An import switches the working directory to ``<root>/<repo>``. The next
+    import must land beside that repo in the root, not nested inside it, so
+    the stored ``workspace_root`` wins while the workdir stays inside it.
+    A workdir moved outside the stored root starts a new root.
+    """
+    current = Path(workdir).expanduser().resolve()
+    raw = str((settings or {}).get("workspace_root") or "").strip()
+    if raw:
+        try:
+            candidate = Path(raw).expanduser().resolve()
+        except (OSError, RuntimeError):
+            candidate = None
+        if candidate is not None and current.is_relative_to(candidate):
+            return candidate
+    return current
+
+
 # -- temp backups ------------------------------------------------------------
 def backup_root() -> Path:
     return Path(config.DATA_DIR).expanduser() / "tmp" / "workspace-import"
@@ -347,9 +367,10 @@ def restore_temp_backup(raw: object, workdir: str | Path) -> dict:
     """Restore one temp backup into its recorded target (which is re-backed up)."""
     archive = _backup_path(raw)
     manifest = _read_manifest(archive)
-    target = Path(str(manifest.get("target") or ""))
-    if not str(target):
+    raw_target = str(manifest.get("target") or "").strip()
+    if not raw_target:
         raise RepoImportError("This backup has no recorded target.")
+    target = Path(raw_target)
     root = Path(workdir).expanduser().resolve()
     try:
         target = target.expanduser().resolve()

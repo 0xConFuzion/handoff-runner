@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shlex
 
-from handoff_runner.agent.mcp import McpToolSource
+from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
 
 
 def _truthy(value: object) -> bool:
@@ -63,5 +63,6 @@ TOOL_SOURCE = PlaywrightToolSource(
             ],
         },
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "60"},
+        *TRUST_CONFIG_FIELDS,
     ],
 )

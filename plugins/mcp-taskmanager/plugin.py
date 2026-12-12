@@ -5,7 +5,7 @@ namespaced as ``mcp__mcp-taskmanager__<tool>`` in the agent loop.
 """
 from __future__ import annotations
 
-from handoff_runner.agent.mcp import McpToolSource
+from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
 
 TOOL_SOURCE = McpToolSource(
     id="mcp-taskmanager",
@@ -21,5 +21,6 @@ TOOL_SOURCE = McpToolSource(
             "optional": True,
         },
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "30"},
+        *TRUST_CONFIG_FIELDS,
     ],
 )

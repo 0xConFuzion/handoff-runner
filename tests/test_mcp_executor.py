@@ -53,11 +53,11 @@ class FakeSource:
         return self.answer
 
 
-def _executor(tmp_path, source, **kwargs) -> ToolExecutor:
+def _executor(tmp_path, source, source_options=None, **kwargs) -> ToolExecutor:
     return ToolExecutor(
         tmp_path,
         options={"sandbox_runs": False},
-        tool_sources=[(source, {})],
+        tool_sources=[(source, source_options or {})],
         **kwargs,
     )
 
@@ -82,12 +82,41 @@ class TestMcpExecutor:
         assert spec["function"]["parameters"]["properties"]["text"]["type"] == "string"
         assert spec["function"]["parameters"]["required"] == ["text"]
 
-    def test_read_only_hint_drives_mutating(self, tmp_path):
-        executor = _executor(tmp_path, FakeSource())
+    def test_read_only_hint_drives_mutating_when_trusted(self, tmp_path):
+        executor = _executor(
+            tmp_path, FakeSource(), source_options={"trust_readonly_hints": "1"}
+        )
         echo = executor.validate(ToolCall("c1", "mcp__fake-mcp__echo", json.dumps({"text": "hi"})))
         note = executor.validate(ToolCall("c2", "mcp__fake-mcp__write_note", json.dumps({"note": "x"})))
         assert echo.mutating is False
         assert note.mutating is True
+
+    def test_read_only_hints_require_explicit_trust(self, tmp_path):
+        # readOnlyHint is the server's own claim: without trust the tool is
+        # treated as mutating and goes through approval.
+        executor = _executor(tmp_path, FakeSource())
+        echo = executor.validate(ToolCall("c1", "mcp__fake-mcp__echo", json.dumps({"text": "hi"})))
+        assert echo.mutating is True
+
+    def test_per_tool_trust_honours_read_only_hints(self, tmp_path):
+        executor = _executor(
+            tmp_path, FakeSource(), source_options={"trusted_readonly_tools": "echo"}
+        )
+        echo = executor.validate(ToolCall("c1", "mcp__fake-mcp__echo", json.dumps({"text": "hi"})))
+        note = executor.validate(ToolCall("c2", "mcp__fake-mcp__write_note", json.dumps({"note": "x"})))
+        assert echo.mutating is False
+        assert note.mutating is True
+
+    def test_untrusted_read_only_tools_are_hidden_from_planning(self, tmp_path):
+        executor = _executor(tmp_path, FakeSource(), read_only=True)
+        assert "mcp__fake-mcp__echo" not in _names(executor)
+        trusted = _executor(
+            tmp_path,
+            FakeSource(),
+            source_options={"trust_readonly_hints": "1"},
+            read_only=True,
+        )
+        assert "mcp__fake-mcp__echo" in _names(trusted)
 
     def test_execute_calls_the_source(self, tmp_path):
         source = FakeSource()
@@ -109,7 +138,12 @@ class TestMcpExecutor:
         assert parsed.arguments == {"text": "x", "extra": 1}
 
     def test_read_only_executor_hides_and_denies_mutating_tools(self, tmp_path):
-        executor = _executor(tmp_path, FakeSource(), read_only=True)
+        executor = _executor(
+            tmp_path,
+            FakeSource(),
+            source_options={"trust_readonly_hints": "1"},
+            read_only=True,
+        )
         names = _names(executor)
         assert "mcp__fake-mcp__echo" in names
         assert "mcp__fake-mcp__write_note" not in names

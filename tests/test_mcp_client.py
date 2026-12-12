@@ -79,6 +79,30 @@ class TestStdioTransport:
         finally:
             source.close()
 
+    def test_exited_stdio_server_reinitializes_on_the_next_call(self, tmp_path):
+        state = tmp_path / "state"
+        script = tmp_path / "flaky_server.py"
+        script.write_text(
+            "import os, sys\n"
+            f"state = {str(state)!r}\n"
+            "if not os.path.exists(state):\n"
+            "    open(state, 'w').close()\n"
+            "    sys.exit(1)\n"
+            f"os.execv(sys.executable, [sys.executable, {FAKE_SERVER!r}])\n",
+            encoding="utf-8",
+        )
+        options = {"command": sys.executable, "args": str(script), "timeout": "10"}
+        source = _stdio_source()
+        try:
+            with pytest.raises(McpError):
+                source.list_tools(options)
+            # Same client instance: the dead child was dropped, so the next
+            # call spawns a fresh server and initializes it again.
+            tools = source.list_tools(options)
+            assert [tool["name"] for tool in tools] == ["echo", "write_note", "slow"]
+        finally:
+            source.close()
+
     def test_missing_command_and_url_raises(self):
         source = McpToolSource(id="empty", name="Empty")
         with pytest.raises(McpError, match="no command or URL"):

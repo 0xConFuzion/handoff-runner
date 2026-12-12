@@ -352,8 +352,11 @@ How the core treats contributed tools:
   64 characters, with numeric suffixes on collision).
 - Every call goes through the same approval banner and history as the built-in
   tools. A tool is treated as **mutating** unless the server's tool annotation
-  sets `readOnlyHint: true`.
-- Read-only (planning) passes only expose tools annotated read-only.
+  sets `readOnlyHint: true` *and* you have explicitly trusted it: turn on
+  **Trust read-only annotations** for that server, or list the tool under
+  **Trusted read-only tools**. The hint is the server's own claim, so it is not
+  trusted by default.
+- Read-only (planning) passes only expose trusted read-only tools.
 - Arguments are validated against the tool's `inputSchema` (required fields and
   size limits); results are capped to the tool output limit.
 - A server that fails to start is logged and skipped; the run continues with

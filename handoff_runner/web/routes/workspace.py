@@ -31,8 +31,11 @@ def _now() -> str:
 
 def _payload() -> dict[str, Any]:
     snapshot = workspace_snapshot()
+    settings = helpers.raw_settings()
+    workdir = helpers.resolve_dir(settings["workdir"])
     snapshot["backups"] = repo_import.list_temp_backups()
-    snapshot["workdir"] = helpers.raw_settings().get("workdir") or ""
+    snapshot["workdir"] = str(workdir)
+    snapshot["workspace_root"] = str(repo_import.workspace_root(workdir, settings))
     snapshot["retention_days"] = repo_import.RETENTION_DAYS
     return snapshot
 
@@ -77,7 +80,7 @@ def _error(generation: int, message: str) -> None:
         )
 
 
-def _run_import(parsed: dict, target, branch: str, generation: int) -> None:
+def _run_import(parsed: dict, target, branch: str, generation: int, root) -> None:
     try:
         settings = deps.store.get_settings()
         plugin_config = deps.registry.config_for("mcp-github", settings) or {}
@@ -91,7 +94,9 @@ def _run_import(parsed: dict, target, branch: str, generation: int) -> None:
         )
         if not workspace_is_current(generation):
             return
-        deps.store.set_settings({"workdir": result["target"]})
+        deps.store.set_settings(
+            {"workdir": result["target"], "workspace_root": str(root)}
+        )
         update_workspace(
             state="done",
             percent=100,
@@ -114,9 +119,9 @@ def _run_import(parsed: dict, target, branch: str, generation: int) -> None:
         deps.manager.end_workspace_operation()
 
 
-def _run_restore(path: str, workdir: str, generation: int) -> None:
+def _run_restore(path: str, root: str, generation: int) -> None:
     try:
-        result = repo_import.restore_temp_backup(path, workdir)
+        result = repo_import.restore_temp_backup(path, root)
         if not workspace_is_current(generation):
             return
         update_workspace(
@@ -149,8 +154,10 @@ def api_workspace_import():
         return helpers.error("The repository URL or branch is too long.")
     try:
         parsed = repo_import.parse_repo_url(url)
-        workdir = helpers.resolve_dir(helpers.raw_settings()["workdir"])
-        target = repo_import.resolve_target(workdir, parsed["repo"])
+        settings = helpers.raw_settings()
+        workdir = helpers.resolve_dir(settings["workdir"])
+        root = repo_import.workspace_root(workdir, settings)
+        target = repo_import.resolve_target(root, parsed["repo"])
     except repo_import.RepoImportError as exc:
         logger.warning("Workspace import rejected: %s", exc)
         return helpers.error("The repository request was rejected. Check the server log for details.", 400)
@@ -171,7 +178,7 @@ def api_workspace_import():
     _publish_start()
     threading.Thread(
         target=_run_import,
-        args=(parsed, target, branch, generation),
+        args=(parsed, target, branch, generation, root),
         daemon=True,
         name="workspace-import",
     ).start()
@@ -191,7 +198,9 @@ def api_workspace_import_cancel():
 def api_workspace_import_restore():
     data = request.get_json(silent=True) or {}
     path = str(data.get("path") or "")
-    workdir = helpers.resolve_dir(helpers.raw_settings()["workdir"])
+    settings = helpers.raw_settings()
+    workdir = helpers.resolve_dir(settings["workdir"])
+    root = repo_import.workspace_root(workdir, settings)
     with deps.workspace_lock:
         if deps.workspace_state.get("state") in ACTIVE_STATES:
             return helpers.error("A repository import is already in progress.", 409)
@@ -206,7 +215,7 @@ def api_workspace_import_restore():
     _publish_start()
     threading.Thread(
         target=_run_restore,
-        args=(path, str(workdir), generation),
+        args=(path, str(root), generation),
         daemon=True,
         name="workspace-restore",
     ).start()

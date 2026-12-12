@@ -118,6 +118,24 @@ def test_resolve_target_refuses_a_missing_workspace(app_dirs):
         repo_import.resolve_target(app_dirs / "missing", "repo")
 
 
+def test_workspace_root_survives_a_workdir_inside_it(app_dirs):
+    root = app_dirs / "workspace"
+    root.mkdir()
+    nested = root / "repo"
+    assert repo_import.workspace_root(
+        nested, {"workspace_root": str(root)}
+    ) == root.resolve()
+
+
+def test_workspace_root_resets_when_the_workdir_moves_outside(app_dirs):
+    stored = app_dirs / "workspace"
+    stored.mkdir()
+    outside = app_dirs / "elsewhere"
+    assert repo_import.workspace_root(
+        outside, {"workspace_root": str(stored)}
+    ) == outside.resolve()
+
+
 # -- temp backups ------------------------------------------------------------
 def _workspace_with_noise(tmp_path: Path) -> Path:
     target = tmp_path / "workspace" / "repo"
@@ -187,6 +205,19 @@ def test_restore_brings_the_backup_back(app_dirs):
     assert (target / "old.txt").read_text(encoding="utf-8") == "old\n"
     assert not (target / "changed.txt").exists()
     assert result["safety_backup"], "the pre-restore state is backed up too"
+
+
+def test_restore_rejects_a_manifest_without_a_target(app_dirs):
+    root = repo_import.backup_root()
+    root.mkdir(parents=True)
+    archive = root / "empty-target.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr("file.txt", "x")
+    Path(str(archive) + ".json").write_text(
+        json.dumps({"target": ""}), encoding="utf-8"
+    )
+    with pytest.raises(repo_import.RepoImportError, match="no recorded target"):
+        repo_import.restore_temp_backup(archive.name, app_dirs)
 
 
 # -- clone -------------------------------------------------------------------
