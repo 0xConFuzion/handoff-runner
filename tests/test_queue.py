@@ -247,6 +247,16 @@ class TestQueueStepMode:
         assert entry["model"] == ""
         assert entry["model_engine"] == ""
 
+    def test_set_queue_github_readonly_roundtrip(self, store, handoffs):
+        _add_handoffs(handoffs, "a.md")
+        store.sync_queue(handoffs)
+        assert store.get_queue_entry("a.md")["github_readonly"] is False
+        store.set_queue_github_readonly("a.md", True)
+        assert store.get_queue_entry("a.md")["github_readonly"] is True
+        assert store.get_queue()[0]["github_readonly"] is True
+        store.set_queue_github_readonly("a.md", False)
+        assert store.get_queue_entry("a.md")["github_readonly"] is False
+
     def test_set_queue_step_model_merges_and_sorts(self, store, handoffs):
         _add_handoffs(handoffs, "a.md")
         store.sync_queue(handoffs)

@@ -112,6 +112,27 @@ def test_add_endpoint_can_add_paused(client):
     assert response.get_json()["files"][0]["enabled"] is False
 
 
+def test_add_endpoint_can_mark_github_readonly(client):
+    test_client, _app, _tmp_path = client
+    content = "- [ ] Task\n"
+    preview = test_client.post(
+        "/api/importers/markdown-tasks/preview",
+        json={"content": content},
+    ).get_json()
+    response = test_client.post(
+        "/api/importers/markdown-tasks/add",
+        json={
+            "content": content,
+            "source_hash": preview["source"]["hash"],
+            "preview_hash": preview["preview_hash"],
+            "indexes": [0],
+            "github_readonly": True,
+        },
+    )
+    assert response.status_code == 200
+    assert response.get_json()["files"][0]["github_readonly"] is True
+
+
 def test_add_endpoint_rejects_stale_preview(client):
     test_client, _app, _tmp_path = client
     response = test_client.post(
@@ -160,6 +181,11 @@ def test_add_rejects_non_boolean_options_and_fractional_indexes(client):
     response = test_client.post(
         "/api/importers/markdown-tasks/add",
         json={**base, "include_completed": "true"},
+    )
+    assert response.status_code == 400
+    response = test_client.post(
+        "/api/importers/markdown-tasks/add",
+        json={**base, "github_readonly": "yes"},
     )
     assert response.status_code == 400
     response = test_client.post(
@@ -306,6 +332,7 @@ def test_add_substeps_writes_one_file_and_marks_the_queue(client):
             "preview_hash": preview["preview_hash"],
             "indexes": [0, 1, 2],
             "mode": "auto",
+            "github_readonly": True,
         },
     )
 
@@ -321,6 +348,7 @@ def test_add_substeps_writes_one_file_and_marks_the_queue(client):
     assert entry["mode"] == "steps"
     assert entry["steps_importer"] == "markdown-tasks"
     assert entry["steps_mode"] == "checkbox"
+    assert entry["github_readonly"] is True
 
     importer = app_module.registry.importer("markdown-tasks")
     source = task_import.source_from_text(

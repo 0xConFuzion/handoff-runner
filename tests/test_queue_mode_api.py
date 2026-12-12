@@ -115,6 +115,7 @@ def test_unknown_file_returns_404(client):
     for path, payload in (
         ("/api/queue/mode", {"filename": "ghost.md", "mode": "steps"}),
         ("/api/queue/model", {"filename": "ghost.md", "model": "gpt-5"}),
+        ("/api/queue/github-readonly", {"filename": "ghost.md", "enabled": True}),
         (
             "/api/queue/step-model",
             {"filename": "ghost.md", "step_key": "a" * 16, "model": "gpt-5"},
@@ -172,6 +173,39 @@ def test_mode_rejects_unknown_steps_mode(client):
     assert response.status_code == 400
     assert response.is_json
     assert app_module.store.get_queue_entry("plan.md")["steps_mode"] == "auto"
+
+
+# -- github read-only ---------------------------------------------------------
+def test_github_readonly_round_trip(client):
+    test_client, app_module, handoffs = client
+    _write(handoffs)
+    _rescan(test_client)
+
+    response = test_client.post(
+        "/api/queue/github-readonly", json={"filename": "plan.md", "enabled": True}
+    )
+    assert response.status_code == 200
+    assert _file(response.get_json())["github_readonly"] is True
+    assert app_module.store.get_queue_entry("plan.md")["github_readonly"] is True
+
+    response = test_client.post(
+        "/api/queue/github-readonly", json={"filename": "plan.md", "enabled": False}
+    )
+    assert response.status_code == 200
+    assert _file(response.get_json())["github_readonly"] is False
+    assert app_module.store.get_queue_entry("plan.md")["github_readonly"] is False
+
+
+def test_github_readonly_requires_a_boolean(client):
+    test_client, _app, handoffs = client
+    _write(handoffs)
+    _rescan(test_client)
+
+    response = test_client.post(
+        "/api/queue/github-readonly", json={"filename": "plan.md", "enabled": "yes"}
+    )
+    assert response.status_code == 400
+    assert response.is_json
 
 
 # -- models -------------------------------------------------------------------

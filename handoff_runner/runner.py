@@ -1692,6 +1692,22 @@ class RunManager:
             if raw_max_steps not in (None, "")
             else 25
         )
+        tool_sources = None
+        if self.registry is not None:
+            tool_sources = self.registry.enabled_tool_sources(provider_options)
+            entry = self._store.get_queue_entry(str(item.get("filename") or ""))
+            if entry and entry.get("github_readonly"):
+                # The queue toggle can only narrow the GitHub server, never
+                # widen it: the plugin-level switch still applies too.
+                tool_sources = [
+                    (
+                        source,
+                        {**config, "readonly": "1"}
+                        if getattr(source, "id", "") == "mcp-github"
+                        else config,
+                    )
+                    for source, config in tool_sources
+                ]
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,
@@ -1714,11 +1730,7 @@ class RunManager:
                 item["id"], text, stream
             ),
             task_supervisor=self,
-            tool_sources=(
-                self.registry.enabled_tool_sources(provider_options)
-                if self.registry is not None
-                else None
-            ),
+            tool_sources=tool_sources,
         )
         if plan_model:
             ctx.log(f"Plan pass model: {plan_model}", "system")

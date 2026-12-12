@@ -101,6 +101,7 @@ def api_importer_add(plugin_id: str):
             "enabled",
             not task_import.truthy(config.get("add_disabled")),
         )
+        github_readonly = _optional_bool(data, "github_readonly", False)
         mode = task_import.validate_mode(data.get("mode"))
         source_hash = data.get("source_hash")
         preview_hash = data.get("preview_hash")
@@ -121,6 +122,7 @@ def api_importer_add(plugin_id: str):
             mode=mode,
             enabled=enabled,
             include_completed=include_completed,
+            github_readonly=github_readonly,
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
@@ -154,6 +156,7 @@ def api_importer_add_substeps(plugin_id: str):
             "include_completed",
             task_import.truthy(config.get("include_completed")),
         )
+        github_readonly = _optional_bool(data, "github_readonly", False)
         mode = task_import.validate_mode(data.get("mode"))
         source_hash = data.get("source_hash")
         preview_hash = data.get("preview_hash")
@@ -173,6 +176,7 @@ def api_importer_add_substeps(plugin_id: str):
             preview_hash=preview_hash or "",
             mode=mode,
             include_completed=include_completed,
+            github_readonly=github_readonly,
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)

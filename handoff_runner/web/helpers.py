@@ -124,6 +124,7 @@ def queue_payload() -> list[dict]:
                     "model": row["model"],
                     "model_engine": row["model_engine"],
                     "step_models": row["step_models"],
+                    "github_readonly": row["github_readonly"],
                     "title": file_title(path),
                     "size": stat.st_size,
                     "modified": iso_from_mtime(stat.st_mtime),

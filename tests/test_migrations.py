@@ -318,6 +318,9 @@ def assert_step_columns(conn: sqlite3.Connection) -> None:
     assert queue["steps_mode"] == {"type": "TEXT", "notnull": 1, "default": "'auto'", "pk": 0}
     assert queue["model"] == {"type": "TEXT", "notnull": 1, "default": "''", "pk": 0}
     assert queue["step_models"] == {"type": "TEXT", "notnull": 1, "default": "'{}'", "pk": 0}
+    assert queue["github_readonly"] == {
+        "type": "INTEGER", "notnull": 1, "default": "0", "pk": 0,
+    }
 
     runs = _table_columns(conn, "runs")
     assert runs["total_steps"] == {"type": "INTEGER", "notnull": 1, "default": "0", "pk": 0}
@@ -475,6 +478,7 @@ class TestStepColumns:
         assert row["steps_mode"] == "auto"
         assert row["model"] == ""
         assert row["step_models"] == "{}"
+        assert row["github_readonly"] == 0
 
     def test_legacy_database_gains_step_columns_with_defaults(self, tmp_path):
         path = tmp_path / "app.db"
@@ -490,6 +494,7 @@ class TestStepColumns:
             assert queue[0]["steps_mode"] == "auto"
             assert queue[0]["model"] == ""
             assert queue[0]["step_models"] == "{}"
+            assert queue[0]["github_readonly"] == 0
             items = conn.execute("SELECT * FROM run_items ORDER BY id").fetchall()
             assert len(items) == 4
             for item in items:
@@ -552,6 +557,7 @@ class TestStepColumns:
                 "model": "",
                 "model_engine": "",
                 "step_models": {},
+                "github_readonly": False,
             }
         ]
 
@@ -575,6 +581,7 @@ class TestStepColumns:
                 "model",
                 "model_engine",
                 "step_models",
+                "github_readonly",
             ]
             assert list(runs) == [
                 "id",

@@ -32,6 +32,7 @@ const ICONS = {
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
 };
 
 const TERM_MAX = 4000;
@@ -671,6 +672,7 @@ function renderQueue(preserveFocus = true) {
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
           (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
           (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
+          (file.github_readonly ? '<span class="badge" title="GitHub MCP runs read-only for this handoff">GitHub RO</span>' : '') +
           (file.enabled ? '' : '<span class="badge">Paused</span>') +
           (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
           lastRunBadge(file) +
@@ -684,6 +686,7 @@ function renderQueue(preserveFocus = true) {
         '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
         '<div class="row-menu" hidden>' +
           '<button type="button" data-act="preview">' + icon('eye') + '<span>Preview</span></button>' +
+          '<button type="button" data-act="github-readonly"' + disableAttr + '>' + icon('lock') + '<span>GitHub read-only: ' + (file.github_readonly ? 'on' : 'off') + '</span></button>' +
           '<button type="button" data-act="up"' + disableAttr + '>' + icon('chevronUp') + '<span>Move up</span></button>' +
           '<button type="button" data-act="down"' + disableAttr + '>' + icon('chevronDown') + '<span>Move down</span></button>' +
           '<button type="button" class="is-danger" data-act="delete"' + disableAttr + '>' + icon('trash') + '<span>Delete</span></button>' +
@@ -771,6 +774,20 @@ async function toggleFile(filename, enabled) {
   } catch (error) {
     toast(error.message, 'error');
     refreshFilesQuiet();
+  }
+}
+
+async function toggleGithubReadonly(file) {
+  try {
+    const data = await api('/api/queue/github-readonly', {
+      method: 'POST',
+      body: { filename: file.filename, enabled: !file.github_readonly },
+    });
+    S.files = data.files || S.files;
+    renderQueue();
+    toast(file.github_readonly ? 'GitHub MCP can write again.' : 'GitHub MCP is read-only for this handoff.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
   }
 }
 
@@ -4898,6 +4915,7 @@ async function addImportTasks(root, state, indexes, closeAfter, asSteps = false)
         mode: state.mode,
         include_completed: state.includeCompleted,
         enabled: state.enabled,
+        github_readonly: state.githubReadonly,
       },
     });
     S.files = Array.isArray(data.files) ? data.files : S.files;
@@ -4950,6 +4968,7 @@ function openTaskImport() {
     detectedMode: '',
     includeCompleted: isOn(config.include_completed),
     enabled: !isOn(config.add_disabled),
+    githubReadonly: false,
     tasks: [],
     selected: new Set(),
     added: new Set(),
@@ -4992,6 +5011,8 @@ function openTaskImport() {
             '<label class="switch"><input type="checkbox" id="importIncludeCompleted"' + (state.includeCompleted ? ' checked' : '') + '><span></span></label></div>' +
           '<div class="switch-row compact import-switch"><div><strong>Add enabled</strong><p>Uncheck to add the new handoffs paused.</p></div>' +
             '<label class="switch"><input type="checkbox" id="importEnabled"' + (state.enabled ? ' checked' : '') + '><span></span></label></div>' +
+          '<div class="switch-row compact import-switch"><div><strong>GitHub read-only</strong><p>Hide GitHub write tools for the added handoffs.</p></div>' +
+            '<label class="switch"><input type="checkbox" id="importGithubReadonly"' + (state.githubReadonly ? ' checked' : '') + '><span></span></label></div>' +
         '</div>' +
         '<div class="import-preview-head">' +
           '<button class="btn btn-primary" id="importPreviewBtn" type="button">Preview tasks</button>' +
@@ -5062,6 +5083,12 @@ function openTaskImport() {
       enabled.addEventListener('change', () => {
         state.enabled = enabled.checked;
       });
+      const githubReadonly = $('#importGithubReadonly', root);
+      if (githubReadonly) {
+        githubReadonly.addEventListener('change', () => {
+          state.githubReadonly = githubReadonly.checked;
+        });
+      }
 
       $('#importChooseFile', root).addEventListener('click', () => fileInput.click());
       fileInput.addEventListener('change', async () => {
@@ -5940,6 +5967,7 @@ function onQueueClick(event) {
   }
   closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'github-readonly' && !running) toggleGithubReadonly(file);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);
   else if (action === 'run' && !running) startRun([file.filename]);
