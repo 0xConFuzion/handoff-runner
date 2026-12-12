@@ -280,6 +280,39 @@ def test_clone_without_token_skips_the_credential_helper(tmp_path, monkeypatch):
     assert "GIT_IMPORT_TOKEN" not in env_log.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://github.com/owner/repo.git",
+        "git://github.com/owner/repo.git",
+    ],
+)
+def test_clone_refuses_the_token_over_an_insecure_url(
+    tmp_path, monkeypatch, url
+):
+    argv_log, _env_log = _fake_git(tmp_path, monkeypatch)
+    with pytest.raises(repo_import.RepoImportError, match="insecure URL"):
+        repo_import.clone_repository(
+            url,
+            tmp_path / "clone",
+            host="github.com",
+            token="ghp_SECRET",
+        )
+    assert not argv_log.exists()
+
+
+def test_clone_does_not_send_the_token_to_a_lookalike_host(tmp_path, monkeypatch):
+    argv_log, env_log = _fake_git(tmp_path, monkeypatch)
+    repo_import.clone_repository(
+        "https://github.com.evil.test/owner/repo.git",
+        tmp_path / "clone",
+        host="github.com",
+        token="ghp_SECRET",
+    )
+    assert "credential.helper" not in argv_log.read_text(encoding="utf-8")
+    assert "GIT_IMPORT_TOKEN" not in env_log.read_text(encoding="utf-8")
+
+
 def test_clone_errors_are_redacted(tmp_path, monkeypatch):
     _fake_git(tmp_path, monkeypatch, exit_code=1)
     with pytest.raises(repo_import.RepoImportError) as caught:
@@ -312,3 +345,58 @@ def test_import_replaces_the_target_and_keeps_a_backup(app_dirs, tmp_path):
     assert manifest["target"] == str(target)
     with zipfile.ZipFile(result["backup"]["path"]) as archive:
         assert "old.txt" in archive.namelist()
+
+
+def _incomplete_manifest(target: Path, reason: str = "import") -> dict:
+    return {
+        "path": str(Path(target).parent / "incomplete.zip"),
+        "target": str(target),
+        "created_at": "2026-12-12T00:00:00+00:00",
+        "file_count": 1,
+        "bytes": 1,
+        "errors": ["readme.txt: permission denied"],
+        "error_count": 1,
+        "reason": reason,
+    }
+
+
+def test_import_aborts_before_clearing_when_the_backup_is_incomplete(
+    app_dirs, tmp_path, monkeypatch
+):
+    bare = _bare(tmp_path)
+    target = app_dirs / "repo"
+    target.mkdir()
+    (target / "old.txt").write_text("old\n", encoding="utf-8")
+    monkeypatch.setattr(
+        repo_import,
+        "create_temp_backup",
+        lambda target, *, reason="import": _incomplete_manifest(target, reason),
+    )
+
+    with pytest.raises(repo_import.RepoImportError, match="incomplete"):
+        repo_import.import_repository(app_dirs, f"file://{bare}")
+
+    assert (target / "old.txt").read_text(encoding="utf-8") == "old\n"
+    assert not (target / "README.md").exists()
+
+
+def test_restore_aborts_when_the_pre_restore_backup_is_incomplete(
+    app_dirs, tmp_path, monkeypatch
+):
+    target = app_dirs / "workspace" / "repo"
+    target.mkdir(parents=True)
+    (target / "old.txt").write_text("old\n", encoding="utf-8")
+    manifest = repo_import.create_temp_backup(target)
+    (target / "old.txt").unlink()
+    (target / "changed.txt").write_text("changed\n", encoding="utf-8")
+    monkeypatch.setattr(
+        repo_import,
+        "create_temp_backup",
+        lambda target, *, reason="import": _incomplete_manifest(target, reason),
+    )
+
+    with pytest.raises(repo_import.RepoImportError, match="incomplete"):
+        repo_import.restore_temp_backup(manifest["path"], app_dirs)
+
+    assert (target / "changed.txt").read_text(encoding="utf-8") == "changed\n"
+    assert not (target / "old.txt").exists()

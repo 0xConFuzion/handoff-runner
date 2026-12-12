@@ -17,7 +17,7 @@ TOOL_SOURCE = McpToolSource(
         {
             "key": "env",
             "label": "Environment (KEY=VALUE per line)",
-            "type": "textarea",
+            "type": "secret_textarea",
             "optional": True,
         },
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "30"},

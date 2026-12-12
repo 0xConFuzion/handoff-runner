@@ -5,6 +5,7 @@ import logging
 import traceback
 from flask import Blueprint, jsonify, request
 
+from handoff_runner.plugin_registry import is_secret_field
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("plugins", __name__)
@@ -80,7 +81,7 @@ def api_plugin_config(plugin_id: str):
         if field.get("type") == "switch":
             updates[setting_key] = "1" if bool(value) else "0"
             continue
-        if field.get("type") == "secret":
+        if is_secret_field(field):
             if value is None or str(value) == "":
                 continue
             updates[setting_key] = str(value).strip()

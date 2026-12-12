@@ -18,6 +18,14 @@ def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
+SECRET_FIELD_TYPES = {"secret", "secret_textarea"}
+
+
+def is_secret_field(field: dict[str, Any]) -> bool:
+    """Whether a config-schema field holds a value the API must mask."""
+    return str(field.get("type") or "") in SECRET_FIELD_TYPES
+
+
 class PluginRegistry:
     def __init__(self, plugins_dir: str | Path | None = None) -> None:
         self.plugins_dir = Path(plugins_dir or (config.BASE_DIR / "plugins"))
@@ -363,7 +371,7 @@ class PluginRegistry:
         keys: set[str] = set()
         for descriptor in self.descriptors:
             for field in descriptor.get("config_schema", []):
-                if field.get("type") == "secret":
+                if is_secret_field(field):
                     key = str(field.get("key") or "")
                     if key:
                         keys.add(self._namespace_key(descriptor["id"], key))

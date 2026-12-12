@@ -6,9 +6,10 @@ cleared it is zipped under ``data/tmp/workspace-import/`` and kept for
 :data:`RETENTION_DAYS` days so the operator can restore it from the UI.
 
 A GitHub personal access token is used for the clone when the URL points at
-``github.com``. The token is passed through the child environment and an
-inline credential helper, never through argv, the clone URL, or the repo's
-``.git/config``.
+``https://github.com``. The token is passed through the child environment and
+an inline credential helper, never through argv, the clone URL, or the repo's
+``.git/config``. Insecure ``http://`` and ``git://`` GitHub URLs are rejected
+rather than downgrading the token to plaintext.
 """
 from __future__ import annotations
 
@@ -43,6 +44,7 @@ EXTRA_SKIP_NAMES = {
 _CREDENTIAL_HELPER = (
     '!f() { echo username=x-access-token; echo "password=$GIT_IMPORT_TOKEN"; }; f'
 )
+_INSECURE_SCHEMES = {"http", "git"}
 _PERCENT = re.compile(r"(\d{1,3})%")
 _TOKEN_PATTERNS = (
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
@@ -284,6 +286,16 @@ def _read_manifest(archive: Path) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _require_complete_backup(manifest: dict, action: str) -> None:
+    """Abort before clearing anything when the safety archive is incomplete."""
+    error_count = int(manifest.get("error_count") or 0)
+    if error_count:
+        raise RepoImportError(
+            f"The {action} backup was incomplete ({error_count} file(s) could not "
+            "be archived); refusing to clear the folder."
+        )
+
+
 def list_temp_backups() -> list[dict]:
     root = backup_root()
     if not root.is_dir():
@@ -383,6 +395,7 @@ def restore_temp_backup(raw: object, workdir: str | Path) -> dict:
         raise RepoImportError("That workspace backup no longer exists.")
 
     safety = create_temp_backup(target, reason="pre-restore")
+    _require_complete_backup(safety, "pre-restore")
     staging = Path(tempfile.mkdtemp(prefix=".handoff-restore-", dir=str(target.parent)))
     try:
         backup.restore_backup(archive, staging)
@@ -488,7 +501,21 @@ def clone_repository(
     destination = Path(destination)
     if destination.exists():
         raise RepoImportError(f"Clone destination already exists: {destination}")
-    use_token = bool(token) and host == "github.com"
+    parsed_url = urlparse(clone_url)
+    scheme = (parsed_url.scheme or "").lower()
+    url_host = (parsed_url.hostname or "").lower()
+    # A credential helper only authenticates HTTPS requests safely. SSH and
+    # scp-style URLs use their own keys, and http/git would expose the token.
+    use_token = (
+        bool(token)
+        and host == "github.com"
+        and scheme == "https"
+        and url_host == "github.com"
+    )
+    if token and host == "github.com" and scheme in _INSECURE_SCHEMES:
+        raise RepoImportError(
+            "Refusing to send the GitHub token over an insecure URL; use https://github.com/owner/repo."
+        )
     env = _git_env(token if use_token else "")
     command = ["git"]
     if use_token:
@@ -609,6 +636,7 @@ def import_repository(
 
         report("backing-up", "Backing up the current workspace folder…")
         manifest = create_temp_backup(target, reason="import")
+        _require_complete_backup(manifest, "import")
         report("clearing", f"Clearing {target}…")
         clear_directory(target)
         cleared = True

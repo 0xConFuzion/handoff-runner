@@ -308,6 +308,38 @@ def test_tool_source_plugin_row_and_config(e2e_page):
     assert app.store.get_settings()["plugin.mcp-context7.enabled"] == "1"
 
 
+def test_tool_source_env_is_a_masked_secret_textarea(e2e_page):
+    """The stdio env block is multiline, saved, and never returned to the page."""
+    page, app = e2e_page.page, e2e_page.app
+
+    page.goto(e2e_page.base)
+    page.click("#tabPlugins")
+    page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-github"]')
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
+    row.locator('[data-plugin-config="mcp-github"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    env = page.locator('[data-plugin-field="env"]')
+    assert env.evaluate("el => el.tagName") == "TEXTAREA"
+    assert env.input_value() == ""
+
+    env.fill("GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret")
+    page.click("#pluginConfigSave")
+    page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
+    assert (
+        app.store.get_settings()["plugin.mcp-github.env"]
+        == "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret"
+    )
+
+    # Reopening shows a blank field and a "saved secret" hint, not the value.
+    row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
+    row.locator('[data-plugin-config="mcp-github"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    env = page.locator('[data-plugin-field="env"]')
+    assert env.input_value() == ""
+    assert "Saved secret" in (env.get_attribute("placeholder") or "")
+
+
 # -- (c) per-machine model profiles ------------------------------------------
 
 

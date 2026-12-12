@@ -75,3 +75,20 @@ def test_run_options_carry_plugin_config_and_states(app_module):
         app_module.registry.workflow_config("git-branch-per-run", options)["branch_prefix"]
         == "bot/"
     )
+
+
+def test_env_secret_is_masked_in_settings_and_plugin_descriptors(app_module):
+    from handoff_runner.web import helpers
+
+    env = "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_env_secret"
+    app_module.store.set_settings({"plugin.mcp-github.env": env})
+
+    settings = helpers.public_settings()
+    assert settings["plugin.mcp-github.env"] == ""
+    assert settings["plugin.mcp-github.env__set"] is True
+
+    descriptor = next(
+        item for item in helpers._plugin_descriptors() if item["id"] == "mcp-github"
+    )
+    assert descriptor["config"]["env"] == ""
+    assert descriptor["config"]["env__set"] is True

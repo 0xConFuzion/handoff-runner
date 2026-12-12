@@ -391,6 +391,7 @@ Supported field types:
 | `switch` | Toggle |
 | `select` | Dropdown with static `options` |
 | `secret` | Password input; value never returned by the API |
+| `secret_textarea` | Multiline secret input (for example `KEY=VALUE` env blocks); value never returned by the API |
 | `path` | Text input for a path |
 
 Optional fields can set `"optional": true`. A field can set `"default"` (for

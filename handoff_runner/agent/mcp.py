@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
+from urllib.parse import urlparse
 
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.plugin_api import BaseToolSource
@@ -100,6 +101,19 @@ def _parse_headers(raw: Any) -> dict[str, str]:
         if _HEADER_NAME.fullmatch(key):
             headers[key] = value.strip()
     return headers
+
+
+_CREDENTIAL_HEADER = re.compile(
+    r"(authorization|proxy-authorization|token|api[-_]?key|secret)", re.IGNORECASE
+)
+
+
+def _is_loopback_host(host: str) -> bool:
+    return host in {"localhost", "::1"} or host.startswith("127.")
+
+
+def _header_carries_credentials(name: str) -> bool:
+    return bool(_CREDENTIAL_HEADER.search(name))
 
 
 def _content_text(result: dict[str, Any]) -> str:
@@ -495,7 +509,7 @@ class McpToolSource(BaseToolSource):
     config_schema = [
         {"key": "command", "label": "Server command", "type": "text", "optional": True},
         {"key": "args", "label": "Command arguments", "type": "text", "optional": True},
-        {"key": "env", "label": "Environment (KEY=VALUE per line)", "type": "textarea", "optional": True},
+        {"key": "env", "label": "Environment (KEY=VALUE per line)", "type": "secret_textarea", "optional": True},
         {"key": "url", "label": "HTTP endpoint", "type": "text", "optional": True},
         {"key": "api_key", "label": "API key", "type": "secret", "optional": True},
         {"key": "headers", "label": "Extra HTTP headers (KEY=VALUE per line)", "type": "textarea", "optional": True},
@@ -540,6 +554,21 @@ class McpToolSource(BaseToolSource):
         headers = self.http_headers(merged)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        if not command and url:
+            parsed_url = urlparse(url)
+            host = (parsed_url.hostname or "").lower()
+            carries_credentials = bool(api_key) or any(
+                _header_carries_credentials(name) for name in headers
+            )
+            if (
+                carries_credentials
+                and parsed_url.scheme.lower() != "https"
+                and not _is_loopback_host(host)
+            ):
+                raise McpError(
+                    f"MCP server “{self.id}” must use an https:// URL when sending "
+                    "credentials (http:// is allowed only for localhost)."
+                )
         signature = (
             command,
             tuple(args),

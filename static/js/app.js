@@ -4556,6 +4556,10 @@ function openPluginConfig(pluginId) {
       return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
         '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
     }
+    if (field.type === 'secret_textarea') {
+      const placeholder = config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret';
+      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3" placeholder="' + esc(placeholder) + '" spellcheck="false"></textarea></label>';
+    }
     if (field.type === 'textarea') {
       return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
     }

@@ -11,6 +11,7 @@ from flask import jsonify
 
 from handoff_runner import config, sandbox
 from handoff_runner.integrations import llama_installer
+from handoff_runner.plugin_registry import is_secret_field
 from handoff_runner.store import iso_from_mtime
 from handoff_runner.web import deps
 from handoff_runner.web.installer_state import _installer_snapshot
@@ -269,7 +270,7 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
     for descriptor in descriptors:
         plugin_config = deps.registry.config_for(descriptor["id"], settings)
         for field in descriptor.get("config_schema", []):
-            if field.get("type") == "secret":
+            if is_secret_field(field):
                 key = str(field.get("key") or "")
                 if key and plugin_config.get(key):
                     plugin_config[key] = ""

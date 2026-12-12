@@ -205,3 +205,56 @@ class TestHttpTransport:
             headers.get("Authorization") == "Bearer sekret-token"
             for headers in _Handler.seen_headers
         )
+
+
+class TestHttpCredentialSafety:
+    def test_token_is_refused_over_plain_http(self):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        with pytest.raises(McpError, match="https://"):
+            source._client_for({"url": "http://example.test/mcp", "api_key": "sekret"})
+
+    def test_authorization_header_is_refused_over_plain_http(self):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        with pytest.raises(McpError, match="https://"):
+            source._client_for(
+                {
+                    "url": "http://example.test/mcp",
+                    "headers": "Authorization=Bearer sekret",
+                }
+            )
+
+    def test_non_secret_headers_are_allowed_over_plain_http(self):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            client = source._client_for(
+                {"url": "http://example.test/mcp", "headers": "X-MCP-Toolsets=repos"}
+            )
+        finally:
+            source.close()
+        assert client.headers["X-MCP-Toolsets"] == "repos"
+
+    def test_token_is_allowed_over_https(self):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            client = source._client_for(
+                {"url": "https://example.test/mcp", "api_key": "sekret"}
+            )
+        finally:
+            source.close()
+        assert client.headers["Authorization"] == "Bearer sekret"
+
+    def test_token_is_allowed_on_loopback_http(self):
+        source = McpToolSource(id="http-mcp", name="HTTP MCP")
+        try:
+            client = source._client_for(
+                {"url": "http://127.0.0.1:9/mcp", "api_key": "sekret"}
+            )
+        finally:
+            source.close()
+        assert client.headers["Authorization"] == "Bearer sekret"
+
+    def test_stdio_env_field_is_a_secret_textarea(self):
+        field = next(
+            item for item in McpToolSource.config_schema if item["key"] == "env"
+        )
+        assert field["type"] == "secret_textarea"

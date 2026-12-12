@@ -34,6 +34,18 @@ def test_every_mcp_plugin_loads_disabled(registry, plugin_id):
     assert registry.is_enabled(plugin_id, {}) is False
 
 
+@pytest.mark.parametrize("plugin_id", ["mcp-github", "mcp-taskmanager"])
+def test_stdio_env_is_a_secret_field(registry, plugin_id):
+    descriptor = next(
+        item for item in registry.descriptors if item["id"] == plugin_id
+    )
+    env = next(
+        field for field in descriptor["config_schema"] if field["key"] == "env"
+    )
+    assert env["type"] == "secret_textarea"
+    assert f"plugin.{plugin_id}.env" in registry.secret_keys()
+
+
 def test_playwright_headless_is_a_toggle(registry):
     source = registry.tool_source("mcp-playwright")
     headless = source._options({"headless": "1"})
