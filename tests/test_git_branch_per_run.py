@@ -72,6 +72,20 @@ def _current(repo: Path) -> str:
     return _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
 
 
+def test_enabled_from_run_options_plugin_states():
+    """A UI toggle in plugin_states enables the workflow for a run."""
+    registry = PluginRegistry(ROOT / "plugins")
+    options = {
+        "plugin_states": {"git-branch-per-run": True},
+        "plugin_config": {"git-branch-per-run": {"branch_prefix": "bot/"}},
+    }
+
+    assert [flow.id for flow in registry.enabled_workflows(options)] == [
+        "git-branch-per-run"
+    ]
+    assert registry.workflow_config("git-branch-per-run", options)["branch_prefix"] == "bot/"
+
+
 def test_first_item_creates_a_run_branch(workflow, tmp_path):
     repo = _repo(tmp_path)
     logs: list[str] = []

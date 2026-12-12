@@ -134,6 +134,22 @@ def _tool_source_entry(plugin_id: str) -> str:
     )
 
 
+def _configured_workflow_entry(plugin_id: str) -> str:
+    return (
+        "class W:\n"
+        f"    id = {plugin_id!r}\n"
+        '    name = "W"\n'
+        '    version = "1.0.0"\n'
+        '    description = ""\n'
+        '    hooks = ["before_item"]\n'
+        '    config_schema = [\n'
+        '        {"key": "prefix", "label": "Prefix", "type": "text", "default": "agent/"},\n'
+        "    ]\n"
+        "\n"
+        "WORKFLOW = W()\n"
+    )
+
+
 def _manifest(plugin_id: str, kind: str = "provider", entry: str = "plugin.py", **overrides) -> dict:
     data = {"id": plugin_id, "api_version": 1, "kind": kind, "entry": entry}
     data.update(overrides)
@@ -631,3 +647,67 @@ class TestImportFailures:
         assert reg.errors == []
         assert reg.provider("good") is not None
         assert set(reg.providers) == BUILTIN_IDS | {"good"}
+
+
+# -- run-options wiring ------------------------------------------------------------
+class TestRunOptions:
+    """The runner carries settings as a ``plugin_config``/``plugin_states`` map.
+
+    ``helpers.run_options()`` does not copy the flat ``plugin.<id>.<field>``
+    keys, so the registry has to understand the nested map it is given.
+    """
+
+    def test_config_for_accepts_the_runner_plugin_config_map(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=_tool_source_entry("mcp-tools"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        options = {
+            "plugin_states": {"mcp-tools": True},
+            "plugin_config": {"mcp-tools": {"url": "http://127.0.0.1:9999/mcp"}},
+        }
+
+        pairs = reg.enabled_tool_sources(options)
+
+        assert [source.id for source, _config in pairs] == ["mcp-tools"]
+        assert pairs[0][1] == {"url": "http://127.0.0.1:9999/mcp"}
+
+    def test_flat_plugin_settings_still_win_over_the_nested_map(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=_tool_source_entry("mcp-tools"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        settings = {
+            "plugin.mcp-tools.url": "http://flat.test/mcp",
+            "plugin_config": {"mcp-tools": {"url": "http://nested.test/mcp"}},
+        }
+
+        assert reg.config_for("mcp-tools", settings)["url"] == "http://flat.test/mcp"
+
+    def test_enabled_workflows_honour_plugin_states(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "flow",
+            manifest=_manifest("flow", kind="workflow"),
+            entry=_workflow_entry("flow"),
+        )
+        reg = PluginRegistry(plugins_dir)
+
+        assert [flow.id for flow in reg.enabled_workflows({"plugin_states": {"flow": True}})] == [
+            "flow"
+        ]
+        assert reg.enabled_workflows({"plugin_states": {"flow": False}}) == []
+
+    def test_workflow_config_accepts_the_runner_plugin_config_map(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "flow",
+            manifest=_manifest("flow", kind="workflow"),
+            entry=_configured_workflow_entry("flow"),
+        )
+        reg = PluginRegistry(plugins_dir)
+        options = {"plugin_config": {"flow": {"prefix": "bot/"}}}
+
+        assert reg.workflow_config("flow", options) == {"prefix": "bot/"}

@@ -55,6 +55,33 @@ def test_playwright_toggle_wins_over_explicit_args(registry):
     assert merged["args"].split().count("--headless") == 1
 
 
+def test_github_config_reaches_the_tool_source_from_run_options(registry):
+    """The runner's nested plugin_config map must configure the real source."""
+    options = {
+        "plugin_states": {"mcp-github": True},
+        "plugin_config": {
+            "mcp-github": {
+                "url": "http://127.0.0.1:9/mcp",
+                "token": "ghp_from_ui",
+                "toolsets": "repos",
+                "readonly": "1",
+            }
+        },
+    }
+
+    pairs = registry.enabled_tool_sources(options)
+
+    assert [source.id for source, _config in pairs] == ["mcp-github"]
+    source, config = pairs[0]
+    assert config["token"] == "ghp_from_ui"
+    assert config["toolsets"] == "repos"
+    assert config["readonly"] == "1"
+    client = source._client_for(config)
+    assert client.headers["Authorization"] == "Bearer ghp_from_ui"
+    assert client.headers["X-MCP-Toolsets"] == "repos"
+    assert client.headers["X-MCP-Readonly"] == "true"
+
+
 def test_github_token_becomes_a_bearer_header(registry):
     source = registry.tool_source("mcp-github")
     client = source._client_for({"url": "http://127.0.0.1:9/mcp", "token": "ghp_test"})

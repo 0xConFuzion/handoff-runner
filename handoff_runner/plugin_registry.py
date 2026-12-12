@@ -250,6 +250,11 @@ class PluginRegistry:
     def is_enabled(self, plugin_id: str, settings: dict[str, Any]) -> bool:
         if plugin_id in {"preview", "cli", "local", "api"}:
             return True
+        # The runner derives this map from the saved settings, so it already
+        # reflects every UI toggle (including the special plan_then_code key).
+        states = settings.get("plugin_states")
+        if isinstance(states, dict) and plugin_id in states:
+            return bool(states[plugin_id])
         if plugin_id == "plan-then-code":
             return _truthy(settings.get("plan_then_code", "0"))
         key = f"plugin.{plugin_id}.enabled"
@@ -287,14 +292,9 @@ class PluginRegistry:
         the UI is honoured without copying every ``plugin.*.enabled`` key into
         the options.
         """
-        states = settings.get("plugin_states")
         output: list[tuple[Any, dict[str, Any]]] = []
         for source_id, source in self.tool_sources.items():
-            if isinstance(states, dict):
-                enabled = bool(states.get(source_id))
-            else:
-                enabled = self.is_enabled(source_id, settings)
-            if enabled:
+            if self.is_enabled(source_id, settings):
                 output.append((source, self.config_for(source_id, settings)))
         return output
 
@@ -322,6 +322,13 @@ class PluginRegistry:
         descriptor = next((item for item in self.descriptors if item["id"] == plugin_id), None)
         if not descriptor:
             return {}
+        # Callers either pass the raw settings table (flat
+        # ``plugin.<id>.<field>`` keys) or the runner's options dict, which
+        # carries the same values in a nested ``plugin_config`` map.
+        nested = settings.get("plugin_config")
+        plugin_config = nested.get(plugin_id) if isinstance(nested, dict) else None
+        if not isinstance(plugin_config, dict):
+            plugin_config = {}
         config: dict[str, Any] = {}
         for field in descriptor.get("config_schema", []):
             key = str(field.get("key") or "")
@@ -329,6 +336,8 @@ class PluginRegistry:
                 continue
             setting_key = self._namespace_key(plugin_id, key)
             value = settings.get(setting_key)
+            if value is None:
+                value = plugin_config.get(key)
             if value is None:
                 value = field.get("default")
             config[key] = value if value is not None else ""
