@@ -957,6 +957,21 @@ class Store:
             conn.close()
         return [dict(row) for row in reversed(rows)]
 
+    def get_stream_logs(
+        self, run_id: int, stream: str, limit: int = 5000
+    ) -> list[dict]:
+        """Return the newest logs of one stream, in chronological order."""
+        conn = self.connect()
+        try:
+            rows = conn.execute(
+                "SELECT id, run_id, item_id, ts, stream, text FROM run_logs "
+                "WHERE run_id = ? AND stream = ? ORDER BY id DESC LIMIT ?",
+                (run_id, stream, limit),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(row) for row in reversed(rows)]
+
     def get_run_item(self, run_id: int, item_id: int) -> dict | None:
         conn = self.connect()
         try:

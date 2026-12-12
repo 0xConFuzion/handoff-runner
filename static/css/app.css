@@ -1635,6 +1635,10 @@ code {
   font-style: italic;
 }
 
+.log-llama .log-text {
+  color: #7d8aa0;
+}
+
 .terminal::-webkit-scrollbar,
 .run-items::-webkit-scrollbar,
 .modal-body::-webkit-scrollbar {
@@ -3316,6 +3320,64 @@ code {
   gap: 14px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.llama-issues {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised, var(--surface));
+}
+
+.llama-issues-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+
+.llama-issues-counts {
+  color: var(--text-tertiary);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.llama-issues ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.llama-issue {
+  display: grid;
+  gap: 3px;
+  padding-left: 9px;
+  border-left: 2px solid var(--text-tertiary);
+  font-size: 11px;
+}
+
+.llama-issue.is-error {
+  border-left-color: var(--red);
+}
+
+.llama-issue.is-warning {
+  border-left-color: var(--amber);
+}
+
+.llama-issue-msg {
+  font-weight: 600;
+}
+
+.llama-issue code {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .hi-duration {

@@ -708,6 +708,36 @@ SETTINGS_SCHEMA = [
         "placeholder": "100"
     },
     {
+        "key": "llama_log_history",
+        "type": "boolean",
+        "section": "backup",
+        "label": "Keep llama.cpp Logs",
+        "hint": "Store llama-server output in each run's history",
+        "advanced": True,
+        "show_if": None,
+        "options": None,
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": None,
+        "placeholder": None
+    },
+    {
+        "key": "llama_log_max_lines",
+        "type": "integer",
+        "section": "backup",
+        "label": "llama.cpp Log Lines",
+        "hint": "Maximum llama-server lines stored per run",
+        "advanced": True,
+        "show_if": None,
+        "options": None,
+        "min": 100,
+        "max": 100_000,
+        "step": 100,
+        "unit": "lines",
+        "placeholder": "5000"
+    },
+    {
         "key": "backup_retention_mode",
         "type": "select",
         "section": "backup",

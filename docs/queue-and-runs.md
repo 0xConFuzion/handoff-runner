@@ -197,6 +197,8 @@ History stores every run with:
 - working directory
 - per-file status, exit code, note, and timestamps
 - full stdout/stderr/system logs
+- llama.cpp server output from managed local runs (stream `llama`), when
+  **Keep llama.cpp server logs** is enabled in Data & backups
 
 ### Search and filters
 
@@ -224,6 +226,10 @@ first-run empty state.
 - **Expand failed**, **Collapse all**, and **Jump to first failure**.
 - Each item expands independently. Logs are loaded lazily on first open.
 - Per-item duration and exit code.
+- For managed llama.cpp runs, a **llama.cpp issues** panel lists detected
+  problems (crash, OOM, GPU error, model load failure, unexpected server exit,
+  context pressure, tool call errors) with the offending log line. **Hide llama.cpp logs** filters the
+  server output out of the expanded item logs.
 - **Export log** downloads a `.log` with all items and output.
 - **Re-run N files**.
 - **Delete run** removes only that run and its output.
