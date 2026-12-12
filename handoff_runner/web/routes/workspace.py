@@ -1,6 +1,7 @@
 """Workspace repository import, status, cancel, restore, and backup routes."""
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime
 from typing import Any
@@ -19,6 +20,7 @@ from handoff_runner.web.workspace_state import (
 )
 
 bp = Blueprint("workspace", __name__)
+logger = logging.getLogger(__name__)
 
 MAX_URL_LENGTH = 2048
 
@@ -105,8 +107,9 @@ def _run_import(parsed: dict, target, branch: str, generation: int) -> None:
             )
     except repo_import.RepoImportError as exc:
         _error(generation, str(exc))
-    except Exception as exc:  # noqa: BLE001 - the worker must report, not crash
-        _error(generation, f"Import failed: {exc}")
+    except Exception:  # noqa: BLE001 - the worker must report, not crash
+        logger.exception("Workspace import failed")
+        _error(generation, "Import failed. Check the server log for details.")
     finally:
         deps.manager.end_workspace_operation()
 
@@ -125,8 +128,9 @@ def _run_restore(path: str, workdir: str, generation: int) -> None:
         )
     except repo_import.RepoImportError as exc:
         _error(generation, str(exc))
-    except Exception as exc:  # noqa: BLE001 - the worker must report, not crash
-        _error(generation, f"Restore failed: {exc}")
+    except Exception:  # noqa: BLE001 - the worker must report, not crash
+        logger.exception("Workspace restore failed")
+        _error(generation, "Restore failed. Check the server log for details.")
     finally:
         deps.manager.end_workspace_operation()
 

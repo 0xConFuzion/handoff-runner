@@ -111,7 +111,7 @@ def parse_repo_url(raw: object) -> dict:
     if not text:
         raise RepoImportError("Enter a repository URL.")
     if text.startswith("file://"):
-        path = Path(urlparse(text).path)
+        path = Path(os.path.realpath(urlparse(text).path))
         if not path.is_absolute() or not path.exists():
             raise RepoImportError(f"Local repository not found: {path}")
         name = path.name[:-4] if path.name.endswith(".git") else path.name
@@ -137,13 +137,17 @@ def parse_repo_url(raw: object) -> dict:
         host = (parsed.hostname or "").lower()
         path = parsed.path
     else:
-        match = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):(.+)", text)
-        if not match:
+        host_part, separator, ssh_path = text.partition(":")
+        if not separator or not ssh_path:
             raise RepoImportError(
                 "Use https://github.com/owner/repo or git@github.com:owner/repo."
             )
-        host = match.group(1).lower()
-        path = match.group(2)
+        host = host_part.rsplit("@", 1)[-1].lower()
+        if not host or "/" in host:
+            raise RepoImportError(
+                "Use https://github.com/owner/repo or git@github.com:owner/repo."
+            )
+        path = ssh_path
 
     parts = [part for part in path.strip("/").split("/") if part]
     if not host or not parts:
@@ -218,7 +222,7 @@ def backup_root() -> Path:
 
 
 def _manifest_path(archive: Path) -> Path:
-    return Path(str(archive) + ".json")
+    return Path(os.path.realpath(str(archive) + ".json"))
 
 
 def create_temp_backup(target: Path, *, reason: str = "import") -> dict:
@@ -315,14 +319,14 @@ def prune_temp_backups(*, days: int = RETENTION_DAYS, now: datetime | None = Non
 
 
 def _backup_path(raw: object) -> Path:
-    root = backup_root().resolve()
+    root = Path(os.path.realpath(backup_root()))
     candidate = Path(str(raw or ""))
     if not candidate.is_absolute():
         candidate = root / candidate
     try:
-        candidate = candidate.resolve()
+        candidate = Path(os.path.realpath(candidate))
     except (OSError, RuntimeError) as exc:
-        raise RepoImportError(f"Unknown workspace backup: {exc}") from exc
+        raise RepoImportError("Unknown workspace backup.") from exc
     if not candidate.is_relative_to(root) or candidate.suffix != ".zip":
         raise RepoImportError("Unknown workspace backup.")
     if not candidate.is_file():
