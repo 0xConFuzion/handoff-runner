@@ -19,20 +19,48 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # "libgomp.so.1: cannot open shared object file".
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        python3 python3-venv ca-certificates bubblewrap \
-        libgomp1 libbrotli1 \
+        python3 python3-venv ca-certificates curl bubblewrap \
+        libgomp1 libbrotli1 git openssh-client \
     && rm -rf /var/lib/apt/lists/*
+
+# Node.js 22 from the official tarball: the MCP servers require Node >= 20,
+# while Ubuntu 24.04 only packages Node 18.
+ARG NODE_VERSION=22.24.0
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+         amd64) NODE_ARCH=x64 ;; \
+         arm64) NODE_ARCH=arm64 ;; \
+         *) echo "unsupported architecture: $ARCH" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" \
+       | tar -xz -C /usr/local --strip-components=1 \
+    && node --version \
+    && npm --version
 
 RUN userdel -r ubuntu 2>/dev/null || true \
     && useradd -m -u 1000 runner
 
+# Node.js powers the MCP tool-source servers. Install them globally so a
+# container never needs a runtime npx download, and install Chromium through
+# the exact playwright revision @playwright/mcp depends on (its dependency is
+# pinned, so the npm-latest playwright could expect a different browser
+# build). --with-deps pulls in Chromium's system libraries as root; the
+# browser cache lives under HOME=/home/runner and is made world-readable so it
+# still works when PUID is overridden at runtime.
+RUN npm install -g @playwright/mcp mcp-shrimp-task-manager @upstash/context7-mcp \
+    && PW_ROOT="$(npm root -g)/@playwright/mcp" \
+    && PW_CLI="$(node -p "require('path').join(require('path').dirname(require.resolve('playwright/package.json',{paths:['$PW_ROOT']})),'cli.js')")" \
+    && node "$PW_CLI" install --with-deps chromium \
+    && chmod -R a+rX /home/runner/.cache/ms-playwright
+
 WORKDIR /app
 
-# Runtime dependencies only: pytest and playwright stay out of the image.
+# Runtime dependencies. pip stays installed: the image doubles as the agent
+# workspace, so projects can install their own requirements.txt.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
-    && rm -rf /opt/venv/lib/python*/site-packages/pip* /opt/venv/bin/pip*
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0"
 
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app

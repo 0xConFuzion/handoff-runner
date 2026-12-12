@@ -763,6 +763,7 @@ def add(
     mode: str | None = None,
     enabled: bool = True,
     include_completed: bool | None = None,
+    github_readonly: bool = False,
 ) -> list[dict[str, Any]]:
     tasks, selected = _validate_selection(
         importer,
@@ -806,6 +807,9 @@ def add(
             if not enabled:
                 for path in written:
                     store.set_enabled(path.name, False)
+            if github_readonly:
+                for path in written:
+                    store.set_queue_github_readonly(path.name, True)
         except Exception:
             for path in written:
                 try:
@@ -834,6 +838,7 @@ def add_substeps(
     preview_hash: str,
     mode: str | None = None,
     include_completed: bool | None = None,
+    github_readonly: bool = False,
 ) -> dict[str, Any]:
     """Validate like add(), then write one combined handoff in steps mode."""
     _tasks, selected = _validate_selection(
@@ -876,6 +881,8 @@ def add_substeps(
                 importer="markdown-tasks",
                 steps_mode="checkbox",
             )
+            if github_readonly:
+                store.set_queue_github_readonly(path.name, True)
         except Exception:
             if written is not None:
                 try:

@@ -67,6 +67,7 @@ class ProviderContext:
         emit_context: Callable[[dict[str, Any]], None] | None = None,
         log_partial: Callable[[str, str], None] | None = None,
         task_supervisor: Any | None = None,
+        tool_sources: list[Any] | None = None,
     ) -> None:
         self.run_id = run_id
         self.item = item
@@ -86,6 +87,7 @@ class ProviderContext:
         self._emit_context = emit_context
         self._log_partial = log_partial
         self.task_supervisor = task_supervisor
+        self.tool_sources = list(tool_sources or [])
 
     def log(self, text: str, stream: str = "stdout") -> None:
         self._log(text, stream)
@@ -465,3 +467,37 @@ class BaseImporter:
         options: dict[str, Any],
     ) -> list[ParsedTask]:
         raise NotImplementedError
+
+
+class BaseToolSource:
+    """Contribute extra tools to the local agent tool loop.
+
+    A tool source is asked for OpenAI-style tool specs and executes the calls
+    the model makes. The core namespaces every contributed tool, routes it
+    through the same approval banner and history as the built-in tools, and
+    hides non-read-only tools during read-only (planning) passes.
+
+    ``list_tools`` returns MCP-style tool dicts: ``name``, ``description``,
+    ``inputSchema``, and optional ``annotations`` (``readOnlyHint`` marks a
+    tool safe for read-only passes). ``call_tool`` returns the text result.
+    """
+
+    id = "base-tool-source"
+    name = "Base tool source"
+    version = "1.0.0"
+    description = ""
+    config_schema: list[dict[str, Any]] = []
+
+    def validate(self, options: dict[str, Any]) -> None:
+        return
+
+    def list_tools(self, options: dict[str, Any]) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    def call_tool(
+        self, name: str, arguments: dict[str, Any], options: dict[str, Any]
+    ) -> str:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        return

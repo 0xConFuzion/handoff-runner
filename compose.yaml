@@ -37,6 +37,9 @@ services:
       - PGID=${PGID:-1000}
       # Default working directory inside the container (the mount above).
       - HANDOFF_WORKDIR=/workspace
+    # Headless Chromium (Playwright MCP) crashes with Docker's default 64 MB
+    # /dev/shm; 1 GB matches a normal desktop allocation.
+    shm_size: "1gb"
     restart: unless-stopped
     healthcheck:
       # The app answers /healthz without a session (Host-guarded). A stopped

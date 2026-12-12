@@ -33,6 +33,21 @@ SETTINGS_SCHEMA = [
         "placeholder": "/path/to/workdir"
     },
     {
+        "key": "workspace_root",
+        "type": "string",
+        "section": "general",
+        "label": "Workspace Root",
+        "hint": "Folder that repository imports are placed under; blank uses the working directory",
+        "advanced": False,
+        "show_if": None,
+        "options": None,
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": None,
+        "placeholder": "/path/to/workspace"
+    },
+    {
         "key": "engine",
         "type": "string",
         "section": "model",
@@ -889,15 +904,6 @@ SETTINGS_SCHEMA = [
     },
 ]
 
-# Derive ALLOWED_SETTINGS from the schema
-ALLOWED_SETTINGS = {setting["key"] for setting in SETTINGS_SCHEMA}
-
-# Derive BOOLEAN_SETTINGS from the schema
-BOOLEAN_SETTINGS = {
-    setting["key"] for setting in SETTINGS_SCHEMA 
-    if setting["type"] == "boolean"
-}
-
 # Derive NUMERIC_SETTINGS from the schema
 NUMERIC_SETTINGS = {}
 for setting in SETTINGS_SCHEMA:
@@ -906,3 +912,12 @@ for setting in SETTINGS_SCHEMA:
         max_val = setting.get("max")
         if min_val is not None and max_val is not None:
             NUMERIC_SETTINGS[setting["key"]] = (min_val, max_val)
+
+# Derive ALLOWED_SETTINGS from the schema
+ALLOWED_SETTINGS = {setting["key"] for setting in SETTINGS_SCHEMA}
+
+# Derive BOOLEAN_SETTINGS from the schema
+BOOLEAN_SETTINGS = {
+    setting["key"] for setting in SETTINGS_SCHEMA 
+    if setting["type"] == "boolean"
+}

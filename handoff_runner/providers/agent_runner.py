@@ -158,6 +158,7 @@ def run_agent_loop(
         file_path=ctx.path,
         on_tool_event=ctx.emit_tool_event,
         task_supervisor=ctx.task_supervisor,
+        tool_sources=getattr(ctx, "tool_sources", None) or [],
     )
     level = detail_level(ctx.options)
     timing_total: dict[str, Any] = {}

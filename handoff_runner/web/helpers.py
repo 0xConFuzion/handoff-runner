@@ -11,6 +11,7 @@ from flask import jsonify
 
 from handoff_runner import config, sandbox
 from handoff_runner.integrations import llama_installer
+from handoff_runner.plugin_registry import is_secret_field
 from handoff_runner.store import iso_from_mtime
 from handoff_runner.web import deps
 from handoff_runner.web.installer_state import _installer_snapshot
@@ -124,6 +125,7 @@ def queue_payload() -> list[dict]:
                     "model": row["model"],
                     "model_engine": row["model_engine"],
                     "step_models": row["step_models"],
+                    "github_readonly": row["github_readonly"],
                     "title": file_title(path),
                     "size": stat.st_size,
                     "modified": iso_from_mtime(stat.st_mtime),
@@ -199,6 +201,10 @@ def run_options() -> dict[str, Any]:
         "local_max_steps": settings["local_max_steps"],
         "tool_approval_mode": settings["tool_approval_mode"],
         "plugin_config": deps.registry.config_map(raw_settings()),
+        "plugin_states": {
+            descriptor["id"]: deps.registry.is_enabled(descriptor["id"], raw)
+            for descriptor in deps.registry.descriptors
+        },
     }
 
 
@@ -264,7 +270,7 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
     for descriptor in descriptors:
         plugin_config = deps.registry.config_for(descriptor["id"], settings)
         for field in descriptor.get("config_schema", []):
-            if field.get("type") == "secret":
+            if is_secret_field(field):
                 key = str(field.get("key") or "")
                 if key and plugin_config.get(key):
                     plugin_config[key] = ""
@@ -277,4 +283,17 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
                     descriptor["status"] = service.status(plugin_config)
                 except Exception:  # noqa: BLE001 - status is diagnostics only
                     descriptor["status"] = None
+        elif descriptor.get("kind") == "tool_source":
+            # Purely local diagnostics: never start an MCP server just to
+            # render the Plugins page.
+            if str(plugin_config.get("command") or "").strip():
+                transport = "stdio"
+            elif str(plugin_config.get("url") or "").strip():
+                transport = "HTTP · " + str(plugin_config.get("url"))
+            else:
+                transport = ""
+            descriptor["status"] = {
+                "configured": bool(transport),
+                "transport": transport,
+            }
     return descriptors

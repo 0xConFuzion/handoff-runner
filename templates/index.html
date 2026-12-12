@@ -95,6 +95,7 @@
             <div class="empty-actions">
               <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button">Choose files</button>
               <button class="btn btn-secondary" id="emptyImportBtn" data-action="import" type="button">Import tasks</button>
+              <button class="btn btn-secondary" id="emptyRepoBtn" data-action="repo" type="button">Import repo</button>
               <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button">New handoff</button>
             </div>
           </div>
@@ -766,6 +767,40 @@
             <input name="workdir" spellcheck="false">
           </label>
 
+          <label class="field">
+            <span>Workspace root <em>optional</em></span>
+            <input name="workspace_root" spellcheck="false">
+            <small class="field-hint">Repository imports are placed here. Leave blank to use the working directory.</small>
+          </label>
+
+          <div class="toolchain-card" id="workspaceImport">
+            <div class="toolchain-main">
+              <span class="status-dot" id="workspaceImportDot"></span>
+              <div>
+                <strong id="workspaceImportTitle">Import a repository</strong>
+                <p class="muted" id="workspaceImportLine">Clone a GitHub repository into the workspace and make it the working directory.</p>
+              </div>
+            </div>
+            <div class="field-grid two">
+              <label class="field">
+                <span>Repository URL</span>
+                <input id="workspaceRepoUrl" spellcheck="false" placeholder="https://github.com/owner/repo" autocomplete="off">
+                <small class="field-hint">HTTPS uses the GitHub token; SSH needs a server-side SSH client and key.</small>
+              </label>
+              <label class="field">
+                <span>Branch <em>optional</em></span>
+                <input id="workspaceRepoBranch" spellcheck="false" placeholder="Default branch" autocomplete="off">
+              </label>
+            </div>
+            <div class="toolchain-actions">
+              <button class="btn btn-secondary btn-small" id="workspaceImportBtn" type="button">Import repository</button>
+              <button class="btn btn-secondary btn-small" id="workspaceImportCancel" type="button" hidden>Cancel</button>
+            </div>
+            <div class="download-progress" id="workspaceImportProgress" hidden><div class="download-progress-fill" id="workspaceImportProgressFill"></div></div>
+            <p class="hint" id="workspaceImportMeta">The repository is cloned into the workspace folder and the folder it replaces is backed up for 3 days.</p>
+            <div class="workspace-import-backups" id="workspaceImportBackups" hidden></div>
+          </div>
+
           <div class="field-grid two">
             <label class="field">
               <span>Per-file timeout <em>seconds</em></span>
@@ -1092,6 +1127,16 @@
           </div>
         </div>
         <div class="plugin-list" id="pluginWorkflows"></div>
+      </section>
+
+      <section class="card plugins-card">
+        <div class="card-head">
+          <div>
+            <h2>Tool sources</h2>
+            <p class="muted">MCP servers that add tools to the local agent loop (llama.cpp and Local API engines).</p>
+          </div>
+        </div>
+        <div class="plugin-list" id="pluginToolSources"></div>
       </section>
 
       <section class="card plugins-card">

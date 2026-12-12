@@ -11,6 +11,7 @@ __pycache__/
 
 # App runtime data (queue database, logs)
 data/
+.tasks/
 *.db
 *.db-wal
 *.db-shm

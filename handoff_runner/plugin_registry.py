@@ -18,6 +18,14 @@ def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
+SECRET_FIELD_TYPES = {"secret", "secret_textarea"}
+
+
+def is_secret_field(field: dict[str, Any]) -> bool:
+    """Whether a config-schema field holds a value the API must mask."""
+    return str(field.get("type") or "") in SECRET_FIELD_TYPES
+
+
 class PluginRegistry:
     def __init__(self, plugins_dir: str | Path | None = None) -> None:
         self.plugins_dir = Path(plugins_dir or (config.BASE_DIR / "plugins"))
@@ -26,6 +34,7 @@ class PluginRegistry:
         self.importers: dict[str, Any] = {}
         self.services: dict[str, Any] = {}
         self.model_sources: dict[str, Any] = {}
+        self.tool_sources: dict[str, Any] = {}
         self.descriptors: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._manifests: dict[str, dict[str, Any]] = {}
@@ -37,6 +46,7 @@ class PluginRegistry:
         self.importers = {}
         self.services = {}
         self.model_sources = {}
+        self.tool_sources = {}
         self.descriptors = []
         self.errors = []
         self._manifests = {}
@@ -96,13 +106,24 @@ class PluginRegistry:
                     or plugin_id in self.importers
                     or plugin_id in self.services
                     or plugin_id in self.model_sources
+                    or plugin_id in self.tool_sources
                 ):
                     raise ValueError("plugin id collides with a built-in")
                 if int(manifest.get("api_version") or 0) != API_VERSION:
                     raise ValueError(f"unsupported plugin api_version (expected {API_VERSION})")
                 kind = str(manifest.get("kind") or "")
-                if kind not in {"provider", "workflow", "importer", "service", "model_source"}:
-                    raise ValueError("kind must be provider, workflow, importer, service, or model_source")
+                if kind not in {
+                    "provider",
+                    "workflow",
+                    "importer",
+                    "service",
+                    "model_source",
+                    "tool_source",
+                }:
+                    raise ValueError(
+                        "kind must be provider, workflow, importer, service, "
+                        "model_source, or tool_source"
+                    )
                 entry_name = str(manifest.get("entry") or "plugin.py")
                 entry = (folder / entry_name).resolve()
                 try:
@@ -136,6 +157,10 @@ class PluginRegistry:
                     instance = getattr(module, "MODEL_SOURCE", None)
                     if instance is None:
                         raise ValueError("plugin.py must export MODEL_SOURCE for a model source plugin")
+                elif kind == "tool_source":
+                    instance = getattr(module, "TOOL_SOURCE", None)
+                    if instance is None:
+                        raise ValueError("plugin.py must export TOOL_SOURCE for a tool source plugin")
                 else:
                     instance = getattr(module, "PROVIDER", None) or getattr(module, "WORKFLOW", None)
                     if instance is None:
@@ -155,7 +180,18 @@ class PluginRegistry:
                     "kind": kind,
                     "description": str(manifest.get("description") or getattr(instance, "description", "")),
                     "builtin": False,
-                    "bundled": plugin_id in {"opencode", "plan-then-code", "markdown-tasks", "huggingface", "modelscope"},
+                    "bundled": plugin_id in {
+                        "opencode",
+                        "plan-then-code",
+                        "markdown-tasks",
+                        "huggingface",
+                        "modelscope",
+                        "mcp-context7",
+                        "mcp-tavily",
+                        "mcp-github",
+                        "mcp-playwright",
+                        "mcp-taskmanager",
+                    },
                     "enabled": True,
                     "healthy": True,
                     "error": "",
@@ -173,6 +209,8 @@ class PluginRegistry:
                     self.services[plugin_id] = instance
                 elif kind == "model_source":
                     self.model_sources[plugin_id] = instance
+                elif kind == "tool_source":
+                    self.tool_sources[plugin_id] = instance
                 else:
                     self.importers[plugin_id] = instance
                 self._manifests[plugin_id] = manifest
@@ -214,9 +252,17 @@ class PluginRegistry:
     def model_source(self, source_id: str) -> Any | None:
         return self.model_sources.get(source_id)
 
+    def tool_source(self, source_id: str) -> Any | None:
+        return self.tool_sources.get(source_id)
+
     def is_enabled(self, plugin_id: str, settings: dict[str, Any]) -> bool:
         if plugin_id in {"preview", "cli", "local", "api"}:
             return True
+        # The runner derives this map from the saved settings, so it already
+        # reflects every UI toggle (including the special plan_then_code key).
+        states = settings.get("plugin_states")
+        if isinstance(states, dict) and plugin_id in states:
+            return bool(states[plugin_id])
         if plugin_id == "plan-then-code":
             return _truthy(settings.get("plan_then_code", "0"))
         key = f"plugin.{plugin_id}.enabled"
@@ -244,6 +290,33 @@ class PluginRegistry:
         services.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
         return services
 
+    def enabled_tool_sources(
+        self, settings: dict[str, Any]
+    ) -> list[tuple[Any, dict[str, Any]]]:
+        """Return ``(source, config)`` pairs for enabled tool-source plugins.
+
+        ``settings`` is either the raw settings table or the runner's options
+        dict. The runner carries a ``plugin_states`` map so a toggle saved in
+        the UI is honoured without copying every ``plugin.*.enabled`` key into
+        the options.
+        """
+        output: list[tuple[Any, dict[str, Any]]] = []
+        for source_id, source in self.tool_sources.items():
+            if self.is_enabled(source_id, settings):
+                output.append((source, self.config_for(source_id, settings)))
+        return output
+
+    def close_tool_sources(self) -> None:
+        """Stop MCP server children owned by tool-source plugins."""
+        for source in list(self.tool_sources.values()):
+            close = getattr(source, "close", None)
+            if not callable(close):
+                continue
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - shutdown must never fail
+                pass
+
     # -- settings/config -------------------------------------------------
     def _namespace_key(self, plugin_id: str, key: str) -> str:
         if self._manifests.get(plugin_id, {}).get("builtin_config") or plugin_id == "opencode":
@@ -257,6 +330,13 @@ class PluginRegistry:
         descriptor = next((item for item in self.descriptors if item["id"] == plugin_id), None)
         if not descriptor:
             return {}
+        # Callers either pass the raw settings table (flat
+        # ``plugin.<id>.<field>`` keys) or the runner's options dict, which
+        # carries the same values in a nested ``plugin_config`` map.
+        nested = settings.get("plugin_config")
+        plugin_config = nested.get(plugin_id) if isinstance(nested, dict) else None
+        if not isinstance(plugin_config, dict):
+            plugin_config = {}
         config: dict[str, Any] = {}
         for field in descriptor.get("config_schema", []):
             key = str(field.get("key") or "")
@@ -264,6 +344,8 @@ class PluginRegistry:
                 continue
             setting_key = self._namespace_key(plugin_id, key)
             value = settings.get(setting_key)
+            if value is None:
+                value = plugin_config.get(key)
             if value is None:
                 value = field.get("default")
             config[key] = value if value is not None else ""
@@ -289,7 +371,7 @@ class PluginRegistry:
         keys: set[str] = set()
         for descriptor in self.descriptors:
             for field in descriptor.get("config_schema", []):
-                if field.get("type") == "secret":
+                if is_secret_field(field):
                     key = str(field.get("key") or "")
                     if key:
                         keys.add(self._namespace_key(descriptor["id"], key))

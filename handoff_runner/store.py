@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS queue (
     steps_mode     TEXT NOT NULL DEFAULT 'auto',
     model          TEXT NOT NULL DEFAULT '',
     model_engine   TEXT NOT NULL DEFAULT '',
-    step_models    TEXT NOT NULL DEFAULT '{}'
+    step_models    TEXT NOT NULL DEFAULT '{}',
+    github_readonly INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -218,6 +219,7 @@ class Store:
                     "model": "TEXT NOT NULL DEFAULT ''",
                     "model_engine": "TEXT NOT NULL DEFAULT ''",
                     "step_models": "TEXT NOT NULL DEFAULT '{}'",
+                    "github_readonly": "INTEGER NOT NULL DEFAULT 0",
                 },
             )
             self._normalise_step_models(conn)
@@ -367,8 +369,8 @@ class Store:
             try:
                 rows = conn.execute(
                     "SELECT filename, position, enabled, mode, steps_importer, "
-                    "steps_mode, model, model_engine, step_models FROM queue "
-                    "ORDER BY position, filename"
+                    "steps_mode, model, model_engine, step_models, github_readonly "
+                    "FROM queue ORDER BY position, filename"
                 ).fetchall()
             finally:
                 conn.close()
@@ -383,6 +385,7 @@ class Store:
                 "model": row["model"],
                 "model_engine": row["model_engine"],
                 "step_models": self._decode_step_models(row["step_models"]),
+                "github_readonly": bool(row["github_readonly"]),
             }
             for row in rows
         ]
@@ -394,7 +397,8 @@ class Store:
             try:
                 row = conn.execute(
                     "SELECT filename, position, enabled, mode, steps_importer, "
-                    "steps_mode, model, model_engine, step_models FROM queue WHERE filename = ?",
+                    "steps_mode, model, model_engine, step_models, github_readonly "
+                    "FROM queue WHERE filename = ?",
                     (filename,),
                 ).fetchone()
             finally:
@@ -411,6 +415,7 @@ class Store:
             "model": row["model"],
             "model_engine": row["model_engine"],
             "step_models": self._decode_step_models(row["step_models"]),
+            "github_readonly": bool(row["github_readonly"]),
         }
 
     @staticmethod
@@ -510,6 +515,17 @@ class Store:
             conn.execute(
                 "UPDATE queue SET model = ?, model_engine = ? WHERE filename = ?",
                 (model, engine, filename),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def set_queue_github_readonly(self, filename: str, enabled: bool) -> None:
+        conn = self.connect()
+        try:
+            conn.execute(
+                "UPDATE queue SET github_readonly = ? WHERE filename = ?",
+                (1 if enabled else 0, filename),
             )
             conn.commit()
         finally:

@@ -1,0 +1,10 @@
+{
+  "id": "mcp-taskmanager",
+  "name": "Taskmanager",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "tool_source",
+  "entry": "plugin.py",
+  "description": "Structured task planning tools from a Taskmanager MCP server.",
+  "enabled_by_default": false
+}

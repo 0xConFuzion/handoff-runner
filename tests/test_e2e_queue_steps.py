@@ -224,3 +224,39 @@ def test_queue_step_model_roundtrip(e2e_page):
     page.goto(e2e_page.base)
     expand_row()
     assert page.locator(".queue-step-model").count() == 0
+
+
+def test_queue_github_readonly_roundtrip(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    (e2e_page.handoffs / HANDOFF_FILENAME).write_text(HANDOFF_TEXT, encoding="utf-8")
+
+    page.goto(e2e_page.base)
+    row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
+    row.wait_for(state="visible")
+    assert row.locator(".badge", has_text="GitHub RO").count() == 0
+
+    row.locator('[data-act="menu"]').click()
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/queue/github-readonly")
+        and response.request.method == "POST"
+    ) as response_info:
+        row.locator('[data-act="github-readonly"]').click()
+    assert response_info.value.ok
+    row.locator(".badge", has_text="GitHub RO").wait_for(state="visible")
+    assert app.store.get_queue_entry(HANDOFF_FILENAME)["github_readonly"] is True
+
+    # The flag round-trips through SQLite and survives a reload.
+    page.goto(e2e_page.base)
+    row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
+    row.wait_for(state="visible")
+    row.locator(".badge", has_text="GitHub RO").wait_for(state="visible")
+
+    # Toggling it off again clears the badge and the stored flag.
+    row.locator('[data-act="menu"]').click()
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/queue/github-readonly")
+        and response.request.method == "POST"
+    ):
+        row.locator('[data-act="github-readonly"]').click()
+    row.locator(".badge", has_text="GitHub RO").wait_for(state="detached")
+    assert app.store.get_queue_entry(HANDOFF_FILENAME)["github_readonly"] is False

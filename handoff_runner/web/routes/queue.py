@@ -84,6 +84,21 @@ def api_queue_rescan():
     return jsonify({"files": helpers.queue_payload()})
 
 
+@bp.post("/api/queue/github-readonly")
+def api_queue_github_readonly():
+    data, problem = _json_object()
+    if problem is not None:
+        return problem
+    entry, problem = _queue_entry(data)
+    if problem is not None:
+        return problem
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        return helpers.error("enabled must be a boolean.")
+    deps.store.set_queue_github_readonly(entry["filename"], enabled)
+    return jsonify({"files": helpers.queue_payload()})
+
+
 @bp.post("/api/queue/mode")
 def api_queue_mode():
     data, problem = _json_object()

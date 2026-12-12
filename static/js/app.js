@@ -32,6 +32,7 @@ const ICONS = {
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
 };
 
 const TERM_MAX = 4000;
@@ -61,6 +62,7 @@ const S = {
   gpu: {},
   installer: {},
   installOptions: null,
+  workspaceImport: {},
   modelDownload: {},
   plugins: [],
   models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
@@ -385,6 +387,7 @@ function applyTab(tab, push = true) {
     loadLlamaInstallOptions(false);
     renderApiMeta();
     renderLlamaInstaller();
+    loadWorkspaceImport();
     renderModelDownload(S.modelDownload);
   }
   if (tab === 'plugins') {
@@ -671,6 +674,7 @@ function renderQueue(preserveFocus = true) {
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
           (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
           (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
+          (file.github_readonly ? '<span class="badge" title="GitHub MCP runs read-only for this handoff">GitHub RO</span>' : '') +
           (file.enabled ? '' : '<span class="badge">Paused</span>') +
           (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
           lastRunBadge(file) +
@@ -684,6 +688,7 @@ function renderQueue(preserveFocus = true) {
         '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
         '<div class="row-menu" hidden>' +
           '<button type="button" data-act="preview">' + icon('eye') + '<span>Preview</span></button>' +
+          '<button type="button" data-act="github-readonly"' + disableAttr + '>' + icon('lock') + '<span>GitHub read-only: ' + (file.github_readonly ? 'on' : 'off') + '</span></button>' +
           '<button type="button" data-act="up"' + disableAttr + '>' + icon('chevronUp') + '<span>Move up</span></button>' +
           '<button type="button" data-act="down"' + disableAttr + '>' + icon('chevronDown') + '<span>Move down</span></button>' +
           '<button type="button" class="is-danger" data-act="delete"' + disableAttr + '>' + icon('trash') + '<span>Delete</span></button>' +
@@ -771,6 +776,20 @@ async function toggleFile(filename, enabled) {
   } catch (error) {
     toast(error.message, 'error');
     refreshFilesQuiet();
+  }
+}
+
+async function toggleGithubReadonly(file) {
+  try {
+    const data = await api('/api/queue/github-readonly', {
+      method: 'POST',
+      body: { filename: file.filename, enabled: !file.github_readonly },
+    });
+    S.files = data.files || S.files;
+    renderQueue();
+    toast(file.github_readonly ? 'GitHub MCP can write again.' : 'GitHub MCP is read-only for this handoff.', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
   }
 }
 
@@ -2472,6 +2491,13 @@ function connectEvents() {
     renderInstallerState(JSON.parse(event.data));
   });
 
+  source.addEventListener('workspace_import', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (error) { return; }
+    applyWorkspaceImportState(data);
+    if (['done', 'error', 'cancelled'].includes(data.state)) loadWorkspaceImport();
+  });
+
   source.addEventListener('model_download', (event) => {
     renderModelDownload(JSON.parse(event.data));
   });
@@ -3704,6 +3730,143 @@ async function cancelLlamaInstall() {
   }
 }
 
+/* -- workspace repository import ---------------------------------------- */
+const WORKSPACE_IMPORT_ACTIVE = ['cloning', 'backing-up', 'clearing', 'restoring', 'cancelling'];
+
+function renderWorkspaceImport() {
+  const state = S.workspaceImport || {};
+  const active = WORKSPACE_IMPORT_ACTIVE.includes(state.state);
+  const backups = Array.isArray(state.backups) ? state.backups : [];
+  const dot = $('#workspaceImportDot');
+  const line = $('#workspaceImportLine');
+  const meta = $('#workspaceImportMeta');
+  const button = $('#workspaceImportBtn');
+  const cancel = $('#workspaceImportCancel');
+  const progress = $('#workspaceImportProgress');
+  const fill = $('#workspaceImportProgressFill');
+  if (!line) return;
+
+  if (dot) {
+    dot.className = 'status-dot ' + (state.state === 'error' ? 'is-error' : active ? 'is-loading' : state.state === 'done' ? 'is-running' : '');
+  }
+  line.textContent = state.target
+    ? 'Target: ' + state.target
+    : 'Clone a GitHub repository into the workspace and make it the working directory.';
+  if (button) {
+    button.disabled = active;
+    button.textContent = active ? 'Importing…' : 'Import repository';
+  }
+  if (cancel) cancel.hidden = !active;
+  if (progress && fill) {
+    progress.hidden = !active || state.percent == null;
+    fill.style.width = (active ? (state.percent || 0) : 0) + '%';
+  }
+  if (meta) {
+    const retention = state.retention_days || 3;
+    if (state.state === 'error') meta.textContent = state.error || state.message || 'Import failed.';
+    else if (active) meta.textContent = (state.message || 'Working…') + (state.percent != null ? ' · ' + state.percent + '%' : '');
+    else if (state.state === 'done' || state.state === 'cancelled') meta.textContent = state.message || '';
+    else meta.textContent = 'The repository is cloned into the workspace folder and the folder it replaces is backed up for ' + retention + ' days.';
+  }
+
+  const host = $('#workspaceImportBackups');
+  if (!host) return;
+  host.hidden = backups.length === 0;
+  host.innerHTML = backups.map((entry) => {
+    const when = entry.created_at ? relativeTime(entry.created_at) : '';
+    const size = entry.archive_bytes ? formatBytes(entry.archive_bytes) : '';
+    const target = entry.target || entry.name || entry.path;
+    return '<div class="workspace-backup">' +
+      '<div class="workspace-backup-main"><strong>' + esc(target) + '</strong>' +
+      '<span>' + esc([when, size].filter(Boolean).join(' · ')) + '</span></div>' +
+      '<button class="btn btn-secondary btn-small" type="button" data-workspace-restore="' + esc(entry.path) + '"' + (active || !entry.restorable ? ' disabled' : '') + '>Restore</button>' +
+      '<button class="btn btn-secondary btn-small" type="button" data-workspace-delete="' + esc(entry.path) + '"' + (active ? ' disabled' : '') + '>Delete</button>' +
+    '</div>';
+  }).join('');
+}
+
+function applyWorkspaceImportState(state) {
+  S.workspaceImport = { ...(S.workspaceImport || {}), ...(state || {}) };
+  renderWorkspaceImport();
+}
+
+async function loadWorkspaceImport() {
+  try {
+    const data = await api('/api/workspace/import');
+    S.workspaceImport = data;
+    if (data.state === 'done' && data.workdir) {
+      S.settings.workdir = data.workdir;
+      const form = $('#settingsForm');
+      if (form && form.elements.workdir) form.elements.workdir.value = data.workdir;
+      if (data.workspace_root) {
+        S.settings.workspace_root = data.workspace_root;
+        if (form && form.elements.workspace_root) {
+          form.elements.workspace_root.value = data.workspace_root;
+        }
+      }
+    }
+    renderWorkspaceImport();
+  } catch (error) {
+    // Leave the panel idle; the settings form still works.
+  }
+}
+
+async function startWorkspaceImport() {
+  const urlField = $('#workspaceRepoUrl');
+  const branchField = $('#workspaceRepoBranch');
+  const url = urlField ? urlField.value.trim() : '';
+  if (!url) {
+    toast('Enter a repository URL first.', 'info');
+    return;
+  }
+  try {
+    const data = await api('/api/workspace/import', {
+      method: 'POST',
+      body: { url, branch: branchField ? branchField.value.trim() : '' },
+    });
+    S.workspaceImport = data;
+    renderWorkspaceImport();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function cancelWorkspaceImport() {
+  try {
+    const data = await api('/api/workspace/import/cancel', { method: 'POST' });
+    applyWorkspaceImportState(data);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function restoreWorkspaceBackup(path) {
+  if (!window.confirm('Restore this backup over its workspace folder? The current contents are backed up first.')) return;
+  try {
+    const data = await api('/api/workspace/import/restore', {
+      method: 'POST',
+      body: { path },
+    });
+    S.workspaceImport = data;
+    renderWorkspaceImport();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deleteWorkspaceBackup(path) {
+  try {
+    const data = await api('/api/workspace/import/delete', {
+      method: 'POST',
+      body: { path },
+    });
+    S.workspaceImport = { ...S.workspaceImport, backups: data.backups || [] };
+    renderWorkspaceImport();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function applyInstalledBinary(state) {
   if (!state || state.state !== 'done' || !state.binary || S._installSeen === state.binary) return;
   S._installSeen = state.binary;
@@ -4238,11 +4401,19 @@ function commandReviewStatusLine(status) {
   return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
 }
 
+function toolSourceStatusLine(status) {
+  if (!status) return '';
+  const bits = [status.configured ? 'Configured' : 'Not configured'];
+  if (status.transport) bits.push(status.transport);
+  return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
+}
+
 function pluginRow(descriptor) {
   const isService = descriptor.kind === 'service';
   const isModelSource = descriptor.kind === 'model_source';
-  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : isModelSource ? 'Model source' : 'Provider';
-  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : isModelSource ? 'download' : 'server';
+  const isToolSource = descriptor.kind === 'tool_source';
+  const kindLabel = descriptor.kind === 'workflow' ? 'Workflow' : descriptor.kind === 'importer' ? 'Importer' : isService ? 'Service' : isModelSource ? 'Model source' : isToolSource ? 'Tool source' : 'Provider';
+  const kindIcon = descriptor.kind === 'workflow' ? 'refresh' : descriptor.kind === 'importer' ? 'file' : isService ? 'monitor' : isModelSource ? 'download' : isToolSource ? 'terminal' : 'server';
   const badges = [
     descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
     kindLabel,
@@ -4260,7 +4431,8 @@ function pluginRow(descriptor) {
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
-       isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
+       isService && descriptor.enabled ? serviceStatusLine(descriptor.status) :
+       isToolSource ? toolSourceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
@@ -4277,11 +4449,13 @@ function renderPlugins() {
   const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
   const services = (S.plugins || []).filter((plugin) => plugin.kind === 'service');
   const modelSources = (S.plugins || []).filter((plugin) => plugin.kind === 'model_source');
+  const toolSources = (S.plugins || []).filter((plugin) => plugin.kind === 'tool_source');
   const providerRoot = $('#pluginProviders');
   const importerRoot = $('#pluginImporters');
   const workflowRoot = $('#pluginWorkflows');
   const serviceRoot = $('#pluginServices');
   const modelSourceRoot = $('#pluginModelSources');
+  const toolSourceRoot = $('#pluginToolSources');
   if (providerRoot) {
     providerRoot.innerHTML = providers.map(pluginRow).join('') ||
       '<div class="empty compact"><p>No providers installed.</p></div>';
@@ -4343,6 +4517,17 @@ function renderPlugins() {
       button.addEventListener('click', () => setTab('models'));
     });
   }
+  if (toolSourceRoot) {
+    toolSourceRoot.innerHTML = toolSources.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>No tool sources installed.</p></div>';
+    applyIcons(toolSourceRoot);
+    toolSourceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    });
+    toolSourceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
+    });
+  }
   const summary = $('#pluginsSummary');
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
@@ -4350,6 +4535,7 @@ function renderPlugins() {
       ' · ' + modelSources.length + ' model source' + (modelSources.length === 1 ? '' : 's') +
       ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
       ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
+      ' · ' + toolSources.length + ' tool source' + (toolSources.length === 1 ? '' : 's') +
       ' · ' + services.length + ' service' + (services.length === 1 ? '' : 's') +
       (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
   }
@@ -4375,6 +4561,10 @@ function openPluginConfig(pluginId) {
       const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
       return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
         '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
+    }
+    if (field.type === 'secret_textarea') {
+      const placeholder = config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret';
+      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3" placeholder="' + esc(placeholder) + '" spellcheck="false"></textarea></label>';
     }
     if (field.type === 'textarea') {
       return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
@@ -4875,6 +5065,7 @@ async function addImportTasks(root, state, indexes, closeAfter, asSteps = false)
         mode: state.mode,
         include_completed: state.includeCompleted,
         enabled: state.enabled,
+        github_readonly: state.githubReadonly,
       },
     });
     S.files = Array.isArray(data.files) ? data.files : S.files;
@@ -4927,6 +5118,7 @@ function openTaskImport() {
     detectedMode: '',
     includeCompleted: isOn(config.include_completed),
     enabled: !isOn(config.add_disabled),
+    githubReadonly: false,
     tasks: [],
     selected: new Set(),
     added: new Set(),
@@ -4969,6 +5161,8 @@ function openTaskImport() {
             '<label class="switch"><input type="checkbox" id="importIncludeCompleted"' + (state.includeCompleted ? ' checked' : '') + '><span></span></label></div>' +
           '<div class="switch-row compact import-switch"><div><strong>Add enabled</strong><p>Uncheck to add the new handoffs paused.</p></div>' +
             '<label class="switch"><input type="checkbox" id="importEnabled"' + (state.enabled ? ' checked' : '') + '><span></span></label></div>' +
+          '<div class="switch-row compact import-switch"><div><strong>GitHub read-only</strong><p>Hide GitHub write tools for the added handoffs.</p></div>' +
+            '<label class="switch"><input type="checkbox" id="importGithubReadonly"' + (state.githubReadonly ? ' checked' : '') + '><span></span></label></div>' +
         '</div>' +
         '<div class="import-preview-head">' +
           '<button class="btn btn-primary" id="importPreviewBtn" type="button">Preview tasks</button>' +
@@ -5039,6 +5233,12 @@ function openTaskImport() {
       enabled.addEventListener('change', () => {
         state.enabled = enabled.checked;
       });
+      const githubReadonly = $('#importGithubReadonly', root);
+      if (githubReadonly) {
+        githubReadonly.addEventListener('change', () => {
+          state.githubReadonly = githubReadonly.checked;
+        });
+      }
 
       $('#importChooseFile', root).addEventListener('click', () => fileInput.click());
       fileInput.addEventListener('change', async () => {
@@ -5382,6 +5582,11 @@ function bindStaticEvents() {
   $('#newBtn').addEventListener('click', openNewHandoff);
   $('#importTasksBtn').addEventListener('click', openTaskImport);
   $('#emptyImportBtn').addEventListener('click', openTaskImport);
+  $('#emptyRepoBtn').addEventListener('click', () => {
+    setTab('settings');
+    const card = $('#settings-workspace');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('#stopBtn').addEventListener('click', stopRun);
   $('#approvalAllowBtn').addEventListener('click', () => decideApproval('allow'));
   $('#approvalRunBtn').addEventListener('click', () => decideApproval('allow_all_run'));
@@ -5603,6 +5808,14 @@ function bindStaticEvents() {
   $('#apiRefresh').addEventListener('click', loadApiModels);
   $('#llamaInstallBtn').addEventListener('click', installLlama);
   $('#llamaInstallCancel').addEventListener('click', cancelLlamaInstall);
+  $('#workspaceImportBtn').addEventListener('click', startWorkspaceImport);
+  $('#workspaceImportCancel').addEventListener('click', cancelWorkspaceImport);
+  $('#workspaceImportBackups').addEventListener('click', (event) => {
+    const restore = event.target.closest('[data-workspace-restore]');
+    if (restore) { restoreWorkspaceBackup(restore.dataset.workspaceRestore); return; }
+    const remove = event.target.closest('[data-workspace-delete]');
+    if (remove) deleteWorkspaceBackup(remove.dataset.workspaceDelete);
+  });
   $('#browseModelsBtn').addEventListener('click', () => setTab('models'));
   $('#modelDownloadCancel').addEventListener('click', cancelModelDownload);
   $('#opencodeRefresh').addEventListener('click', async (event) => {
@@ -5917,6 +6130,7 @@ function onQueueClick(event) {
   }
   closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'github-readonly' && !running) toggleGithubReadonly(file);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);
   else if (action === 'run' && !running) startRun([file.filename]);

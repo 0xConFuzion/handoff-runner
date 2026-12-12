@@ -58,6 +58,14 @@ The switch on a row includes or pauses a handoff.
 - Paused rows are dimmed and carry a `Paused` badge.
 - When no handoff is enabled `Run` is disabled and explains why.
 
+### GitHub read-only
+
+When the GitHub MCP tool source is enabled, a row's menu has a **GitHub
+read-only** item, and the import dialog has the same switch. Marking a handoff
+makes the GitHub server hide every write tool for its run, and a `GitHub RO`
+badge marks the row. The plugin-level read-only switch still applies on top:
+these limits only narrow what the PAT allows, never widen it.
+
 ### Context from previous runs
 
 Each row can show:

@@ -113,11 +113,13 @@ def _archive_tree_zip(
     *,
     skip_root: Path,
     exclude_roots: set[Path],
+    skip_names: set[str] | None = None,
 ) -> tuple[int, int, list[str]]:
     """Add *source* to *archive*, returning (files, bytes, errors)."""
     errors: list[str] = []
     file_count = 0
     byte_count = 0
+    skipped = SKIP_NAMES | set(skip_names or ())
     stack: list[tuple[Path, str]] = [(source, "")]
 
     while stack:
@@ -129,7 +131,7 @@ def _archive_tree_zip(
             continue
 
         for entry in entries:
-            if entry.name in SKIP_NAMES:
+            if entry.name in skipped:
                 continue
             source_path = Path(entry.path)
             arcname = f"{arc_base}/{entry.name}" if arc_base else entry.name
@@ -171,13 +173,15 @@ def create_backup(
     timestamp: str | None = None,
     label: str | None = None,
     exclude_paths: Iterable[str | Path] = (),
+    skip_names: Iterable[str] | None = None,
 ) -> dict:
     """Archive *workdir* into a new ``.zip`` under *backups_dir*.
 
     Pass *label* (a relative path such as ``run-000001/01-step``) to control the
-    archive name.  Raises :class:`BackupError` only when nothing could be
-    written.  Per-file copy problems are returned in ``errors`` so the caller
-    can log them and keep the run going.
+    archive name.  *skip_names* adds names to the default cache/vendor skip
+    list.  Raises :class:`BackupError` only when nothing could be written.
+    Per-file copy problems are returned in ``errors`` so the caller can log
+    them and keep the run going.
     """
     source = Path(workdir).expanduser().resolve()
     if not source.is_dir():
@@ -259,6 +263,7 @@ def create_backup(
                 source,
                 skip_root=root,
                 exclude_roots=exclude_roots,
+                skip_names=None if skip_names is None else set(skip_names),
             )
             info.update(
                 {

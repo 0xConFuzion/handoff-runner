@@ -1,0 +1,11 @@
+{
+  "id": "git-branch-per-run",
+  "name": "Git branch per run",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "workflow",
+  "entry": "plugin.py",
+  "description": "Switch the working directory onto a dedicated branch for every run.",
+  "enabled_by_default": false,
+  "hooks": ["before_item"]
+}
