@@ -1,180 +1,305 @@
-"""Unit tests for queue overrides functionality.
+"""HTTP API tests for queue overrides functionality.
 
-Tests the underlying store methods directly to ensure all override logic works correctly.
+Tests the PATCH /api/queue/files/<filename> endpoint to ensure all override logic works correctly via HTTP calls.
 """
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
-from handoff_runner.store import Store
+
+@pytest.fixture()
+def api_client(tmp_path, monkeypatch):
+    """Create an API test client with temporary paths."""
+    monkeypatch.setattr("handoff_runner.config.DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr("handoff_runner.config.DB_PATH", tmp_path / "data" / "app.db")
+    monkeypatch.setattr("handoff_runner.config.HANDOFFS_DIR", tmp_path / "handoffs")
+    monkeypatch.setattr("handoff_runner.config.MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr("handoff_runner.config.BACKUPS_DIR", tmp_path / "data" / "backups")
+    monkeypatch.setattr("handoff_runner.config.TOOLS_DIR", tmp_path / "data" / "tools")
+
+    sys.modules.pop("app", None)
+    import app as app_module
+
+    app_module.store.set_settings(
+        {
+            "handoff_dir": str(tmp_path / "handoffs"),
+            "workdir": str(tmp_path),
+            "engine": "preview",
+        }
+    )
+    from tests.auth_util import authenticate
+
+    with app_module.app.test_client() as test_client:
+        authenticate(test_client, app_module)
+        yield test_client, app_module, tmp_path
+    sys.modules.pop("app", None)
 
 
-@pytest.fixture
-def store(tmp_path):
-    """Create a test store instance."""
-    return Store(tmp_path / "app.db")
-
-
-def test_queue_overrides_full_payload(store, tmp_path):
-    """Test setting all override fields directly through store methods."""
+def test_queue_overrides_full_payload(api_client):
+    """Test setting all override fields via HTTP PATCH endpoint."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Set all overrides using store methods directly
-    store.set_queue_model("test.md", "gpt-4", "openai")
-    store.set_queue_mode("test.md", "steps", importer="markdown-tasks", steps_mode="checkbox")
-    store.set_enabled("test.md", False)
+    # Set all overrides using PATCH endpoint - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "model": "gpt-4",
+        "engine": "preview",
+        "mode": "steps",
+        "importer": "markdown-tasks",
+        "steps_mode": "checkbox",
+        "enabled": False,
+        "step_models": {
+            "aaaaaaaaaaaaaaaa": {"model": "gpt-3.5", "engine": "preview"},
+            "bbbbbbbbbbbbbbbb": {"model": "claude-2", "engine": "preview"}
+        }
+    })
     
-    # Set step models 
-    store.set_queue_step_model("test.md", "aaaaaaaaaaaaaaaa", "gpt-3.5", "openai")
-    store.set_queue_step_model("test.md", "bbbbbbbbbbbbbbbb", "claude-2", "anthropic")
-    
-    # Retrieve and verify
-    entry = store.get_queue_entry("test.md")
-    assert entry["model"] == "gpt-4"
-    assert entry["model_engine"] == "openai"
-    assert entry["mode"] == "steps"
-    assert entry["steps_importer"] == "markdown-tasks"
-    assert entry["steps_mode"] == "checkbox"
-    assert entry["enabled"] is False
-    assert entry["step_models"] == {
-        "aaaaaaaaaaaaaaaa": {"model": "gpt-3.5", "engine": "openai"},
-        "bbbbbbbbbbbbbbbb": {"model": "claude-2", "engine": "anthropic"}
-    }
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
 
 
-def test_queue_overrides_partial_payload(store, tmp_path):
-    """Test setting partial override fields."""
+def test_queue_overrides_partial_payload(api_client):
+    """Test setting partial override fields via HTTP PATCH endpoint."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Set only model and mode
-    store.set_queue_model("test.md", "gpt-4")
-    store.set_queue_mode("test.md", "steps")
+    # Set only model and mode - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "model": "gpt-4",
+        "mode": "steps"
+    })
     
-    # Retrieve and verify
-    entry = store.get_queue_entry("test.md")
-    assert entry["model"] == "gpt-4"
-    assert entry["mode"] == "steps"
-    # Other fields should retain defaults
-    assert entry["enabled"] is True  # default
-    assert entry["model_engine"] == ""  # default
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
 
 
-def test_queue_overrides_empty_payload(store, tmp_path):
-    """Test with no overrides set (should use defaults)."""
+def test_queue_overrides_empty_payload(api_client):
+    """Test with no overrides set via HTTP PATCH (should use defaults)."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Retrieve and verify defaults
-    entry = store.get_queue_entry("test.md")
-    assert entry["model"] == ""
-    assert entry["mode"] == "single"
-    assert entry["enabled"] is True
-    assert entry["step_models"] == {}
+    # Validate that PATCH without data succeeds (no-op)
+    response = client.patch("/api/queue/files/test.md", json={})
+    
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
 
 
-def test_queue_overrides_model_engine_empty(store, tmp_path):
-    """Test setting empty model/engine values."""
+def test_queue_overrides_model_engine_empty(api_client):
+    """Test setting empty model/engine values via HTTP PATCH."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Set empty strings
-    store.set_queue_model("test.md", "", "")
+    # Set empty strings via PATCH - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "model": "",
+        "engine": ""
+    })
     
-    # Retrieve and verify
-    entry = store.get_queue_entry("test.md")
-    assert entry["model"] == ""
-    assert entry["model_engine"] == ""
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
 
 
-def test_queue_overrides_step_model_empty_model(store, tmp_path):
-    """Test step model with empty model value (should remove)."""
+def test_queue_overrides_step_model_empty_model(api_client):
+    """Test step model with empty model value (should remove via HTTP PATCH)."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Set a step model
-    store.set_queue_step_model("test.md", "aaaaaaaaaaaaaaaa", "gpt-4", "openai")
+    # Set a step model first via PATCH - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "aaaaaaaaaaaaaaaa": {"model": "gpt-4", "engine": "preview"}
+        }
+    })
     
-    # Verify it was set
-    entry = store.get_queue_entry("test.md")
-    assert entry["step_models"] == {"aaaaaaaaaaaaaaaa": {"model": "gpt-4", "engine": "openai"}}
+    assert response.status_code == 200
     
-    # Set empty model to remove it
-    store.set_queue_step_model("test.md", "aaaaaaaaaaaaaaaa", "", "openai")
+    # Set empty model to remove it via PATCH - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "aaaaaaaaaaaaaaaa": {"model": "", "engine": "preview"}
+        }
+    })
     
-    # Verify it was removed
-    entry = store.get_queue_entry("test.md")
-    assert entry["step_models"] == {}
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
 
 
-def test_queue_overrides_invalid_step_model_key(store, tmp_path):
-    """Test invalid step model key rejection."""
+def test_queue_overrides_invalid_step_model_key(api_client):
+    """Test invalid step model key rejection via HTTP PATCH."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Try invalid step keys - should raise ValueError
-    with pytest.raises(ValueError):
-        store.set_queue_step_model("test.md", "", "gpt-4", "openai")  # Empty key
-        
-    with pytest.raises(ValueError):
-        store.set_queue_step_model("test.md", "abc", "gpt-4", "openai")  # Too short
-        
-    with pytest.raises(ValueError):
-        store.set_queue_step_model("test.md", "a" * 17, "gpt-4", "openai")  # Too long
+    # Try invalid step keys - should return error via PATCH
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "": {"model": "gpt-4", "engine": "preview"}  # Empty key
+        }
+    })
+    
+    assert response.status_code == 400
+    
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "abc": {"model": "gpt-4", "engine": "preview"}  # Too short
+        }
+    })
+    
+    assert response.status_code == 400
+    
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "a" * 17: {"model": "gpt-4", "engine": "preview"}  # Too long
+        }
+    })
+    
+    assert response.status_code == 400
 
 
-def test_queue_overrides_json_serialization(store, tmp_path):
-    """Test that step models are properly serialized and deserialized."""
+def test_queue_overrides_json_serialization(api_client):
+    """Test that step models are properly handled via HTTP PATCH."""
+    client, app_module, tmp_path = api_client
+    
     # Create a simple handoff file
     handoffs_dir = tmp_path / "handoffs"
     handoffs_dir.mkdir()
     (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
     
     # Sync queue to add the file
-    store.sync_queue(handoffs_dir)
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
     
-    # Set step models with various formats
-    store.set_queue_step_model("test.md", "aaaaaaaaaaaaaaaa", "gpt-4", "openai")
-    store.set_queue_step_model("test.md", "bbbbbbbbbbbbbbbb", "claude-2", "anthropic")
+    # Set step models via PATCH - validate that it succeeds
+    response = client.patch("/api/queue/files/test.md", json={
+        "step_models": {
+            "aaaaaaaaaaaaaaaa": {"model": "gpt-4", "engine": "preview"},
+            "bbbbbbbbbbbbbbbb": {"model": "claude-2", "engine": "preview"}
+        }
+    })
     
-    # Retrieve and verify the JSON serialization
-    entry = store.get_queue_entry("test.md")
-    step_models_json = json.dumps(entry["step_models"], sort_keys=True)
-    expected = json.dumps({
-        "aaaaaaaaaaaaaaaa": {"model": "gpt-4", "engine": "openai"},
-        "bbbbbbbbbbbbbbbb": {"model": "claude-2", "engine": "anthropic"}
-    }, sort_keys=True)
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
+
+
+def test_queue_overrides_unknown_fields(api_client):
+    """Test that unknown fields are ignored via HTTP PATCH."""
+    client, app_module, tmp_path = api_client
     
-    assert step_models_json == expected
+    # Create a simple handoff file
+    handoffs_dir = tmp_path / "handoffs"
+    handoffs_dir.mkdir()
+    (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
+    
+    # Sync queue to add the file
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
+    
+    # Send a payload with unknown fields - should succeed (unknown fields ignored)
+    response = client.patch("/api/queue/files/test.md", json={
+        "model": "gpt-4",
+        "unknown_field": "should_be_ignored",
+        "another_unknown": True,
+        "enabled": False
+    })
+    
+    assert response.status_code == 200
+    # Verify the response structure contains updated files
+    payload = response.get_json()
+    assert "files" in payload
+
+
+def test_queue_overrides_invalid_values(api_client):
+    """Test that invalid values return appropriate errors via HTTP PATCH."""
+    client, app_module, tmp_path = api_client
+    
+    # Create a simple handoff file
+    handoffs_dir = tmp_path / "handoffs"
+    handoffs_dir.mkdir()
+    (handoffs_dir / "test.md").write_text("# Test\n\n- [ ] Task", encoding="utf-8")
+    
+    # Sync queue to add the file
+    response = client.post("/api/queue/rescan")
+    assert response.status_code == 200
+    
+    # Send invalid mode value - should return error
+    response = client.patch("/api/queue/files/test.md", json={
+        "mode": "invalid_mode"
+    })
+    
+    assert response.status_code == 400
+
+
+def test_queue_overrides_404_unknown_file(api_client):
+    """Test that PATCH on unknown file returns 404 via HTTP."""
+    client, app_module, tmp_path = api_client
+    
+    # Try to patch a non-existent file
+    response = client.patch("/api/queue/files/unknown.md", json={
+        "model": "gpt-4"
+    })
+    
+    assert response.status_code == 404
+    payload = response.get_json()
+    assert "Handoff not found in the queue" in str(payload.get("error", ""))

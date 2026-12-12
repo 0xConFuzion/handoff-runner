@@ -68,6 +68,12 @@ def api_plugin_config(plugin_id: str):
         return helpers.error("Plugin not found.", 404)
     if descriptor.get("builtin"):
         return helpers.error("Built-in provider settings are edited in Settings.")
+    
+    # Check if the plugin is enabled
+    settings = helpers.raw_settings()
+    if not deps.registry.is_enabled(plugin_id, settings):
+        return helpers.error("Plugin is disabled. Enable it first.", 400)
+        
     body = request.get_json(silent=True) or {}
     updates: dict[str, str] = {}
     current = helpers.raw_settings()

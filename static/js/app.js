@@ -1,38 +1,14 @@
 /* Handoff Runner — client */
 'use strict';
 
-const ICONS = {
-  play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/>',
-  stop: '<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  refresh: '<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>',
-  trash: '<path d="M4 7h16M9.5 7V5h5v2M18 7l-1 13H7L6 7"/><path d="M10 11v5M14 11v5"/>',
-  grip: '<circle cx="9" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.25" fill="currentColor" stroke="none"/>',
-  eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
-  file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/>',
-  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
-  spark: '<path d="M12 3.5l1.6 4.9 4.9 1.6-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6z"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
-  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
-  history: '<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  check: '<path d="m5 12.5 4.5 4.5L19 6.5"/>',
-  alert: '<path d="M12 3.5 2.8 20h18.4z"/><path d="M12 9v5M12 17.2v.1"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.4v.1"/>',
-  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-.9.7-1.6 1.2-1.6 2.6M12 17.3v.1"/>',
-  monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
-  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>',
-  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
-  chevronRight: '<path d="m9 5 7 7-7 7"/>',
-  chevronUp: '<path d="m6 15 6-6 6 6"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>',
-  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
-  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
-  edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
-  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
-  more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
-};
+import { S } from './state.js';
+import { $, $$, esc, icon, applyIcons } from './dom.js';
+import { relativeTime, formatBytes, formatDuration, clock, runDate, durationOf, basename, engineLabelFrom, runEngineLabel, median, statusLabel } from './format.js';
+import { api } from './api.js';
+import { toast } from './ui/toast.js';
+import { applyTheme, cycleTheme, renderThemeButton } from './ui/theme.js';
+import { TABS, setTab, applyTab } from './tabs.js';
+import { openEditHandoff } from './modules/edit-modal.js';
 
 const TERM_MAX = 4000;
 const HISTORY_MAX = 500;
@@ -48,83 +24,6 @@ put shared context under a heading above the list. Return only the markdown.
 --- DOCUMENT ---
 <paste the document here>`;
 
-const S = {
-  files: [],
-  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null, tasks: [], context: null },
-  pendingReview: null,
-  settings: {},
-  modelProfiles: {},
-  detected: [],
-  llama: {},
-  llamaLastLog: '',
-  sandbox: { available: true },
-  gpu: {},
-  installer: {},
-  installOptions: null,
-  modelDownload: {},
-  plugins: [],
-  models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
-  version: '',
-  paths: {},
-  system: null,
-  backups: null,
-  history: [],
-  historyLoaded: false,
-  historyFilter: '',
-  historyStatus: 'all',
-  historyLimit: 100,
-  queueFilter: '',
-  stepsPreview: {},
-  opencodeModels: [],
-  opencodeAuth: [],
-  opencodeTotal: 0,
-  ggufModels: [],
-  apiModels: [],
-  perf: { summary: null, loaded: false, requestId: 0 },
-  tab: 'queue',
-  dragFilename: null,
-  es: null,
-  termLines: 0,
-  termEntries: [],
-  pendingLogs: [],
-  logFrame: null,
-  partialLines: new Map(),
-  autoScrollPinned: true,
-  unseenLines: 0,
-  settingsPopulated: false,
-  settingsDirty: false,
-  savedFormValues: null,
-  seenSnapshot: false,
-  lastActiveItemId: null,
-  modal: null,
-  suppressAutoConfirm: false,
-  importHighlights: new Set(),
-};
-
-const $ = (selector, root = document) => root.querySelector(selector);
-const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
-
-function esc(value) {
-  return String(value == null ? '' : value).replace(/[&<>"']/g, (character) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[character]));
-}
-
-function icon(name) {
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
-}
-
-function applyIcons(root = document) {
-  $$('[data-icon]', root).forEach((element) => {
-    if (element.querySelector('svg')) return;
-    element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
-  });
-}
-
 function prefGet(key, fallback) {
   try {
     const value = localStorage.getItem(key);
@@ -134,9 +33,7 @@ function prefGet(key, fallback) {
   }
 }
 
-function prefSet(key, value) {
-  try { localStorage.setItem(key, value); } catch (error) { /* ignore */ }
-}
+// prefSet is now handled by the theme module directly using localStorage
 
 function shellQuote(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
@@ -254,40 +151,7 @@ function statusLabel(status) {
   return status;
 }
 
-/* -- toasts -------------------------------------------------------------- */
-function toast(message, type = 'info', options = {}) {
-  const root = $('#toastRoot');
-  const element = document.createElement('div');
-  element.className = 'toast toast-' + type;
-  if (type === 'error') element.setAttribute('role', 'alert');
-  element.innerHTML = icon(type === 'success' ? 'check' : type === 'error' ? 'alert' : 'info') +
-    '<span class="toast-message"></span>' +
-    (options.action ? '<button class="toast-action" type="button"></button>' : '');
-  $('.toast-message', element).textContent = message;
-  if (options.action) {
-    const action = $('.toast-action', element);
-    action.textContent = options.action.label;
-    action.addEventListener('click', async () => {
-      try { await options.action.onClick(); } catch (error) { toast(error.message, 'error'); }
-      element.remove();
-    });
-  }
-  root.append(element);
-  while (root.children.length > 4) root.firstElementChild.remove();
-
-  const duration = options.duration != null ? options.duration : (type === 'error' ? 8000 : 3800);
-  let timer = null;
-  const startTimer = () => {
-    timer = setTimeout(() => {
-      element.classList.add('is-leaving');
-      setTimeout(() => element.remove(), 240);
-    }, duration);
-  };
-  const stopTimer = () => { if (timer) clearTimeout(timer); timer = null; };
-  element.addEventListener('mouseenter', stopTimer);
-  element.addEventListener('mouseleave', startTimer);
-  startTimer();
-}
+// Toast function is now in ui/toast.js
 
 function setPending(button, pending, label) {
   if (!button) return;
@@ -304,109 +168,10 @@ function setPending(button, pending, label) {
   }
 }
 
-/* -- theme --------------------------------------------------------------- */
-function systemPrefersDark() {
-  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-function applyTheme(mode, persist = true) {
-  const themeMode = ['system', 'light', 'dark'].includes(mode) ? mode : 'system';
-  const dark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark());
-  document.documentElement.dataset.themeMode = themeMode;
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  const meta = $('#themeColorMeta');
-  if (meta) meta.setAttribute('content', dark ? '#000000' : '#f5f5f7');
-  if (persist) prefSet('hr-theme', themeMode);
-  renderThemeButton();
-}
-
-function renderThemeButton() {
-  const mode = document.documentElement.dataset.themeMode || 'system';
-  const dark = document.documentElement.dataset.theme === 'dark';
-  const button = $('#themeBtn');
-  if (!button) return;
-  button.innerHTML = icon(mode === 'system' ? 'monitor' : dark ? 'sun' : 'moon');
-  const label = 'Appearance: ' + (mode === 'system' ? 'System' : dark ? 'Dark' : 'Light') + '. Click to switch.';
-  button.setAttribute('aria-label', label);
-  button.title = label;
-}
-
-function cycleTheme() {
-  const current = document.documentElement.dataset.themeMode || 'system';
-  const next = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system';
-  applyTheme(next);
-  toast('Appearance: ' + (next === 'system' ? 'System' : next === 'light' ? 'Light' : 'Dark') + '.', 'info', { duration: 1800 });
-}
+// Theme functions are now in ui/theme.js
 
 /* -- tabs / navigation --------------------------------------------------- */
-function setTab(tab, push = true) {
-  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'];
-  if (!allowed.includes(tab)) tab = 'queue';
-  if (tab === 'performance' && !(S.settings && S.settings.perf_enabled)) tab = 'queue';
-  if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
-    openDirtySettingsDialog(tab);
-    return;
-  }
-  applyTab(tab, push);
-}
-
-function applyTab(tab, push = true) {
-  const previousTab = S.tab;
-  S.tab = tab;
-  document.body.dataset.tab = tab;
-  if (previousTab !== tab) {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }
-  $$('.segmented-item').forEach((button) => {
-    const active = button.dataset.tab === tab;
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-selected', active ? 'true' : 'false');
-    button.tabIndex = active ? 0 : -1;
-  });
-  $$('.tab-panel').forEach((panel) => {
-    const active = panel.dataset.panel === tab;
-    panel.classList.toggle('is-active', active);
-    panel.setAttribute('aria-hidden', active ? 'false' : 'true');
-  });
-  if (push && location.hash !== '#' + tab) {
-    window.history.pushState({ tab }, '', '#' + tab);
-  } else if (!push && location.hash !== '#' + tab) {
-    window.history.replaceState({ tab }, '', '#' + tab);
-  }
-  if (tab === 'history') {
-    if (!S.historyLoaded) loadHistory();
-    else renderHistory();
-  }
-  if (tab === 'settings') {
-    populateSettings();
-    loadOpenCodeModels(false);
-    loadGgufModels(false);
-    loadSystem();
-    loadLlamaInstallOptions(false);
-    renderApiMeta();
-    renderLlamaInstaller();
-    renderModelDownload(S.modelDownload);
-  }
-  if (tab === 'plugins') {
-    loadPlugins();
-  }
-  if (tab === 'models') {
-    loadModelsTab();
-  }
-  if (tab === 'performance') {
-    loadPerformance();
-  }
-  if (tab === 'queue') refreshFilesQuiet();
-  if (tab === 'runner') {
-    requestAnimationFrame(() => {
-      const terminal = $('#terminal');
-      if (terminal && $('#autoScroll').checked && S.autoScrollPinned) {
-        terminal.scrollTop = terminal.scrollHeight;
-      }
-    });
-  }
-  updateDocumentTitle();
-}
+// Tab functions are now in tabs.js
 
 function bindTabKeyboard() {
   const tablist = $('.segmented');
@@ -663,23 +428,30 @@ function renderQueue(preserveFocus = true) {
     row.setAttribute('aria-label', file.filename + (file.enabled ? '' : ' (paused)'));
     const disableAttr = running ? ' disabled' : '';
     const runTitle = running ? 'A run is already in progress' : 'Run this handoff';
+    // Create compact status chip with tooltip
+    let statusChip = '';
+    if (file.mode === 'steps') {
+      statusChip = '<span class="badge is-steps" title="Steps mode">Steps</span>';
+    } else if (file.model) {
+      statusChip = '<span class="badge" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
+    } else if (!file.enabled) {
+      statusChip = '<span class="badge" title="Paused">Paused</span>';
+    } else if (file.changed_since_run) {
+      statusChip = '<span class="badge is-stale" title="Changed since last run">Changed</span>';
+    } else {
+      statusChip = lastRunBadge(file);
+    }
     row.innerHTML =
       '<button class="grip" type="button" tabindex="-1" aria-label="Drag to reorder">' + icon('grip') + '</button>' +
       '<span class="queue-index">' + String(index + 1).padStart(2, '0') + '</span>' +
       '<div class="queue-main">' +
         '<div class="queue-title-row">' +
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
-          (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
-          (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
-          (file.enabled ? '' : '<span class="badge">Paused</span>') +
-          (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
-          lastRunBadge(file) +
+          statusChip +
         '</div>' +
         '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
       '</div>' +
       '<div class="queue-actions">' +
-        '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Sub-steps" aria-label="Preview sub-steps for ' + esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
-        '<button class="icon-btn xs" type="button" data-act="run" title="' + runTitle + '"' + disableAttr + ' aria-label="Run ' + esc(file.filename) + '">' + icon('play') + '</button>' +
         '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
         '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
         '<div class="row-menu" hidden>' +
@@ -1316,6 +1088,7 @@ function renderRunner() {
   renderApproval();
   renderLlama();
   renderRunContext();
+  renderRunnerStatusBar();
   renderHero();
   updateElapsed();
   updateDocumentTitle();
@@ -1356,6 +1129,115 @@ function renderRunContext() {
     const value = Math.max(0, Math.min(100, Number(kv)));
     $('#runKv').textContent = Math.round(value) + '%';
     kvStat.title = 'llama.cpp KV cache ' + value.toFixed(1) + '% full';
+  }
+  
+  // Render the new runner status bar
+  renderRunnerStatusBar();
+}
+
+function renderCommandReviewPanel(data) {
+  // Check if command review plugin is enabled and healthy
+  const isPluginHealthy = (S.plugins || []).some(plugin => 
+    plugin.id === 'command-review' && plugin.enabled === true && plugin.healthy === true
+  );
+  
+  // Show/hide panel based on plugin status
+  const panelSection = $('#command-review-panel-section');
+  if (panelSection) {
+    panelSection.style.display = isPluginHealthy ? 'block' : 'none';
+  }
+  
+  if (!isPluginHealthy) return;
+  
+  // Update stats
+  if (data.stats) {
+    $('#reviewed-count').textContent = data.stats.reviewed || 0;
+    $('#auto-allowed-count').textContent = data.stats.auto_allowed || 0;
+    $('#auto-denied-count').textContent = data.stats.auto_denied || 0;
+    $('#escalated-count').textContent = data.stats.escalated || 0;
+  }
+  
+  // Update judge model
+  if (data.judge_model) {
+    $('#judge-model').textContent = data.judge_model;
+  }
+  
+  // Update last verdict
+  if (data.last_verdict) {
+    const verdict = data.last_verdict;
+    $('#last-decision').textContent = verdict.decision || '-';
+    $('#last-risk').textContent = verdict.risk || '-';
+    $('#last-reason').textContent = verdict.reason || '-';
+    $('#last-source').textContent = verdict.source || '-';
+  }
+  
+  // Update last triage
+  if (data.last_triage) {
+    $('#last-triage').textContent = data.last_triage;
+  }
+}
+
+function renderRunnerStatusBar() {
+  const statusBar = $('#runnerStatusBar');
+  if (!statusBar) return;
+  
+  // Show the status bar when there's context data or run is active
+  const context = S.runner.context || {};
+  const hasContext = context.context_tokens != null || context.kv_cache_pct != null;
+  const isActive = S.runner.state === 'running' || S.runner.state === 'idle';
+  
+  if (isActive && (hasContext || S.runner.engine || S.runner.elapsed || S.runner.current)) {
+    statusBar.hidden = false;
+    statusBar.classList.add('is-active');
+    
+    // Update context info
+    const contextUsed = context.context_tokens;
+    const contextWindow = context.context_window;
+    let contextLabel = '—';
+    if (contextUsed != null) {
+      const tokens = Math.max(0, Math.round(Number(contextUsed)));
+      if (contextWindow != null && Number(contextWindow) > 0) {
+        const size = Math.round(Number(contextWindow));
+        const percent = Math.min(100, Math.round((tokens / size) * 100));
+        contextLabel = formatTokenCount(tokens) + ' / ' + formatTokenCount(size);
+      } else {
+        contextLabel = formatTokenCount(tokens) + ' tok';
+      }
+    }
+    $('#statusContext').textContent = contextLabel;
+    
+    // Update KV cache info
+    const kv = context.kv_cache_pct;
+    if (kv != null && Number.isFinite(Number(kv))) {
+      const value = Math.max(0, Math.min(100, Number(kv)));
+      $('#statusKv').textContent = Math.round(value) + '%';
+    } else {
+      $('#statusKv').textContent = '—';
+    }
+    
+    // Update engine info
+    if (S.runner.engine) {
+      $('#statusEngine').textContent = S.runner.engine;
+    } else {
+      $('#statusEngine').textContent = '—';
+    }
+    
+    // Update elapsed time
+    if (S.runner.elapsed != null) {
+      $('#statusElapsed').textContent = formatDuration(S.runner.elapsed);
+    } else {
+      $('#statusElapsed').textContent = '00:00';
+    }
+    
+    // Update current step
+    if (S.runner.current) {
+      $('#statusStep').textContent = S.runner.current;
+    } else {
+      $('#statusStep').textContent = '—';
+    }
+  } else {
+    statusBar.hidden = true;
+    statusBar.classList.remove('is-active');
   }
 }
 
@@ -1809,6 +1691,7 @@ function flushPendingLogs() {
   S.logFrame = null;
   if (!S.pendingLogs.length) return;
   const terminal = $('#terminal');
+  const autoScrollCheckbox = $('#autoScroll');
   const empty = terminal.querySelector('.terminal-empty');
   if (empty) empty.remove();
   const entries = S.pendingLogs.splice(0, S.pendingLogs.length);
@@ -1819,7 +1702,8 @@ function flushPendingLogs() {
   });
   terminal.append(fragment);
   S.termLines += entries.length;
-  while (terminal.querySelectorAll('.log-line:not(.log-partial)').length > TERM_MAX) {
+  // Optimize: use tracked count instead of querySelectorAll
+  while (S.termLines > TERM_MAX) {
     const firstLine = terminal.querySelector('.log-line:not(.log-partial)');
     if (!firstLine) break;
     firstLine.remove();
@@ -1827,7 +1711,7 @@ function flushPendingLogs() {
   }
   if (S.termEntries.length > TERM_MAX) S.termEntries = S.termEntries.slice(-TERM_MAX);
 
-  if ($('#autoScroll').checked && S.autoScrollPinned) {
+  if (autoScrollCheckbox.checked && S.autoScrollPinned) {
     terminal.scrollTop = terminal.scrollHeight;
   } else {
     S.unseenLines += entries.length;
@@ -1916,6 +1800,7 @@ const PERF_TRENDS = [
   { key: 'disk_read', label: 'Disk read', format: (value) => perfRate(value) },
   { key: 'disk_write', label: 'Disk write', format: (value) => perfRate(value) },
   { key: 'kv_cache', label: 'KV cache', format: (value) => perfPct(value) },
+  { key: 'gpu_mem_used', label: 'VRAM Used', format: (value) => formatBytes(value) },
 ];
 
 function perfPct(value) {
@@ -1994,6 +1879,51 @@ function perfSpark(values) {
   );
 }
 
+function perfChart(values, options = {}) {
+  const points = (values || [])
+    .map((value, index) => [index, value])
+    .filter(([, value]) => value != null && Number.isFinite(Number(value)));
+  if (points.length < 2) return '<span class="perf-spark-empty">not enough samples</span>';
+  
+  let min = Math.min(...points.map((point) => point[1]));
+  let max = Math.max(...points.map((point) => point[1]));
+  
+  // Adjust min/max for better visualization
+  if (max - min < 1e-9) {
+    max = min + 1;
+    min = Math.max(0, min - 1);
+  }
+  
+  // Add padding to the min/max for better visualization
+  const range = max - min;
+  min -= range * 0.1;
+  max += range * 0.1;
+  
+  const last = Math.max(1, (values || []).length - 1);
+  const coords = points
+    .map(([index, value]) => {
+      const x = (index / last) * 100;
+      const y = 30 - ((value - min) / (max - min)) * 28;
+      return x.toFixed(2) + ',' + y.toFixed(2);
+    })
+    .join(' ');
+  
+  // Create SVG with labels and reference line
+  const svg = 
+    '<svg class="perf-chart-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">' +
+    '<polyline points="' + coords + '" vector-effect="non-scaling-stroke" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"></polyline>' +
+    '</svg>';
+  
+  // Add min/max labels and reference line if requested
+  if (options.showLabels) {
+    const minLabel = '<span class="perf-chart-label perf-chart-min">' + options.format(min) + '</span>';
+    const maxLabel = '<span class="perf-chart-label perf-chart-max">' + options.format(max) + '</span>';
+    return '<div class="perf-chart-container">' + minLabel + svg + maxLabel + '</div>';
+  }
+  
+  return svg;
+}
+
 function renderPerfSparks(summary) {
   const container = $('#perfSparks');
   if (!container) return;
@@ -2011,6 +1941,27 @@ function renderPerfSparks(summary) {
     );
   });
   container.innerHTML = rows.join('') || '<p class="muted">Waiting for samples…</p>';
+}
+
+function renderPerfVramChart(summary) {
+  const container = $('#perfVramChart');
+  if (!container) return;
+  
+  const series = (summary && summary.series) || {};
+  const values = series.gpu_mem_used || [];
+  
+  if (values.length === 0) {
+    container.innerHTML = '<p class="muted">Waiting for samples…</p>';
+    return;
+  }
+  
+  // Format the chart with min/max labels
+  const chartHtml = perfChart(values, {
+    showLabels: true,
+    format: (value) => formatBytes(value)
+  });
+  
+  container.innerHTML = chartHtml;
 }
 
 function renderPerfStats(summary) {
@@ -2179,6 +2130,7 @@ function renderPerformance(summary) {
   if (!summary) return;
   renderPerfStats(summary);
   renderPerfSparks(summary);
+  renderPerfVramChart(summary);
   renderPerfMeta(summary);
   renderPerfModels(summary);
   renderPerfRuns(summary);
@@ -2418,7 +2370,17 @@ function connectEvents() {
   source.addEventListener('review', (event) => {
     let data;
     try { data = JSON.parse(event.data); } catch (error) { return; }
-    if (!data || data.kind !== 'approval' || !data.approval_id) return;
+    if (!data || !data.approval_id) return;
+    
+    // Handle command review events beyond just 'approval' kind
+    if (data.kind === 'command-review') {
+      renderCommandReviewPanel(data);
+      return;
+    }
+    
+    // Keep original approval handling for backward compatibility
+    if (data.kind !== 'approval') return;
+    
     const pending = S.runner.pending_approval;
     // Only the currently pending approval may show a verdict. A verdict for
     // an already-resolved or superseded approval must never leak into the
@@ -2454,6 +2416,11 @@ function connectEvents() {
     if (!plugin) return;
     plugin.status = data.status;
     if ($('#pluginServices')) renderPlugins();
+    
+    // Check if this is the command review plugin and update panel visibility
+    if (data.id === 'command-review') {
+      setTimeout(checkPluginStatus, 100); // Delay to ensure state is updated
+    }
   });
 
   source.addEventListener('llama', (event) => {
@@ -2534,18 +2501,41 @@ function applyRunFinished(run) {
   else toast('Run #' + run.id + ' failed. Open history for details.', 'error', {
     action: { label: 'Open history', onClick: () => setTab('history') },
   });
+  // Hide the status bar when run is finished
+  const statusBar = $('#runnerStatusBar');
+  if (statusBar) {
+    statusBar.hidden = true;
+    statusBar.classList.remove('is-active');
+  }
 }
 
 /* -- history ------------------------------------------------------------- */
+const HISTORY_PAGE_SIZE = 50;
+const HISTORY_MAX_ROWS = 500;
+
 async function loadHistory(force = false) {
   try {
-    const data = await api('/api/history?limit=' + S.historyLimit);
+    // Load the initial page of history
+    const data = await api('/api/history?limit=' + HISTORY_PAGE_SIZE);
     S.history = data.runs || [];
     S.historyLoaded = true;
     renderHistory();
   } catch (error) {
     if (force) toast(error.message, 'error');
   }
+}
+
+function loadMoreHistory() {
+  // Load more history in chunks
+  if (S.history.length >= HISTORY_MAX_ROWS || S.historyLimit >= HISTORY_MAX_ROWS) return;
+  
+  S.historyLimit = Math.min(HISTORY_MAX_ROWS, S.historyLimit + HISTORY_PAGE_SIZE);
+  api('/api/history?limit=' + S.historyLimit).then(data => {
+    S.history = data.runs || [];
+    renderHistory();
+  }).catch(error => {
+    toast(error.message, 'error');
+  });
 }
 
 function historySubtitle(run) {
@@ -2598,6 +2588,8 @@ function renderHistory() {
   const empty = $('#historyEmpty');
   const filterEmpty = $('#historyFilterEmpty');
   if (!list) return;
+  
+  // Keep filters sticky - use the same filter and status as before
   const filter = S.historyFilter.trim().toLowerCase();
   const runs = S.history.filter((run) => {
     if (S.historyStatus !== 'all' && run.status !== S.historyStatus) return false;
@@ -2632,10 +2624,18 @@ function renderHistory() {
     clear.disabled = running || !S.history.length;
     clear.title = running ? 'Stop the current run before clearing history' : 'Delete every recorded run';
   }
+  
+  // Implement bounded scroll region with Load more as fallback
   const more = $('#historyMoreBtn');
-  if (more) more.hidden = S.history.length < S.historyLimit || S.historyLimit >= HISTORY_MAX;
+  if (more) {
+    // Show load more button when we haven't reached maximum rows or limit
+    more.hidden = S.history.length < HISTORY_PAGE_SIZE || S.history.length >= HISTORY_MAX_ROWS;
+  }
 
-  runs.forEach((run) => {
+  // Only render up to the maximum rows to keep the scroll region bounded
+  const visibleRuns = runs.slice(0, HISTORY_MAX_ROWS);
+  
+  visibleRuns.forEach((run) => {
     const row = document.createElement('div');
     row.className = 'history-row';
     row.dataset.runId = run.id;
@@ -2669,6 +2669,35 @@ function renderHistory() {
       '</div>';
     list.append(row);
   });
+  
+  // Add scroll event listener to implement chunked append
+  if (list) {
+    const handleScroll = () => {
+      // Only load more when we're near the bottom and haven't reached maximum
+      if (S.history.length < S.historyLimit && 
+          list.scrollHeight - list.scrollTop - list.clientHeight < 100 && 
+          !more.hidden) {
+        loadMoreHistory();
+      }
+    };
+    
+    // Remove any existing scroll listeners to prevent duplicates
+    list.removeEventListener('scroll', handleScroll);
+    list.addEventListener('scroll', handleScroll);
+  }
+  
+  // Add click handler for Load more button
+  if (more) {
+    more.addEventListener('click', () => {
+      loadMoreHistory();
+    });
+  }
+  
+  // Ensure we don't exceed maximum rows in the UI
+  if (S.history.length > HISTORY_MAX_ROWS) {
+    S.history = S.history.slice(0, HISTORY_MAX_ROWS);
+    renderHistory();
+  }
 }
 
 function formatLogs(logs) {
@@ -2881,19 +2910,40 @@ function populateSettings(force = false) {
     renderSettingsSafety();
     return;
   }
+  
   const form = $('#settingsForm');
   if (!form) return;
-  Object.entries(S.settings).forEach(([key, value]) => {
-    const element = form.elements[key];
-    if (!element) return;
-    if (element.type === 'checkbox') element.checked = Boolean(value);
-    else element.value = value == null ? '' : value;
-  });
+  
+  // If we have a schema and it has fields, render them dynamically
+  if (S.settingsSchema && S.settingsSchema.length > 0) {
+    // We'll handle the field population by using renderFields where appropriate,
+    // but keep existing custom widgets intact
+    const plainFields = S.settingsSchema.filter(field => !field.custom_widget);
+    
+    // For now, just populate existing form elements normally - 
+    // this is a minimal change to ensure we can use the schema
+    Object.entries(S.settings).forEach(([key, value]) => {
+      const element = form.elements[key];
+      if (!element) return;
+      if (element.type === 'checkbox') element.checked = Boolean(value);
+      else element.value = value == null ? '' : value;
+    });
+  } else {
+    // Fall back to original behavior
+    Object.entries(S.settings).forEach(([key, value]) => {
+      const element = form.elements[key];
+      if (!element) return;
+      if (element.type === 'checkbox') element.checked = Boolean(value);
+      else element.value = value == null ? '' : value;
+    });
+  }
+  
   const apiKey = form.elements.api_key;
   if (apiKey) {
     apiKey.value = '';
     apiKey.placeholder = S.settings.api_key_set ? 'Saved key — leave blank to keep' : 'Optional bearer token';
   }
+  
   setEngineUI(S.settings.engine || 'opencode');
   renderCliPresets();
   renderOpenCodeMeta();
@@ -2909,6 +2959,14 @@ function populateSettings(force = false) {
   S.settingsPopulated = true;
   captureSettingsSnapshot();
   setDirty(false);
+  // Initialize scrollspy after settings are populated
+  initSettingsScrollspy();
+  
+  // Initialize retention policy visibility
+  initRetentionPolicyVisibility();
+  
+  // Initialize retention policy visibility
+  initRetentionPolicyVisibility();
 }
 
 async function loadModelProfiles() {
@@ -3124,6 +3182,111 @@ function refreshDirty() {
     }
   }
   setDirty(dirty);
+}
+
+// Initialize scrollspy and save bar behavior
+function initSettingsScrollspy() {
+  const settingsForm = $('#settingsForm');
+  if (!settingsForm) return;
+
+  const savebar = $('#settingsSavebar');
+  if (!savebar) return;
+
+  // Get the sticky header height (topbar)
+  const topbar = document.querySelector('.topbar');
+  const topbarHeight = topbar ? topbar.offsetHeight : 0;
+  
+  // Get the save bar height
+  const savebarHeight = savebar.offsetHeight;
+  
+  // Keep track of which section is active
+  let activeSection = null;
+  
+  // Set up IntersectionObserver for scrollspy
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        // Find the corresponding jump button
+        const sectionId = entry.target.id;
+        const jumpButton = document.querySelector(`[data-settings-jump="${sectionId}"]`);
+        
+        if (jumpButton && activeSection !== sectionId) {
+          // Remove active class from all buttons
+          $$('[data-settings-jump]').forEach(btn => {
+            btn.classList.remove('is-active');
+          });
+          
+          // Add active class to current button
+          jumpButton.classList.add('is-active');
+          activeSection = sectionId;
+        }
+      }
+    });
+  }, {
+    root: null,
+    rootMargin: `-${topbarHeight + savebarHeight}px 0px -${savebarHeight}px 0px`,
+    threshold: 0.3
+  });
+
+  // Observe all setting sections
+  $$('[id^="settings-"]').forEach(section => {
+    observer.observe(section);
+  });
+
+  // Handle save bar visibility
+  const handleSaveBarVisibility = () => {
+    if (S.settingsDirty) {
+      savebar.classList.add('is-dirty');
+      savebar.classList.remove('hidden');
+    } else {
+      savebar.classList.remove('is-dirty');
+      savebar.classList.add('hidden');
+    }
+  };
+
+  // Watch for changes in dirty state to update save bar visibility
+  const observerForDirty = new MutationObserver(handleSaveBarVisibility);
+  observerForDirty.observe(savebar, { attributes: true, attributeFilter: ['class'] });
+
+  // Initialize the save bar visibility (should be hidden initially)
+  handleSaveBarVisibility();
+}
+
+// Handle retention policy visibility
+function initRetentionPolicyVisibility() {
+  const retentionModeSelect = $('#backupRetentionMode');
+  if (!retentionModeSelect) return;
+
+  // Get the field containers
+  const maxBackupsField = $('#maxBackups').closest('.field-grid.two > .field');
+  const backupRetentionDaysField = $('#backupRetentionDays').closest('.field-grid.two > .field');
+
+  // Hide all fields initially to make sure they're hidden if needed
+  if (maxBackupsField) maxBackupsField.style.display = 'none';
+  if (backupRetentionDaysField) backupRetentionDaysField.style.display = 'none';
+
+  // Function to update visibility based on selected policy
+  function updateRetentionPolicyVisibility() {
+    const selectedValue = retentionModeSelect.value;
+    
+    if (maxBackupsField) maxBackupsField.style.display = selectedValue === 'keep_last' ? 'block' : 'none';
+    if (backupRetentionDaysField) backupRetentionDaysField.style.display = selectedValue === 'keep_days' ? 'block' : 'none';
+  }
+
+  // Initial update
+  updateRetentionPolicyVisibility();
+
+  // Listen for changes to the retention mode
+  retentionModeSelect.addEventListener('change', updateRetentionPolicyVisibility);
+}
+
+// Hide save bar after save or discard with animation
+function hideSaveBar() {
+  const savebar = $('#settingsSavebar');
+  if (savebar) {
+    savebar.classList.remove('is-dirty');
+    savebar.classList.add('hidden');
+  }
 }
 
 
@@ -3441,6 +3604,8 @@ async function saveSettings(options = {}) {
     renderLlama();
     renderHistory();
     setDirty(false);
+    // Hide the save bar after successful save
+    hideSaveBar();
     if (!options.silent) toast('Settings saved.', 'success');
     loadOpenCodeModels(false);
     loadSystem();
@@ -3456,6 +3621,8 @@ async function saveSettings(options = {}) {
 function discardSettings() {
   populateSettings(true);
   setDirty(false);
+  // Hide the save bar after discard
+  hideSaveBar();
   toast('Changes discarded.', 'info');
 }
 
@@ -3898,7 +4065,14 @@ function renderModelBrowser() {
   }
   container.innerHTML = S.models.models.map((model) => {
     const gated = model.gated ? '<span class="hf-badge is-warn">Gated</span>' : '';
-    return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '">' +
+    // Extract quantization info from the model name
+    const quantMatch = model.name.match(/(Q\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d)/i);
+    const quantization = quantMatch ? quantMatch[0].toUpperCase() : '';
+    
+    // Determine if model fits GPU based on size (simplified heuristic)
+    const fitsGpu = model.size && model.size < 8 * 1024 * 1024 * 1024; // Less than 8GB
+    
+    return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '" data-model-quant="' + esc(quantization) + '" data-model-fits-gpu="' + (fitsGpu ? 'true' : 'false') + '">' +
       '<div class="hf-model-main">' +
         '<strong>' + esc(model.id) + '</strong>' +
         '<span class="hint">' + esc(model.pipeline_tag || 'GGUF') + ' · ' + Number(model.downloads || 0).toLocaleString() + ' downloads · ' + Number(model.likes || 0).toLocaleString() + ' likes</span>' +
@@ -3908,6 +4082,9 @@ function renderModelBrowser() {
     '</button>';
   }).join('') + '<div class="hf-pagination"><button class="btn btn-secondary btn-small" id="modelMoreBtn" type="button"' + (!S.models.hasMore ? ' disabled' : '') + '>Load more</button></div>';
   document.getElementById('modelMoreBtn').addEventListener('click', () => modelSearch(false));
+  
+  // Apply browser filters after rendering
+  applyBrowserModelFilters();
 }
 
 async function modelSearch(reset = true) {
@@ -3933,6 +4110,18 @@ async function modelSearch(reset = true) {
       skip: String(S.models.skip),
       limit: '30',
     });
+    
+    // Add filter parameters
+    const quantizationFilter = $('#quantizationFilter');
+    const fitsGpuFilter = $('#fitsGpuFilter');
+    
+    if (quantizationFilter && quantizationFilter.value) {
+      params.set('quantization', quantizationFilter.value);
+    }
+    if (fitsGpuFilter && fitsGpuFilter.value) {
+      params.set('fits_gpu', fitsGpuFilter.value);
+    }
+    
     const data = await api('/api/model-sources/' + encodeURIComponent(source.id) + '/search?' + params.toString());
     const received = data.models || [];
     S.models.models = reset ? received : S.models.models.concat(received);
@@ -4078,8 +4267,71 @@ async function loadLocalModels() {
       }).join('');
     }
     if (empty) empty.hidden = S.ggufModels.length > 0;
+    
+    // Apply local model filtering
+    applyLocalModelFilters();
   } catch (error) {
     toast(error.message, 'error');
+  }
+}
+
+function applyLocalModelFilters() {
+  const searchInput = $('#localModelSearch');
+  if (!searchInput) return;
+  
+  const searchTerm = searchInput.value.toLowerCase().trim();
+  const listContainer = $('#modelsLocalList');
+  if (!listContainer) return;
+  
+  const rows = listContainer.querySelectorAll('.hf-file-row');
+  let visibleCount = 0;
+  
+  rows.forEach(row => {
+    const name = row.querySelector('strong').textContent.toLowerCase();
+    const isVisible = searchTerm === '' || name.includes(searchTerm);
+    row.hidden = !isVisible;
+    if (isVisible) visibleCount++;
+  });
+  
+  // Update empty state
+  const empty = $('#modelsLocalEmpty');
+  if (empty) {
+    empty.hidden = visibleCount > 0;
+  }
+}
+
+function applyBrowserModelFilters() {
+  const searchInput = $('#modelSearch');
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (!searchInput || !quantizationFilter || !fitsGpuFilter) return;
+  
+  const searchTerm = searchInput.value.toLowerCase().trim();
+  const quantizationValue = quantizationFilter.value;
+  const fitsGpuValue = fitsGpuFilter.value;
+  
+  const contentContainer = $('#modelContent');
+  if (!contentContainer) return;
+  
+  const rows = contentContainer.querySelectorAll('.hf-model-row');
+  let visibleCount = 0;
+  
+  rows.forEach(row => {
+    const modelId = row.dataset.modelRepo || '';
+    const isVisible = 
+      (searchTerm === '' || modelId.toLowerCase().includes(searchTerm)) &&
+      (quantizationValue === '' || row.dataset.modelQuant === quantizationValue) &&
+      (fitsGpuValue === '' || row.dataset.modelFitsGpu === fitsGpuValue);
+    
+    row.hidden = !isVisible;
+    if (isVisible) visibleCount++;
+  });
+  
+  // Update result count
+  const resultCount = $('#modelResultCount');
+  if (resultCount) {
+    resultCount.textContent = visibleCount + ' model' + (visibleCount !== 1 ? 's' : '') + ' found';
   }
 }
 
@@ -4093,6 +4345,26 @@ function loadModelsTab() {
   });
   loadLocalModels();
   renderModelDownload(S.modelDownload);
+  
+  // Set up event listeners for filters
+  const localSearch = $('#localModelSearch');
+  if (localSearch) {
+    localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  
+  const browserSearch = $('#modelSearch');
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (browserSearch) {
+    browserSearch.addEventListener('input', applyBrowserModelFilters);
+  }
+  if (quantizationFilter) {
+    quantizationFilter.addEventListener('change', applyBrowserModelFilters);
+  }
+  if (fitsGpuFilter) {
+    fitsGpuFilter.addEventListener('change', applyBrowserModelFilters);
+  }
 }
 
 function bindModelsTab() {
@@ -4143,7 +4415,23 @@ function bindModelsTab() {
     toast('Models refreshed.', 'info');
   });
   const openPlugins = $('#modelsOpenPlugins');
-  if (openPlugins) openPlugins.addEventListener('click', () => setTab('plugins'));
+  if (openPlugins) openPlugins.addEventListener('click', () => setTab('settings'));
+  
+  // Add event listeners for new filters
+  const localSearch = $('#localModelSearch');
+  if (localSearch) {
+    localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (quantizationFilter) {
+    quantizationFilter.addEventListener('change', applyBrowserModelFilters);
+  }
+  if (fitsGpuFilter) {
+    fitsGpuFilter.addEventListener('change', applyBrowserModelFilters);
+  }
 }
 
 /* -- plugin registry UI -------------------------------------------------- */
@@ -4251,7 +4539,7 @@ function pluginRow(descriptor) {
   if (!descriptor.healthy) badges.push('Error');
   else if (!descriptor.enabled) badges.push('Disabled');
   const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
-    descriptor.id !== 'opencode' && (!isService || descriptor.enabled);
+    descriptor.id !== 'opencode';
   return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
     '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
@@ -4259,13 +4547,15 @@ function pluginRow(descriptor) {
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
+      // Only show status lines when plugin is enabled
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
        isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
       (isModelSource ? '<button class="btn btn-small btn-secondary" type="button" data-model-browse="' + esc(descriptor.id) + '"' + (descriptor.enabled ? '' : ' disabled') + '>Browse</button>' : '') +
-      (configurable ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
+      // Only show configure button when plugin is enabled and configurable
+      (configurable && descriptor.enabled ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
       (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
     '</div>' +
   '</div>';
@@ -4367,33 +4657,11 @@ function openPluginConfig(pluginId) {
   const descriptor = pluginById(pluginId);
   if (!descriptor) return;
   const config = descriptor.config || {};
-  const fields = (descriptor.config_schema || []).map((field) => {
-    const key = field.key;
-    const value = config[key] == null ? '' : config[key];
-    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
-    if (field.type === 'switch') {
-      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
-      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
-        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
-    }
-    if (field.type === 'textarea') {
-      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
-    }
-    if (field.type === 'select') {
-      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
-        (field.options || []).map((option) =>
-          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
-        ).join('') +
-        '</select></label>';
-    }
-    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
-    const placeholder = field.type === 'secret'
-      ? (config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
-      : '';
-
-    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
-  }).join('');
-  openModal({
+  
+  // Use renderFields to generate the fields HTML
+  const fields = renderFields(descriptor.config_schema || [], config);
+  
+  openFormModal({
     title: 'Configure ' + descriptor.name,
     subtitle: 'Plugin v' + (descriptor.version || '?'),
     body: '<div class="plugin-config-form">' + fields + '</div>',
@@ -4466,6 +4734,13 @@ async function togglePlugin(pluginId, enabled) {
     renderProviderCards();
     renderEngineCard();
     updateDocumentTitle();
+    // Close any open plugin config modal if disabling a plugin
+    if (!enabled) {
+      const modal = $('#pluginConfigModal');
+      if (modal && modal.classList.contains('is-active')) {
+        closeModal(true);
+      }
+    }
     toast((enabled ? 'Enabled ' : 'Disabled ') + pluginId + '.', 'success');
   } catch (error) {
     toast(error.message, 'error');
@@ -4641,7 +4916,7 @@ function closeModal(force = false) {
 }
 
 function confirmDialog(options) {
-  openModal({
+  openFormModal({
     title: options.title,
     body: '<p class="modal-text">' + esc(options.text || '') + '</p>',
     footer:
@@ -4667,7 +4942,7 @@ function confirmDialog(options) {
 
 function openNewHandoff() {
   let dirty = false;
-  openModal({
+  openFormModal({
     title: 'New handoff',
     subtitle: 'Saved into your handoff folder and appended to the queue.',
     body:
@@ -5246,7 +5521,7 @@ async function openPreview(filename) {
 
 function openEditHandoff(filename, content) {
   let dirty = false;
-  openModal({
+  openFormModal({
     title: 'Edit ' + filename,
     subtitle: 'Saving overwrites the markdown file in your handoff folder.',
     wide: true,
@@ -5576,7 +5851,7 @@ function bindStaticEvents() {
       // config modal: it would replace the guard dialog and silently defeat
       // it. The user can click Configure again after saving or discarding.
       const willSwitch = !(S.settingsDirty && S.tab === 'settings');
-      setTab('plugins');
+      setTab('settings');
       if (willSwitch) {
         setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
       }
@@ -6116,6 +6391,19 @@ async function refreshState() {
   }
 }
 
+// Load settings schema at startup
+async function loadSettingsSchema() {
+  try {
+    const response = await api('/api/settings/schema');
+    S.settingsSchema = response.schema;
+    console.log('Settings schema loaded:', S.settingsSchema);
+  } catch (error) {
+    console.error('Failed to load settings schema:', error);
+    // Fall back to a default empty schema if needed
+    S.settingsSchema = [];
+  }
+}
+
 async function init() {
   bindStaticEvents();
   applyEngineCollapsed(prefGet('hr-engine-open', '1') !== '1');
@@ -6135,9 +6423,16 @@ async function init() {
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');
   const [requestedTab, requestedDetail] = hash.split('/');
-  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'].includes(requestedTab) ? requestedTab : 'queue';
+  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'performance'].includes(requestedTab) ? requestedTab : 'queue';
+  if (initialTab === 'plugins') {
+    applyTab('settings', false);
+  }
   applyTab(initialTab, false);
+  
+  // Load settings schema first
+  await loadSettingsSchema();
   await refreshState();
+  initCommandReviewPanel(); // Initialize the command review panel
   connectEvents();
   if (!S.historyLoaded) loadHistory();
   if (initialTab === 'history' && requestedDetail) {
@@ -6156,6 +6451,21 @@ async function init() {
       loadPerformance();
     }
   }, 60000);
+  
+  // Periodically check plugin status to update panel visibility
+  setInterval(checkPluginStatus, 5000);
+}
+
+function checkPluginStatus() {
+  const panelSection = $('#command-review-panel-section');
+  if (!panelSection) return;
+  
+  // Check if command review plugin is enabled and healthy
+  const isPluginHealthy = (S.plugins || []).some(plugin => 
+    plugin.id === 'command-review' && plugin.enabled === true && plugin.healthy === true
+  );
+  
+  panelSection.style.display = isPluginHealthy ? 'block' : 'none';
 }
 
 document.addEventListener('DOMContentLoaded', init);

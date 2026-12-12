@@ -278,3 +278,19 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
                 except Exception:  # noqa: BLE001 - status is diagnostics only
                     descriptor["status"] = None
     return descriptors
+
+
+def cache_busted_url(filename: str) -> str:
+    """Generate a static URL with cache-busting query parameter based on file modification time."""
+    from flask import url_for
+    from pathlib import Path
+    import os
+    
+    # Get the absolute path to the static file
+    static_path = Path('static') / filename
+    if static_path.exists():
+        mtime = static_path.stat().st_mtime
+        return f"{url_for('static', filename=filename)}?v={int(mtime)}"
+    else:
+        # Fallback to regular URL if file doesn't exist
+        return url_for('static', filename=filename)
