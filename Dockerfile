@@ -7,7 +7,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/home/runner \
-    PATH=/opt/venv/bin:$PATH
+    PATH=/opt/venv/bin:$PATH \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
 # bubblewrap gives the app its per-command filesystem boundary, inside the
 # container as well as on bare metal. compose.yaml lifts the seccomp profile
@@ -28,11 +29,21 @@ RUN userdel -r ubuntu 2>/dev/null || true \
 
 WORKDIR /app
 
-# Runtime dependencies only: pytest and playwright stay out of the image.
+# Runtime dependencies plus pip and the test tooling. The image doubles as an
+# agent workspace, so a container must be able to install any project's
+# requirements.txt and run its pytest/Playwright suite without host tooling.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
-    && rm -rf /opt/venv/lib/python*/site-packages/pip* /opt/venv/bin/pip*
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir \
+        "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
+        "pytest>=9.2.0" "playwright>=1.65.3"
+
+# One shared, world-readable Chromium build for every project venv and the
+# runtime user (PUID can be overridden at startup). --with-deps pulls the
+# browser's system libraries in as root.
+RUN /opt/venv/bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/ms-playwright
 
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app

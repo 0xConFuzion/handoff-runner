@@ -199,6 +199,23 @@ port works); the Host guard and the one-time first-run session are what keep
 it operator-only. Without `HANDOFF_ALLOWED_HOSTS`, remote browsers are
 rejected even when the port is reachable.
 
+## Test tooling in the image
+
+The image is also the agent's workspace, so it ships the tools a project needs
+to test itself: `pip` (kept in `/opt/venv`), `pytest`, and Playwright with a
+shared Chromium build at `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`. Both the
+bare and the Vulkan images inherit this layer.
+
+To use a project's own dependencies, create a virtual environment in the
+mounted workspace; it lives on the host and survives container recreates:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest -q
+```
+
+Playwright reuses the image's Chromium, so no browser download is needed.
+
 ## What is identical
 
 - The UI, queue, steps and sub-steps, engines, approval modes, history, and
