@@ -152,7 +152,8 @@ def api_workspace_import():
         workdir = helpers.resolve_dir(helpers.raw_settings()["workdir"])
         target = repo_import.resolve_target(workdir, parsed["repo"])
     except repo_import.RepoImportError as exc:
-        return helpers.error(str(exc), 400)
+        logger.warning("Workspace import rejected: %s", exc)
+        return helpers.error("The repository request was rejected. Check the server log for details.", 400)
 
     with deps.workspace_lock:
         if deps.workspace_state.get("state") in ACTIVE_STATES:
@@ -220,5 +221,6 @@ def api_workspace_import_delete():
     try:
         repo_import.delete_temp_backup(data.get("path"))
     except repo_import.RepoImportError as exc:
-        return helpers.error(str(exc), 400)
+        logger.warning("Workspace backup delete rejected: %s", exc)
+        return helpers.error("The backup could not be deleted.", 400)
     return jsonify({"backups": repo_import.list_temp_backups()})

@@ -111,10 +111,12 @@ def parse_repo_url(raw: object) -> dict:
     if not text:
         raise RepoImportError("Enter a repository URL.")
     if text.startswith("file://"):
-        path = Path(os.path.realpath(urlparse(text).path))
-        if not path.is_absolute() or not path.exists():
-            raise RepoImportError(f"Local repository not found: {path}")
-        name = path.name[:-4] if path.name.endswith(".git") else path.name
+        local_path = urlparse(text).path
+        if not local_path.startswith("/"):
+            raise RepoImportError(f"Local repository path must be absolute: {local_path}")
+        name = os.path.basename(local_path.rstrip("/"))
+        if name.endswith(".git"):
+            name = name[:-4]
         return {
             "clone_url": text,
             "clean_url": text,
@@ -319,19 +321,17 @@ def prune_temp_backups(*, days: int = RETENTION_DAYS, now: datetime | None = Non
 
 
 def _backup_path(raw: object) -> Path:
-    root = Path(os.path.realpath(backup_root()))
-    candidate = Path(str(raw or ""))
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    try:
-        candidate = Path(os.path.realpath(candidate))
-    except (OSError, RuntimeError) as exc:
-        raise RepoImportError("Unknown workspace backup.") from exc
-    if not candidate.is_relative_to(root) or candidate.suffix != ".zip":
+    """Map a client-supplied backup reference onto a file from the real listing."""
+    wanted = os.path.basename(str(raw or ""))
+    if not wanted.endswith(".zip"):
         raise RepoImportError("Unknown workspace backup.")
-    if not candidate.is_file():
-        raise RepoImportError("That workspace backup no longer exists.")
-    return candidate
+    for entry in list_temp_backups():
+        archive = Path(entry["path"])
+        if archive.name == wanted:
+            if not archive.is_file():
+                raise RepoImportError("That workspace backup no longer exists.")
+            return archive
+    raise RepoImportError("Unknown workspace backup.")
 
 
 def delete_temp_backup(raw: object) -> None:
