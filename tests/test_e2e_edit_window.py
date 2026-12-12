@@ -51,7 +51,7 @@ def test_edit_window_model_and_mode_change(e2e_page):
     mode_select.select_option("steps")
     
     # Save the changes
-    save_button = page.locator("#saveBtn")
+    save_button = page.locator("#saveHandoffBtn")
     save_button.click()
     
     # Wait for the modal to close and verify the save was successful
@@ -78,7 +78,7 @@ def test_edit_window_model_and_mode_change(e2e_page):
     assert mode_select.input_value() == "steps"
     
     # Close modal without saving to avoid interfering with other tests
-    page.locator("#cancelBtn").click()
+    page.locator("#cancelEditBtn").click()
     page.wait_for_selector(".modal.is-active", state="detached")
 
 
@@ -144,7 +144,7 @@ def test_edit_window_step_model_change(e2e_page):
     # For now, we'll just ensure the edit window opens and we can save
     
     # Close modal
-    page.locator("#cancelBtn").click()
+    page.locator("#cancelEditBtn").click()
     page.wait_for_selector(".modal.is-active", state="detached")
     
     # Verify step models are still saved in database
@@ -180,7 +180,7 @@ def test_edit_window_save_path_regression(e2e_page):
     model_input.fill("regression-test-model")
     
     # Save the changes
-    save_button = page.locator("#saveBtn")
+    save_button = page.locator("#saveHandoffBtn")
     save_button.click()
     
     # Wait for the modal to close and verify the save was successful
@@ -210,5 +210,5 @@ def test_edit_window_save_path_regression(e2e_page):
     assert model_input.input_value() == "regression-test-model"
     
     # Close modal without saving to avoid interfering with other tests
-    page.locator("#cancelBtn").click()
+    page.locator("#cancelEditBtn").click()
     page.wait_for_selector(".modal.is-active", state="detached")

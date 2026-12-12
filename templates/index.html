@@ -11,7 +11,6 @@
   <link rel="apple-touch-icon" href="{{ cache_busted_url('img/apple-touch-icon.png') }}" sizes="180x180">
   <link rel="stylesheet" href="{{ cache_busted_url('css/app.css') }}">
   <script src="{{ cache_busted_url('js/theme-init.js') }}"></script>
-  <script type="module" src="{{ cache_busted_url('js/main.js') }}"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -1074,42 +1073,6 @@
           </div>
         </section>
 
-        <section class="card settings-card" id="settings-system">
-          <div class="card-head">
-            <div>
-              <h2>System</h2>
-              <p class="muted">Version, local paths, and backup usage.</p>
-            </div>
-            <button class="btn btn-small btn-secondary" id="systemRefreshBtn" data-icon="refresh" type="button">Refresh</button>
-          </div>
-
-          <div class="system-grid">
-            <div class="system-row">
-              <span>Version</span>
-              <strong id="systemVersion">—</strong>
-            </div>
-            <div class="system-row">
-              <span>Backups</span>
-              <strong id="systemBackups">—</strong>
-            </div>
-          </div>
-
-          <label class="field">
-            <span>Data folder</span>
-            <div class="path-field">
-              <input id="systemDataPath" readonly spellcheck="false">
-              <button class="icon-btn" type="button" data-copy-field="systemDataPath" data-icon="copy" aria-label="Copy data folder path"></button>
-            </div>
-          </label>
-          <label class="field">
-            <span>Backups folder</span>
-            <div class="path-field">
-              <input id="systemBackupsPath" readonly spellcheck="false">
-              <button class="icon-btn" type="button" data-copy-field="systemBackupsPath" data-icon="copy" aria-label="Copy backups folder path"></button>
-            </div>
-          </label>
-        </section>
-
         <section class="card settings-card" id="settings-plugins">
           <div class="card-head">
             <div>
@@ -1183,79 +1146,43 @@
             <p class="hint plugins-hint">Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest, then press Reload. Plugins are trusted local Python code.</p>
           </div>
         </section>
+
+        <section class="card settings-card" id="settings-system">
+          <div class="card-head">
+            <div>
+              <h2>System</h2>
+              <p class="muted">Version, local paths, and backup usage.</p>
+            </div>
+            <button class="btn btn-small btn-secondary" id="systemRefreshBtn" data-icon="refresh" type="button">Refresh</button>
+          </div>
+
+          <div class="system-grid">
+            <div class="system-row">
+              <span>Version</span>
+              <strong id="systemVersion">—</strong>
+            </div>
+            <div class="system-row">
+              <span>Backups</span>
+              <strong id="systemBackups">—</strong>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Data folder</span>
+            <div class="path-field">
+              <input id="systemDataPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemDataPath" data-icon="copy" aria-label="Copy data folder path"></button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Backups folder</span>
+            <div class="path-field">
+              <input id="systemBackupsPath" readonly spellcheck="false">
+              <button class="icon-btn" type="button" data-copy-field="systemBackupsPath" data-icon="copy" aria-label="Copy backups folder path"></button>
+            </div>
+          </label>
+        </section>
       </form>
-    </section>
-
-    <!-- Plugins -->
-    <section class="tab-panel" id="panel-plugins" data-panel="plugins" role="tabpanel" aria-labelledby="tabPlugins">
-      <div class="page-head">
-        <div>
-          <p class="eyebrow">Extensions</p>
-          <h1>Plugins</h1>
-          <p class="page-sub" id="pluginsSummary">Providers, importers, and workflows installed in this app.</p>
-        </div>
-        <div class="page-head-actions">
-          <button class="btn btn-small btn-secondary" id="pluginsFolderBtn" data-icon="folder" type="button">Plugins folder</button>
-          <button class="btn btn-small btn-secondary" id="pluginsReloadBtn" data-icon="refresh" type="button">Reload plugins</button>
-        </div>
-      </div>
-
-      <div class="app-error" id="pluginErrors" hidden>
-        <span data-icon="alert" aria-hidden="true"></span>
-        <span id="pluginErrorsText"></span>
-      </div>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Providers</h2>
-            <p class="muted">Choose how handoffs reach a model. Built-in providers are locked on.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginProviders"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Model sources</h2>
-            <p class="muted">Where the Models tab browses and downloads GGUF files from.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginModelSources"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Importers</h2>
-            <p class="muted">Turn documents into individual queue items. File writes and queue order stay core-owned.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginImporters"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Workflows</h2>
-            <p class="muted">Hooks that run before or after each handoff. Queue order stays core-owned.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginWorkflows"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Services</h2>
-            <p class="muted">Background workers that keep running beside the app, such as the watchdog. Their options only appear while enabled.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginServices"></div>
-      </section>
-
-      <p class="hint plugins-hint">Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest, then press Reload. Plugins are trusted local Python code.</p>
     </section>
   </main>
 

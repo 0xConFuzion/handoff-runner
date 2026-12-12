@@ -1,14 +1,368 @@
 /* Handoff Runner — client */
 'use strict';
+/* -- restored shared helpers (from the pre-split A1 snapshot) ---------- */
+const ICONS = {
+  play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>',
+  trash: '<path d="M4 7h16M9.5 7V5h5v2M18 7l-1 13H7L6 7"/><path d="M10 11v5M14 11v5"/>',
+  grip: '<circle cx="9" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.25" fill="currentColor" stroke="none"/>',
+  eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/>',
+  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  spark: '<path d="M12 3.5l1.6 4.9 4.9 1.6-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6z"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+  history: '<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 6.5"/>',
+  alert: '<path d="M12 3.5 2.8 20h18.4z"/><path d="M12 9v5M12 17.2v.1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.4v.1"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-.9.7-1.6 1.2-1.6 2.6M12 17.3v.1"/>',
+  monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
+  chevronRight: '<path d="m9 5 7 7-7 7"/>',
+  chevronUp: '<path d="m6 15 6-6 6 6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
+  more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+};
 
-import { S } from './state.js';
-import { $, $$, esc, icon, applyIcons } from './dom.js';
-import { relativeTime, formatBytes, formatDuration, clock, runDate, durationOf, basename, engineLabelFrom, runEngineLabel, median, statusLabel } from './format.js';
-import { api } from './api.js';
-import { toast } from './ui/toast.js';
-import { applyTheme, cycleTheme, renderThemeButton } from './ui/theme.js';
-import { TABS, setTab, applyTab } from './tabs.js';
-import { openEditHandoff } from './modules/edit-modal.js';
+const S = {
+  files: [],
+  runner: { state: 'idle', run: null, current_item_id: null, pending_approval: null, tasks: [], context: null },
+  pendingReview: null,
+  settings: {},
+  modelProfiles: {},
+  detected: [],
+  llama: {},
+  llamaLastLog: '',
+  sandbox: { available: true },
+  gpu: {},
+  installer: {},
+  installOptions: null,
+  modelDownload: {},
+  plugins: [],
+  models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
+  version: '',
+  paths: {},
+  system: null,
+  backups: null,
+  history: [],
+  historyLoaded: false,
+  historyFilter: '',
+  historyStatus: 'all',
+  historyLimit: 100,
+  queueFilter: '',
+  stepsPreview: {},
+  opencodeModels: [],
+  opencodeAuth: [],
+  opencodeTotal: 0,
+  ggufModels: [],
+  apiModels: [],
+  perf: { summary: null, loaded: false, requestId: 0 },
+  tab: 'queue',
+  dragFilename: null,
+  es: null,
+  termLines: 0,
+  termEntries: [],
+  pendingLogs: [],
+  logFrame: null,
+  partialLines: new Map(),
+  autoScrollPinned: true,
+  unseenLines: 0,
+  settingsPopulated: false,
+  settingsDirty: false,
+  savedFormValues: null,
+  seenSnapshot: false,
+  lastActiveItemId: null,
+  modal: null,
+  suppressAutoConfirm: false,
+  importHighlights: new Set(),
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[character]));
+}
+
+function icon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+}
+
+function applyIcons(root = document) {
+  $$('[data-icon]', root).forEach((element) => {
+    if (element.querySelector('svg')) return;
+    element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
+  });
+}
+
+function prefSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { /* ignore */ }
+}
+
+function relativeTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < 45) return 'just now';
+  if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + 'm ago';
+  if (seconds < 86400) return Math.round(seconds / 3600) + 'h ago';
+  if (seconds < 604800) return Math.round(seconds / 86400) + 'd ago';
+  const options = { month: 'short', day: 'numeric' };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+  return date.toLocaleDateString(undefined, options);
+}
+
+function formatBytes(bytes) {
+  const number = Number(bytes) || 0;
+  if (number < 1024) return number + ' B';
+  if (number < 1048576) return (number / 1024).toFixed(1) + ' KB';
+  if (number < 1073741824) return (number / 1048576).toFixed(1) + ' MB';
+  if (number < 1099511627776) return (number / 1073741824).toFixed(1) + ' GB';
+  return (number / 1099511627776).toFixed(1) + ' TB';
+}
+
+function formatDuration(ms) {
+  if (ms == null || Number.isNaN(ms)) return '—';
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return total + 's';
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return minutes + 'm ' + (total % 60) + 's';
+  return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
+}
+
+function clock(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+function runDate(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function durationOf(run) {
+  if (!run || !run.started_at) return null;
+  const start = new Date(run.started_at).getTime();
+  const end = run.finished_at ? new Date(run.finished_at).getTime() : Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, end - start);
+}
+
+function basename(path) {
+  if (!path) return '';
+  return String(path).split('/').pop();
+}
+
+function engineLabelFrom(value) {
+  if (!value) return '—';
+  if (value === 'preview') return 'Preview';
+  if (value === 'opencode') return 'OpenCode';
+  if (value === 'cli') return 'Custom CLI';
+  if (value === 'local') return 'llama.cpp';
+  if (value === 'api') return 'Local API';
+  const plugin = (S.plugins || []).find((entry) => entry.kind === 'provider' && entry.id === value);
+  if (plugin) return plugin.name;
+  return value;
+}
+
+function runEngineLabel(run) {
+  if (!run) return '—';
+  if (run.engine) return engineLabelFrom(run.engine);
+  const template = run.command_template || '';
+  if (template.startsWith('OpenCode')) return 'OpenCode';
+  if (template.startsWith('llama.cpp')) return 'llama.cpp';
+  if (template.startsWith('Local API')) return 'Local API';
+  return 'Custom CLI';
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function statusLabel(status) {
+  if (status === 'success') return 'Succeeded';
+  if (status === 'failed') return 'Failed';
+  if (status === 'cancelled') return 'Cancelled';
+  if (status === 'skipped') return 'Skipped';
+  return status;
+}
+
+/* -- toasts -------------------------------------------------------------- */
+function toast(message, type = 'info', options = {}) {
+  const root = $('#toastRoot');
+  const element = document.createElement('div');
+  element.className = 'toast toast-' + type;
+  if (type === 'error') element.setAttribute('role', 'alert');
+  element.innerHTML = icon(type === 'success' ? 'check' : type === 'error' ? 'alert' : 'info') +
+    '<span class="toast-message"></span>' +
+    (options.action ? '<button class="toast-action" type="button"></button>' : '');
+  $('.toast-message', element).textContent = message;
+  if (options.action) {
+    const action = $('.toast-action', element);
+    action.textContent = options.action.label;
+    action.addEventListener('click', async () => {
+      try { await options.action.onClick(); } catch (error) { toast(error.message, 'error'); }
+      element.remove();
+    });
+  }
+  root.append(element);
+  while (root.children.length > 4) root.firstElementChild.remove();
+
+  const duration = options.duration != null ? options.duration : (type === 'error' ? 8000 : 3800);
+  let timer = null;
+  const startTimer = () => {
+    timer = setTimeout(() => {
+      element.classList.add('is-leaving');
+      setTimeout(() => element.remove(), 240);
+    }, duration);
+  };
+  const stopTimer = () => { if (timer) clearTimeout(timer); timer = null; };
+  element.addEventListener('mouseenter', stopTimer);
+  element.addEventListener('mouseleave', startTimer);
+  startTimer();
+}
+
+function setPending(button, pending, label) {
+  if (!button) return;
+  if (pending) {
+    if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+    button.disabled = true;
+    if (label) button.textContent = label;
+  } else {
+    button.disabled = false;
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    }
+  }
+}
+
+/* -- theme --------------------------------------------------------------- */
+function systemPrefersDark() {
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function applyTheme(mode, persist = true) {
+  const themeMode = ['system', 'light', 'dark'].includes(mode) ? mode : 'system';
+  const dark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark());
+  document.documentElement.dataset.themeMode = themeMode;
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = $('#themeColorMeta');
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#f5f5f7');
+  if (persist) prefSet('hr-theme', themeMode);
+  renderThemeButton();
+}
+
+function renderThemeButton() {
+  const mode = document.documentElement.dataset.themeMode || 'system';
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const button = $('#themeBtn');
+  if (!button) return;
+  button.innerHTML = icon(mode === 'system' ? 'monitor' : dark ? 'sun' : 'moon');
+  const label = 'Appearance: ' + (mode === 'system' ? 'System' : dark ? 'Dark' : 'Light') + '. Click to switch.';
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function cycleTheme() {
+  const current = document.documentElement.dataset.themeMode || 'system';
+  const next = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system';
+  applyTheme(next);
+  toast('Appearance: ' + (next === 'system' ? 'System' : next === 'light' ? 'Light' : 'Dark') + '.', 'info', { duration: 1800 });
+}
+
+/* -- tabs / navigation --------------------------------------------------- */
+function setTab(tab, push = true) {
+  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'performance'];
+  if (!allowed.includes(tab)) tab = 'queue';
+  if (tab === 'performance' && !(S.settings && S.settings.perf_enabled)) tab = 'queue';
+  if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
+    openDirtySettingsDialog(tab);
+    return;
+  }
+  applyTab(tab, push);
+}
+
+function applyTab(tab, push = true) {
+  const previousTab = S.tab;
+  S.tab = tab;
+  document.body.dataset.tab = tab;
+  if (previousTab !== tab) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+  $$('.segmented-item').forEach((button) => {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
+  });
+  $$('.tab-panel').forEach((panel) => {
+    const active = panel.dataset.panel === tab;
+    panel.classList.toggle('is-active', active);
+    panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+  });
+  if (push && location.hash !== '#' + tab) {
+    window.history.pushState({ tab }, '', '#' + tab);
+  } else if (!push && location.hash !== '#' + tab) {
+    window.history.replaceState({ tab }, '', '#' + tab);
+  }
+  if (tab === 'history') {
+    if (!S.historyLoaded) loadHistory();
+    else renderHistory();
+  }
+  if (tab === 'settings') {
+    populateSettings();
+    loadOpenCodeModels(false);
+    loadGgufModels(false);
+    loadSystem();
+    loadLlamaInstallOptions(false);
+    renderApiMeta();
+    renderLlamaInstaller();
+    renderModelDownload(S.modelDownload);
+  }
+  if (tab === 'models') {
+    loadModelsTab();
+  }
+  if (tab === 'performance') {
+    loadPerformance();
+  }
+  if (tab === 'queue') refreshFilesQuiet();
+  if (tab === 'runner') {
+    requestAnimationFrame(() => {
+      const terminal = $('#terminal');
+      if (terminal && $('#autoScroll').checked && S.autoScrollPinned) {
+        terminal.scrollTop = terminal.scrollHeight;
+      }
+    });
+  }
+  updateDocumentTitle();
+}
+
+
+
 
 const TERM_MAX = 4000;
 const HISTORY_MAX = 500;
@@ -428,19 +782,20 @@ function renderQueue(preserveFocus = true) {
     row.setAttribute('aria-label', file.filename + (file.enabled ? '' : ' (paused)'));
     const disableAttr = running ? ' disabled' : '';
     const runTitle = running ? 'A run is already in progress' : 'Run this handoff';
-    // Create compact status chip with tooltip
+    // Create compact status chips with tooltips
     let statusChip = '';
     if (file.mode === 'steps') {
-      statusChip = '<span class="badge is-steps" title="Steps mode">Steps</span>';
-    } else if (file.model) {
-      statusChip = '<span class="badge" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
-    } else if (!file.enabled) {
-      statusChip = '<span class="badge" title="Paused">Paused</span>';
-    } else if (file.changed_since_run) {
-      statusChip = '<span class="badge is-stale" title="Changed since last run">Changed</span>';
-    } else {
-      statusChip = lastRunBadge(file);
+      statusChip += '<span class="badge is-steps" title="Steps mode">Steps</span>';
     }
+    if (file.model) {
+      statusChip += '<span class="badge is-model" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
+    }
+    if (!file.enabled) {
+      statusChip += '<span class="badge" title="Paused">Paused</span>';
+    } else if (file.changed_since_run) {
+      statusChip += '<span class="badge is-stale" title="Changed since last run">Changed</span>';
+    }
+    if (!statusChip) statusChip = lastRunBadge(file);
     row.innerHTML =
       '<button class="grip" type="button" tabindex="-1" aria-label="Drag to reorder">' + icon('grip') + '</button>' +
       '<span class="queue-index">' + String(index + 1).padStart(2, '0') + '</span>' +
@@ -452,6 +807,8 @@ function renderQueue(preserveFocus = true) {
         '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
       '</div>' +
       '<div class="queue-actions">' +
+        '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Sub-steps" aria-label="Preview sub-steps for ' + esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="edit" title="Edit" aria-label="Edit ' + esc(file.filename) + '">' + icon('edit') + '</button>' +
         '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
         '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
         '<div class="row-menu" hidden>' +
@@ -859,7 +1216,7 @@ function openDirtyRunDialog(filenames) {
   });
 }
 
-function openDirtySettingsDialog(nextTab) {
+function openDirtySettingsDialog(nextTab, after) {
   openModal({
     title: 'Unsaved settings',
     subtitle: 'You have changes that have not been saved.',
@@ -875,6 +1232,7 @@ function openDirtySettingsDialog(nextTab) {
         setDirty(false);
         closeModal(true);
         applyTab(nextTab);
+        if (typeof after === 'function') after();
       });
       $('#saveAndLeaveBtn', root).addEventListener('click', async (event) => {
         const button = event.currentTarget;
@@ -884,6 +1242,7 @@ function openDirtySettingsDialog(nextTab) {
         if (ok) {
           closeModal(true);
           applyTab(nextTab);
+          if (typeof after === 'function') after();
         }
       });
     },
@@ -3147,7 +3506,10 @@ function setDirty(dirty) {
     label.classList.toggle('is-dirty', dirty);
   });
   const savebar = $('#settingsSavebar');
-  if (savebar) savebar.classList.toggle('is-dirty', dirty);
+  if (savebar) {
+    savebar.classList.toggle('is-dirty', dirty);
+    savebar.classList.toggle('hidden', !dirty);
+  }
   const discard = $('#discardBtn');
   if (discard) discard.disabled = !dirty;
 }
@@ -3233,23 +3595,6 @@ function initSettingsScrollspy() {
     observer.observe(section);
   });
 
-  // Handle save bar visibility
-  const handleSaveBarVisibility = () => {
-    if (S.settingsDirty) {
-      savebar.classList.add('is-dirty');
-      savebar.classList.remove('hidden');
-    } else {
-      savebar.classList.remove('is-dirty');
-      savebar.classList.add('hidden');
-    }
-  };
-
-  // Watch for changes in dirty state to update save bar visibility
-  const observerForDirty = new MutationObserver(handleSaveBarVisibility);
-  observerForDirty.observe(savebar, { attributes: true, attributeFilter: ['class'] });
-
-  // Initialize the save bar visibility (should be hidden initially)
-  handleSaveBarVisibility();
 }
 
 // Handle retention policy visibility
@@ -4066,11 +4411,12 @@ function renderModelBrowser() {
   container.innerHTML = S.models.models.map((model) => {
     const gated = model.gated ? '<span class="hf-badge is-warn">Gated</span>' : '';
     // Extract quantization info from the model name
-    const quantMatch = model.name.match(/(Q\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d)/i);
+    const modelName = String(model.id || model.name || '');
+    const quantMatch = modelName.match(/(Q\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d)/i);
     const quantization = quantMatch ? quantMatch[0].toUpperCase() : '';
     
     // Determine if model fits GPU based on size (simplified heuristic)
-    const fitsGpu = model.size && model.size < 8 * 1024 * 1024 * 1024; // Less than 8GB
+    const fitsGpu = Boolean(model.size && model.size < 8 * 1024 * 1024 * 1024); // Less than 8GB
     
     return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '" data-model-quant="' + esc(quantization) + '" data-model-fits-gpu="' + (fitsGpu ? 'true' : 'false') + '">' +
       '<div class="hf-model-main">' +
@@ -4482,8 +4828,8 @@ function renderProviderCards() {
       panel.hidden = true;
       panel.innerHTML =
         '<div class="note">' + esc(descriptor.description || 'External provider plugin.') + '</div>' +
-        '<p class="hint">Configure this provider in the Plugins view.</p>' +
-        '<div class="inline-actions"><button class="btn btn-secondary btn-small" type="button" data-plugin-configure="' + esc(descriptor.id) + '">Configure in Plugins</button></div>';
+        '<p class="hint">Configure this provider in Settings → Plugins.</p>' +
+        '<div class="inline-actions"><button class="btn btn-secondary btn-small" type="button" data-plugin-configure="' + esc(descriptor.id) + '">Configure in Settings</button></div>';
       panels.append(panel);
     }
   });
@@ -4809,13 +5155,50 @@ function previewCliCommand() {
 }
 
 /* -- modals -------------------------------------------------------------- */
+function renderFields(fields, data = {}) {
+  return fields.map((field) => {
+    const key = field.key;
+    const value = data[key] == null ? '' : data[key];
+    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
+
+    if (field.type === 'switch') {
+      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
+      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
+        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
+    }
+
+    if (field.type === 'textarea') {
+      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
+    }
+
+    if (field.type === 'select') {
+      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
+        (field.options || []).map((option) =>
+          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
+        ).join('') +
+        '</select></label>';
+    }
+
+    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
+    const placeholder = field.type === 'secret'
+      ? (data[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
+      : '';
+
+    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
+  }).join('');
+}
+
+function openFormModal(options) {
+  openModal(options);
+}
+
 function openModal(options) {
   closeModal(true);
   const root = $('#modalRoot');
   const returnFocus = document.activeElement;
   root.innerHTML =
-    '<div class="modal-backdrop">' +
-      '<div class="modal ' + (options.wide ? 'modal-wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modalTitle"' + (options.subtitle ? ' aria-describedby="modalSub"' : '') + ' tabindex="-1">' +
+    '<div class="modal-backdrop is-active">' +
+      '<div class="modal is-active ' + (options.wide ? 'modal-wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modalTitle"' + (options.subtitle ? ' aria-describedby="modalSub"' : '') + ' tabindex="-1">' +
         '<div class="modal-head">' +
           '<div><h2 id="modalTitle"></h2>' + (options.subtitle ? '<p class="modal-sub" id="modalSub"></p>' : '') + '</div>' +
           '<button class="modal-close" type="button" data-close aria-label="Close dialog">' + icon('x') + '</button>' +
@@ -5519,30 +5902,86 @@ async function openPreview(filename) {
   }
 }
 
-function openEditHandoff(filename, content) {
+async function openEditHandoff(filename) {
+  const file = S.files.find((entry) => entry.filename === filename);
+  if (!file) return;
+  let content = '';
+  try {
+    const data = await api('/api/files/' + encodeURIComponent(filename) + '/content');
+    content = data.content || '';
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+
   let dirty = false;
+  const defaultModel = defaultModelForEngine();
+  const modelOptions = modelOptionsHtml();
   openFormModal({
     title: 'Edit ' + filename,
-    subtitle: 'Saving overwrites the markdown file in your handoff folder.',
+    subtitle: 'Update the handoff and the way it runs.',
     wide: true,
-    body: '<label class="field"><span>Content</span><textarea id="editContent" rows="18" spellcheck="false"></textarea></label>',
+    body:
+      '<div class="edit-window">' +
+        '<label class="field"><span>Content</span><textarea id="editContent" rows="16" spellcheck="false"></textarea></label>' +
+        '<div class="edit-window-settings">' +
+          '<label class="field"><span>Run mode</span><select name="mode">' +
+            '<option value="single">Single run</option>' +
+            '<option value="steps">Steps</option>' +
+          '</select></label>' +
+          '<label class="field"><span>Model override</span>' +
+            '<input name="model" type="text" list="editModelOptions" spellcheck="false" placeholder="Default · ' + esc(defaultModel) + '">' +
+            '<datalist id="editModelOptions">' + modelOptions + '</datalist>' +
+          '</label>' +
+          '<label class="switch-row compact"><span>Include in queue</span>' +
+            '<span class="switch"><input name="enabled" type="checkbox"><span></span></span>' +
+          '</label>' +
+        '</div>' +
+      '</div>',
     focus: 'first',
     footer:
-      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-secondary" type="button" id="cancelEditBtn">Cancel</button>' +
       '<button class="btn btn-primary" id="saveHandoffBtn" type="button">Save changes</button>',
     beforeClose() {
       return !dirty || window.confirm('Discard unsaved edits?');
     },
     onMount(root) {
       const textarea = $('#editContent', root);
+      const modelInput = $('[name="model"]', root);
+      const modeSelect = $('[name="mode"]', root);
+      const enabledInput = $('[name="enabled"]', root);
       textarea.value = content;
-      textarea.addEventListener('input', () => { dirty = true; });
+      modelInput.value = file.model || '';
+      modeSelect.value = file.mode === 'steps' ? 'steps' : 'single';
+      enabledInput.checked = Boolean(file.enabled);
+      [textarea, modelInput, modeSelect, enabledInput].forEach((input) => {
+        input.addEventListener('input', () => { dirty = true; });
+        input.addEventListener('change', () => { dirty = true; });
+      });
+
+      $('#cancelEditBtn', root).addEventListener('click', () => requestCloseModal());
       const save = async () => {
         const button = $('#saveHandoffBtn', root);
         setPending(button, true, 'Saving…');
         try {
-          const data = await api('/api/files/' + encodeURIComponent(filename), { method: 'PUT', body: { content: textarea.value } });
-          S.files = data.files;
+          if (textarea.value !== content) {
+            await api('/api/files/' + encodeURIComponent(filename), {
+              method: 'PUT',
+              body: { content: textarea.value },
+            });
+          }
+          const payload = {
+            filename,
+            model: modelInput.value.trim(),
+            mode: modeSelect.value,
+            enabled: enabledInput.checked,
+          };
+          const data = await api('/api/queue/files/' + encodeURIComponent(filename), {
+            method: 'PATCH',
+            body: payload,
+          });
+          S.files = data.files || S.files;
+          dirty = false;
           closeModal(true);
           renderQueue();
           toast('Handoff saved.', 'success');
@@ -5846,16 +6285,15 @@ function bindStaticEvents() {
   });
   $('.engine-panels').addEventListener('click', (event) => {
     const button = event.target.closest('[data-plugin-configure]');
-    if (button) {
-      // If the unsaved-settings guard cancels the tab switch, do not open the
-      // config modal: it would replace the guard dialog and silently defeat
-      // it. The user can click Configure again after saving or discarding.
-      const willSwitch = !(S.settingsDirty && S.tab === 'settings');
-      setTab('settings');
-      if (willSwitch) {
-        setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
-      }
-    }
+    if (!button) return;
+    const openConfig = () => {
+      if (S.tab !== 'settings') setTab('settings');
+      setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+    };
+    // Saving plugin settings repopulates the whole settings form, so a dirty
+    // form must be resolved first instead of being silently overwritten.
+    if (S.settingsDirty) openDirtySettingsDialog('settings', openConfig);
+    else openConfig();
   });
   $('#cliPresets').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-preset]');
@@ -6192,6 +6630,7 @@ function onQueueClick(event) {
   }
   closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'edit') openEditHandoff(file.filename);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);
   else if (action === 'run' && !running) startRun([file.filename]);
@@ -6432,7 +6871,7 @@ async function init() {
   // Load settings schema first
   await loadSettingsSchema();
   await refreshState();
-  initCommandReviewPanel(); // Initialize the command review panel
+  checkPluginStatus(); // Initialize the command review panel visibility
   connectEvents();
   if (!S.historyLoaded) loadHistory();
   if (initialTab === 'history' && requestedDetail) {

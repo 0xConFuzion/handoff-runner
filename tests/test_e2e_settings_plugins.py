@@ -141,7 +141,7 @@ def test_unchanged_edit_does_not_raise_the_dirty_guard(e2e_page):
     # Edit and then restore the value: the form matches the saved state again.
     page.fill("[name=llama_port]", "9999")
     page.fill("[name=llama_port]", "8090")
-    assert "All changes saved" in page.locator("#saveState").inner_text()
+    assert "All changes saved" in page.locator("#saveState").text_content()
 
     # Leaving Settings must not raise the unsaved-changes dialog.
     page.click("#tabQueue")
@@ -204,7 +204,7 @@ def test_configure_button_keeps_dirty_guard(e2e_page_temp):
         "document.querySelector('#saveState').textContent === 'All changes saved'"
     )
     page.click('[data-plugin-configure="echo-tool"]')
-    page.wait_for_selector("#tabPlugins.is-active")
+    page.wait_for_selector("#tabSettings.is-active")
     page.wait_for_selector("#pluginConfigSave")
 
 
@@ -215,7 +215,7 @@ def test_workflow_toggle(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
 
     toggle = page.locator('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
@@ -248,13 +248,11 @@ def test_plugin_config_modal(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginProviders [data-plugin-config="echo-tool"]')
 
     row = page.locator("#pluginProviders .plugin-row", has_text="Echo tool")
-    # In the new UI, there's no explicit enable/disable toggle in the provider list
-    # The plugin is enabled by default, and configuration happens directly
-    assert row.locator('[data-plugin-toggle="echo-tool"]').count() == 0
+    assert row.locator('[data-plugin-toggle="echo-tool"]').count() == 1
 
     # The Configure modal is generated from the plugin's config_schema.
     row.locator('[data-plugin-config="echo-tool"]').click()
@@ -269,8 +267,11 @@ def test_plugin_config_modal(e2e_page_temp):
     assert settings["plugin.echo-tool.greeting"] == GREETING
     assert settings["plugin.echo-tool.loud"] == "1"
 
-    # In the new UI, there are no options gone - configuration is direct
-    # The plugin remains enabled and we can just update its config
+    # Disabling the plugin persists the enabled flag and marks the row.
+    row.locator('[data-plugin-toggle="echo-tool"]').click()
+    page.get_by_text("Disabled echo-tool.", exact=True).wait_for(timeout=30_000)
+    assert row.evaluate("el => el.classList.contains('is-disabled')")
+    assert app.store.get_settings()["plugin.echo-tool.enabled"] == "0"
 
 
 # -- (c) per-machine model profiles ------------------------------------------

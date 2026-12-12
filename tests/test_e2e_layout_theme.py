@@ -38,7 +38,7 @@ def test_mobile_390_no_overflow_all_tabs(e2e_page):
 
     # No tab may introduce horizontal overflow at phone width. Allow one
     # pixel of rounding tolerance on the 390px document width.
-    for tab in ["queue", "runner", "history", "models", "settings", "plugins"]:
+    for tab in ["queue", "runner", "history", "models", "settings"]:
         page.click(f'[data-tab="{tab}"]')
         page.wait_for_selector(f'[data-panel="{tab}"].is-active', state="visible")
         page.wait_for_timeout(120)  # let the fade-up settle before measuring

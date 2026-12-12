@@ -19,6 +19,7 @@ def api_client(tmp_path, monkeypatch):
 
     sys.modules.pop("app", None)
     import app as app_module
+    monkeypatch.setattr(app_module.registry, "plugins_dir", tmp_path / "plugins")
 
     app_module.store.set_settings(
         {
