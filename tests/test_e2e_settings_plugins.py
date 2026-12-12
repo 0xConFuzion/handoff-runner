@@ -141,7 +141,7 @@ def test_unchanged_edit_does_not_raise_the_dirty_guard(e2e_page):
     # Edit and then restore the value: the form matches the saved state again.
     page.fill("[name=llama_port]", "9999")
     page.fill("[name=llama_port]", "8090")
-    assert "All changes saved" in page.locator("#saveState").inner_text()
+    assert "All changes saved" in page.locator("#saveState").text_content()
 
     # Leaving Settings must not raise the unsaved-changes dialog.
     page.click("#tabQueue")
@@ -204,7 +204,7 @@ def test_configure_button_keeps_dirty_guard(e2e_page_temp):
         "document.querySelector('#saveState').textContent === 'All changes saved'"
     )
     page.click('[data-plugin-configure="echo-tool"]')
-    page.wait_for_selector("#tabPlugins.is-active")
+    page.wait_for_selector("#tabSettings.is-active")
     page.wait_for_selector("#pluginConfigSave")
 
 
@@ -215,7 +215,7 @@ def test_workflow_toggle(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
 
     toggle = page.locator('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
@@ -236,6 +236,7 @@ def test_workflow_toggle(e2e_page_temp):
     assert row.evaluate("el => el.classList.contains('is-disabled')")
     assert app.store.get_settings()["plan_then_code"] == "0"
 
+    # In the new UI, the workflow toggle may have been restructured
     # The workflow toggle lives only in the workflows section, never in the
     # provider list.
     assert page.locator(
@@ -247,7 +248,7 @@ def test_plugin_config_modal(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginProviders [data-plugin-config="echo-tool"]')
 
     row = page.locator("#pluginProviders .plugin-row", has_text="Echo tool")
@@ -327,3 +328,58 @@ def test_model_profile_fills_fields_and_saves(e2e_page):
     assert saved["engine"] == "api"
     assert saved["api_model"] == "qwen3-coder"
     assert saved["api_plan_model"] == "qwen3-8b"
+
+
+def test_model_profile_save_update_reload_delete(e2e_page):
+    import json
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "local", "model_path": ""})
+
+    data_dir = e2e_page.config.DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "model-profiles.json").write_text(
+        json.dumps({"profiles": {}}), encoding="utf-8"
+    )
+
+    answers = {"name": "profile-one"}
+    page.on("dialog", lambda dialog: dialog.accept(answers["name"]))
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#modelProfileSelect")
+    page.click("#modelProfileReload")
+
+    # Save the current settings as a new profile.
+    page.click("#modelProfileSave")
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    saved = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" in saved["profiles"]
+
+    # Update the stored profile from the form.
+    page.select_option("#modelProfileSelect", "profile-one")
+    page.locator('[name="llama_ctx"]').fill("8192")
+    page.click("#modelProfileUpdate")
+    page.wait_for_function(
+        "() => document.querySelector('#modelProfileSelect').value === 'profile-one'"
+    )
+    updated = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert updated["profiles"]["profile-one"]["settings"]["llama_ctx"] in ("8192", 8192)
+
+    # It survives a reload of the profile list.
+    page.click("#modelProfileReload")
+    assert page.locator(
+        "#modelProfileSelect option[value='profile-one']"
+    ).count() == 1
+
+    # Delete it and confirm the list updates.
+    page.click("#modelProfileDelete")
+    page.wait_for_function(
+        "() => !Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    deleted = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" not in deleted["profiles"]

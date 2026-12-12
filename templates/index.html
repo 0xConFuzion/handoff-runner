@@ -6,11 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" id="themeColorMeta" content="#f5f5f7">
   <title>Handoff Runner</title>
-  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-  <link rel="icon" href="{{ url_for('static', filename='img/favicon-32x32.png') }}" sizes="32x32" type="image/png">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}" sizes="180x180">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
-  <script src="{{ url_for('static', filename='js/theme-init.js') }}"></script>
+  <link rel="icon" href="{{ cache_busted_url('favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ cache_busted_url('img/favicon-32x32.png') }}" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{{ cache_busted_url('img/apple-touch-icon.png') }}" sizes="180x180">
+  <link rel="stylesheet" href="{{ cache_busted_url('css/app.css') }}">
+  <script src="{{ cache_busted_url('js/theme-init.js') }}"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -20,7 +20,7 @@
     <div class="topbar-inner">
       <a class="brand" href="#queue" aria-label="Handoff Runner home">
         <span class="brand-mark" aria-hidden="true">
-          <img src="{{ url_for('static', filename='img/logo-96.png') }}" alt="" width="30" height="30" decoding="async">
+          <img src="{{ cache_busted_url('img/logo-96.png') }}" alt="" width="30" height="30" decoding="async">
         </span>
         <span class="brand-name">Handoff</span>
       </a>
@@ -34,7 +34,7 @@
         <button class="segmented-item" id="tabModels" data-tab="models" role="tab" aria-selected="false" aria-controls="panel-models" tabindex="-1">Models</button>
         <button class="segmented-item" id="tabPerformance" data-tab="performance" role="tab" aria-selected="false" aria-controls="panel-performance" tabindex="-1" hidden>Performance</button>
         <button class="segmented-item" id="tabSettings" data-tab="settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
-        <button class="segmented-item" id="tabPlugins" data-tab="plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1">Plugins</button>
+
       </nav>
 
       <div class="topbar-right">
@@ -93,9 +93,9 @@
             <h3>No handoffs yet</h3>
             <p>Drop markdown files here, or compose one right in the app.</p>
             <div class="empty-actions">
-              <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button">Choose files</button>
-              <button class="btn btn-secondary" id="emptyImportBtn" data-action="import" type="button">Import tasks</button>
-              <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button">New handoff</button>
+              <button class="btn btn-secondary" id="emptyChooseBtn" data-action="choose" type="button" aria-label="Choose files to add to queue">Choose files</button>
+              <button class="btn btn-secondary" id="emptyImportBtn" data-action="import" type="button" aria-label="Import tasks to add to queue">Import tasks</button>
+              <button class="btn btn-primary" id="emptyNewBtn" data-action="new" type="button" aria-label="Create a new handoff">New handoff</button>
             </div>
           </div>
 
@@ -103,7 +103,7 @@
             <span class="empty-icon" data-icon="search" aria-hidden="true"></span>
             <h3>No handoffs match</h3>
             <p id="queueFilterText">Try a different name.</p>
-            <button class="btn btn-secondary" id="queueFilterClearBtn" type="button">Clear filter</button>
+            <button class="btn btn-secondary" id="queueFilterClearBtn" type="button" aria-label="Clear filter">Clear filter</button>
           </div>
 
           <div class="card-foot">
@@ -113,12 +113,12 @@
         </section>
 
         <div class="side-stack">
-          <section class="card dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add handoff markdown files">
+          <section class="card dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add handoff markdown files" aria-describedby="dropzoneHint">
             <span class="dropzone-icon" data-icon="plus" aria-hidden="true"></span>
             <h3>Add handoffs</h3>
             <p>Drop <code>.md</code> files here, or choose them from your computer.</p>
             <button class="btn btn-secondary" id="chooseBtn" type="button">Choose files</button>
-            <p class="micro">Files are copied into your handoff folder and appended to the queue.</p>
+            <p class="micro" id="dropzoneHint">Files are copied into your handoff folder and appended to the queue.</p>
           </section>
 
           <section class="card engine-card">
@@ -143,11 +143,11 @@
           <p class="page-sub" id="runnerHeadSub">Start the queue and every handoff will stream here.</p>
         </div>
         <div class="page-head-actions">
-          <button class="btn btn-small btn-secondary" id="runnerRetryBtn" data-icon="refresh" type="button" disabled>Retry failed</button>
+          <button class="btn btn-small btn-secondary" id="runnerRetryBtn" data-icon="refresh" type="button" disabled aria-label="Retry failed steps">Retry failed</button>
           <label class="mini-check" title="Retry the whole handoff instead of only the failed steps">
             <input type="checkbox" id="retryWholeHandoff"><span>Whole handoff</span>
           </label>
-          <button class="btn btn-small btn-secondary" id="runnerHistoryBtn" data-icon="history" type="button">Open history</button>
+          <button class="btn btn-small btn-secondary" id="runnerHistoryBtn" data-icon="history" type="button" aria-label="Open history">Open history</button>
         </div>
       </div>
 
@@ -189,13 +189,12 @@
             <div><span>Current</span><strong id="runCurrent">—</strong></div>
             <div><span>Completed</span><strong id="runCount">0 / 0</strong></div>
             <div><span>Engine</span><strong id="runEngine">—</strong></div>
-            <div><span>Context</span><strong id="runContext">—</strong></div>
             <div id="runKvStat" hidden><span>KV cache</span><strong id="runKv">—</strong></div>
           </div>
 
           <div class="run-controls">
-            <button class="btn btn-danger" id="stopBtn" data-icon="stop" disabled>Stop</button>
-            <button class="btn btn-secondary" id="rerunBtn" data-icon="refresh" disabled>Run again</button>
+            <button class="btn btn-danger" id="stopBtn" data-icon="stop" disabled aria-label="Stop current run">Stop</button>
+            <button class="btn btn-secondary" id="rerunBtn" data-icon="refresh" disabled aria-label="Run again">Run again</button>
           </div>
 
           <div class="llama-strip" id="llamaStrip" hidden>
@@ -206,7 +205,7 @@
                 <p id="llamaLine">Not loaded</p>
               </div>
             </div>
-            <button class="btn btn-small btn-secondary" id="llamaToggle" type="button">Start model</button>
+            <button class="btn btn-small btn-secondary" id="llamaToggle" type="button" aria-label="Start local model">Start model</button>
           </div>
 
           <div class="run-items-wrap">
@@ -246,8 +245,37 @@
           </div>
           <div class="terminal" id="terminal" role="log" aria-live="off" aria-relevant="additions"></div>
           <button class="jump-latest" id="jumpLatestBtn" type="button" hidden>Jump to latest <span id="jumpLatestCount">0</span></button>
+          <div class="runner-status-bar" id="runnerStatusBar" hidden>
+            <div class="status-bar-content">
+              <div class="status-item">
+                <span class="status-label">Context</span>
+                <span class="status-value" id="statusContext">—</span>
+              </div>
+              <div class="status-item">
+                <span class="status-label">KV Cache</span>
+                <span class="status-value" id="statusKv">—</span>
+              </div>
+              <div class="status-item">
+                <span class="status-label">Engine</span>
+                <span class="status-value" id="statusEngine">—</span>
+              </div>
+              <div class="status-item">
+                <span class="status-label">Elapsed</span>
+                <span class="status-value" id="statusElapsed">00:00</span>
+              </div>
+              <div class="status-item">
+                <span class="status-label">Step</span>
+                <span class="status-value" id="statusStep">—</span>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
+    </section>
+
+    <!-- Command Review Panel -->
+    <section class="card" id="command-review-panel-section">
+      <div id="command-review-panel"></div>
     </section>
 
     <!-- History -->
@@ -274,13 +302,13 @@
           <span class="empty-icon" data-icon="history" aria-hidden="true"></span>
           <h3>No runs yet</h3>
           <p>Queue a handoff and press <strong>Run</strong>. Results land here.</p>
-          <button class="btn btn-secondary" data-goto="queue" type="button">Go to queue</button>
+          <button class="btn btn-secondary" data-goto="queue" type="button" aria-label="Go to queue to create a new run">Go to queue</button>
         </div>
         <div class="empty empty-filter" id="historyFilterEmpty" hidden>
           <span class="empty-icon" data-icon="search" aria-hidden="true"></span>
           <h3>No runs match</h3>
           <p id="historyFilterText">Try a different search or status.</p>
-          <button class="btn btn-secondary" id="clearHistoryFilterBtn" type="button">Clear filters</button>
+          <button class="btn btn-secondary" id="clearHistoryFilterBtn" type="button" aria-label="Clear history filters">Clear filters</button>
         </div>
         <div class="load-more-wrap">
           <button class="btn btn-secondary" id="historyMoreBtn" type="button" hidden>Load more runs</button>
@@ -317,8 +345,21 @@
               <h2>Local models</h2>
               <p class="muted" id="modelsLocalSummary">Scanning for GGUF files…</p>
             </div>
+            <div class="card-head-actions">
+              <label class="search">
+                <span data-icon="search" aria-hidden="true"></span>
+                <input id="localModelSearch" type="search" placeholder="Search local models" aria-label="Search local models" autocomplete="off">
+              </label>
+              <select id="localModelSort" class="select" aria-label="Sort local models">
+                <option value="name">Name (A-Z)</option>
+                <option value="size-asc">Size (smallest first)</option>
+                <option value="size-desc">Size (largest first)</option>
+              </select>
+            </div>
           </div>
-          <div class="hf-files" id="modelsLocalList"></div>
+          <div class="scroll-container" id="modelsLocalListContainer">
+            <div class="hf-files" id="modelsLocalList"></div>
+          </div>
           <div class="empty compact" id="modelsLocalEmpty" hidden>
             <span class="empty-icon" data-icon="folder" aria-hidden="true"></span>
             <h3>No GGUF models yet</h3>
@@ -332,7 +373,7 @@
               <h2>Browse models</h2>
               <p class="muted">Search a model source and download GGUF files.</p>
             </div>
-            <select id="modelSourceSelect" class="hf-select" aria-label="Model source" hidden></select>
+            <select id="modelSourceSelect" class="hf-select" aria-label="Model source"></select>
           </div>
 
           <div class="hf-browser" id="modelsBrowser">
@@ -342,8 +383,29 @@
                 <option value="downloads">Most downloaded</option>
                 <option value="likes">Most liked</option>
                 <option value="recent">Recently updated</option>
+                <option value="size">Size (smallest first)</option>
+                <option value="-size">Size (largest first)</option>
               </select>
               <button class="btn btn-small btn-secondary" id="modelSearchBtn" type="button">Search</button>
+            </div>
+            <div class="hf-filters">
+              <label class="filter-select">
+                <select id="quantizationFilter" class="hf-select" aria-label="Quantization filter">
+                  <option value="">All quantizations</option>
+                  <option value="Q4_K_M">Q4_K_M</option>
+                  <option value="Q5_K_M">Q5_K_M</option>
+                  <option value="Q6_K">Q6_K</option>
+                  <option value="Q8_0">Q8_0</option>
+                </select>
+              </label>
+              <label class="filter-select">
+                <select id="fitsGpuFilter" class="hf-select" aria-label="Fits GPU filter">
+                  <option value="">All sizes</option>
+                  <option value="true">Fits in GPU memory</option>
+                  <option value="false">Too large for GPU</option>
+                </select>
+              </label>
+              <span class="result-count" id="modelResultCount">0 models found</span>
             </div>
             <div class="hf-status" id="modelStatus"></div>
             <div id="modelContent"></div>
@@ -415,6 +477,19 @@
         </div>
       </section>
 
+      <section class="card perf-chart-card">
+        <div class="card-head">
+          <div>
+            <h2>VRAM Usage</h2>
+            <p class="muted">GPU memory usage over time</p>
+          </div>
+          <span class="perf-window" id="perfVramMeta">—</span>
+        </div>
+        <div class="perf-chart-container" id="perfVramChart">
+          <p class="muted">Waiting for samples…</p>
+        </div>
+      </section>
+
       <div class="perf-columns">
         <section class="card">
           <div class="card-head">
@@ -464,11 +539,12 @@
         <button type="button" data-settings-jump="settings-workspace">Workspace</button>
         <button type="button" data-settings-jump="settings-data">Data &amp; backups</button>
         <button type="button" data-settings-jump="settings-performance">Performance</button>
+        <button type="button" data-settings-jump="settings-plugins">Plugins</button>
         <button type="button" data-settings-jump="settings-system">System</button>
       </nav>
 
       <form id="settingsForm" class="settings-grid" autocomplete="off" novalidate>
-        <div class="settings-savebar" id="settingsSavebar">
+        <div class="settings-savebar hidden" id="settingsSavebar">
           <span class="save-state" id="saveState">All changes saved</span>
           <div class="settings-savebar-actions">
             <button class="btn btn-secondary" id="discardBtn" type="button">Discard</button>
@@ -494,6 +570,11 @@
                 </select>
               </label>
               <button class="btn btn-secondary btn-small field-button" id="modelProfileReload" type="button">Reload profiles</button>
+              <button class="btn btn-secondary btn-small field-button" id="modelProfileSave" type="button">Save current as profile</button>
+            </div>
+            <div class="field-row model-profile-actions">
+              <button class="btn btn-secondary btn-small field-button" id="modelProfileUpdate" type="button">Update</button>
+              <button class="btn btn-danger btn-small field-button" id="modelProfileDelete" type="button">Delete</button>
             </div>
             <p class="hint" id="modelProfileHint">Profiles fill the engine and model fields. They live in <code>data/model-profiles.json</code>, which git ignores.</p>
 
@@ -997,6 +1078,80 @@
           </div>
         </section>
 
+        <section class="card settings-card" id="settings-plugins">
+          <div class="card-head">
+            <div>
+              <h2>Plugins</h2>
+              <p class="muted">Enable, configure, and inspect extensions.</p>
+            </div>
+            <button class="icon-btn" id="pluginsCollapseBtn" type="button" aria-expanded="true" aria-controls="pluginsBody" aria-label="Collapse plugins settings"></button>
+          </div>
+
+          <div id="pluginsBody">
+            <div class="app-error" id="pluginErrors" hidden>
+              <span data-icon="alert" aria-hidden="true"></span>
+              <span id="pluginErrorsText"></span>
+            </div>
+
+            <section class="card plugins-card">
+              <div class="card-head">
+                <div>
+                  <h2>Providers</h2>
+                  <p class="muted">Choose how handoffs reach a model. Built-in providers are locked on.</p>
+                </div>
+              </div>
+              <div class="plugin-list" id="pluginProviders"></div>
+            </section>
+
+            <section class="card plugins-card">
+              <div class="card-head">
+                <div>
+                  <h2>Model sources</h2>
+                  <p class="muted">Where the Models tab browses and downloads GGUF files from.</p>
+                </div>
+              </div>
+              <div class="plugin-list" id="pluginModelSources"></div>
+            </section>
+
+            <section class="card plugins-card">
+              <div class="card-head">
+                <div>
+                  <h2>Importers</h2>
+                  <p class="muted">Turn documents into individual queue items. File writes and queue order stay core-owned.</p>
+                </div>
+              </div>
+              <div class="plugin-list" id="pluginImporters"></div>
+            </section>
+
+            <section class="card plugins-card">
+              <div class="card-head">
+                <div>
+                  <h2>Workflows</h2>
+                  <p class="muted">Hooks that run before or after each handoff. Queue order stays core-owned.</p>
+                </div>
+              </div>
+              <div class="plugin-list" id="pluginWorkflows"></div>
+            </section>
+
+            <section class="card plugins-card">
+              <div class="card-head">
+                <div>
+                  <h2>Services</h2>
+                  <p class="muted">Background workers that keep running beside the app, such as the watchdog. Their options only appear while enabled.</p>
+                </div>
+              </div>
+              <div class="plugin-list" id="pluginServices"></div>
+            </section>
+
+            <div class="card-foot">
+              <button class="btn btn-small btn-secondary" id="pluginsFolderBtn" data-icon="folder" type="button">Plugins folder</button>
+              <button class="btn btn-small btn-secondary" id="pluginsReloadBtn" data-icon="refresh" type="button">Reload plugins</button>
+            </div>
+
+            <p class="hint plugins-hint">Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest, then press Reload. Plugins are trusted local Python code.</p>
+          </div>
+        </section>
+
         <section class="card settings-card" id="settings-system">
           <div class="card-head">
             <div>
@@ -1034,78 +1189,6 @@
         </section>
       </form>
     </section>
-
-    <!-- Plugins -->
-    <section class="tab-panel" id="panel-plugins" data-panel="plugins" role="tabpanel" aria-labelledby="tabPlugins">
-      <div class="page-head">
-        <div>
-          <p class="eyebrow">Extensions</p>
-          <h1>Plugins</h1>
-          <p class="page-sub" id="pluginsSummary">Providers, importers, and workflows installed in this app.</p>
-        </div>
-        <div class="page-head-actions">
-          <button class="btn btn-small btn-secondary" id="pluginsFolderBtn" data-icon="folder" type="button">Plugins folder</button>
-          <button class="btn btn-small btn-secondary" id="pluginsReloadBtn" data-icon="refresh" type="button">Reload plugins</button>
-        </div>
-      </div>
-
-      <div class="app-error" id="pluginErrors" hidden>
-        <span data-icon="alert" aria-hidden="true"></span>
-        <span id="pluginErrorsText"></span>
-      </div>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Providers</h2>
-            <p class="muted">Choose how handoffs reach a model. Built-in providers are locked on.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginProviders"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Model sources</h2>
-            <p class="muted">Where the Models tab browses and downloads GGUF files from.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginModelSources"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Importers</h2>
-            <p class="muted">Turn documents into individual queue items. File writes and queue order stay core-owned.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginImporters"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Workflows</h2>
-            <p class="muted">Hooks that run before or after each handoff. Queue order stays core-owned.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginWorkflows"></div>
-      </section>
-
-      <section class="card plugins-card">
-        <div class="card-head">
-          <div>
-            <h2>Services</h2>
-            <p class="muted">Background workers that keep running beside the app, such as the watchdog. Their options only appear while enabled.</p>
-          </div>
-        </div>
-        <div class="plugin-list" id="pluginServices"></div>
-      </section>
-
-      <p class="hint plugins-hint">Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest, then press Reload. Plugins are trusted local Python code.</p>
-    </section>
   </main>
 
   <div class="toast-root" id="toastRoot" aria-live="polite" aria-atomic="false"></div>
@@ -1120,6 +1203,6 @@
   <div class="sr-only" id="srStatus" aria-live="polite"></div>
   <input type="file" id="fileInput" accept=".md,text/markdown" multiple hidden>
 
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script src="{{ cache_busted_url('js/app.js') }}"></script>
 </body>
 </html>

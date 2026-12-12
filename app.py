@@ -58,6 +58,13 @@ def _create_app() -> Flask:
     Compress(application)
     for module in BLUEPRINTS:
         application.register_blueprint(module.bp)
+    
+    # Add helper function to Jinja2 context so it's available in templates
+    from handoff_runner.web import helpers
+    @application.context_processor
+    def inject_helpers():
+        return dict(cache_busted_url=helpers.cache_busted_url)
+    
     return application
 
 

@@ -14,6 +14,7 @@ from handoff_runner.web.settings_schema import (
     ALLOWED_SETTINGS,
     BOOLEAN_SETTINGS,
     NUMERIC_SETTINGS,
+    SETTINGS_SCHEMA,
 )
 
 bp = Blueprint("settings", __name__)
@@ -29,6 +30,11 @@ def api_settings_get():
             "sandbox": {"available": sandbox.bwrap_available()},
         }
     )
+
+
+@bp.get("/api/settings/schema")
+def api_settings_schema():
+    return jsonify({"schema": SETTINGS_SCHEMA})
 
 
 def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Path | None:

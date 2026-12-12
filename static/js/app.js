@@ -1,6 +1,6 @@
 /* Handoff Runner — client */
 'use strict';
-
+/* -- restored shared helpers (from the pre-split A1 snapshot) ---------- */
 const ICONS = {
   play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>',
@@ -33,20 +33,6 @@ const ICONS = {
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
 };
-
-const TERM_MAX = 4000;
-const HISTORY_MAX = 500;
-const IMPORT_FORMAT_PROMPT = `Reformat the document below as a markdown task list for Handoff Runner.
-Use one top-level checkbox per task, with a short imperative title:
-
-- [ ] Short task title
-  Relevant detail, constraints, and verification steps.
-
-Keep code fences and links intact. Do not nest checkboxes under checkboxes;
-put shared context under a heading above the list. Return only the markdown.
-
---- DOCUMENT ---
-<paste the document here>`;
 
 const S = {
   files: [],
@@ -103,7 +89,6 @@ const S = {
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
-
 function esc(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, (character) => ({
     '&': '&amp;',
@@ -125,39 +110,10 @@ function applyIcons(root = document) {
   });
 }
 
-function prefGet(key, fallback) {
-  try {
-    const value = localStorage.getItem(key);
-    return value == null ? fallback : value;
-  } catch (error) {
-    return fallback;
-  }
-}
-
 function prefSet(key, value) {
   try { localStorage.setItem(key, value); } catch (error) { /* ignore */ }
 }
 
-function shellQuote(value) {
-  return "'" + String(value).replace(/'/g, "'\\''") + "'";
-}
-
-async function api(path, options = {}) {
-  const config = { ...options };
-  if (config.body && typeof config.body !== 'string') config.body = JSON.stringify(config.body);
-  config.headers = { 'Content-Type': 'application/json', ...(config.headers || {}) };
-  const response = await fetch(path, config);
-  let data = {};
-  try {
-    data = await response.json();
-  } catch (error) {
-    data = {};
-  }
-  if (!response.ok) throw new Error(data.error || ('Request failed (' + response.status + ')'));
-  return data;
-}
-
-/* -- formatting ---------------------------------------------------------- */
 function relativeTime(iso) {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -340,7 +296,7 @@ function cycleTheme() {
 
 /* -- tabs / navigation --------------------------------------------------- */
 function setTab(tab, push = true) {
-  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'];
+  const allowed = ['queue', 'runner', 'history', 'models', 'settings', 'performance'];
   if (!allowed.includes(tab)) tab = 'queue';
   if (tab === 'performance' && !(S.settings && S.settings.perf_enabled)) tab = 'queue';
   if (S.settingsDirty && S.tab === 'settings' && tab !== 'settings') {
@@ -387,9 +343,6 @@ function applyTab(tab, push = true) {
     renderLlamaInstaller();
     renderModelDownload(S.modelDownload);
   }
-  if (tab === 'plugins') {
-    loadPlugins();
-  }
   if (tab === 'models') {
     loadModelsTab();
   }
@@ -407,6 +360,172 @@ function applyTab(tab, push = true) {
   }
   updateDocumentTitle();
 }
+
+
+
+
+const TERM_MAX = 4000;
+const HISTORY_MAX = 500;
+const IMPORT_FORMAT_PROMPT = `Reformat the document below as a markdown task list for Handoff Runner.
+Use one top-level checkbox per task, with a short imperative title:
+
+- [ ] Short task title
+  Relevant detail, constraints, and verification steps.
+
+Keep code fences and links intact. Do not nest checkboxes under checkboxes;
+put shared context under a heading above the list. Return only the markdown.
+
+--- DOCUMENT ---
+<paste the document here>`;
+
+function prefGet(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value == null ? fallback : value;
+  } catch (error) {
+    return fallback;
+  }
+}
+
+// prefSet is now handled by the theme module directly using localStorage
+
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+async function api(path, options = {}) {
+  const config = { ...options };
+  if (config.body && typeof config.body !== 'string') config.body = JSON.stringify(config.body);
+  config.headers = { 'Content-Type': 'application/json', ...(config.headers || {}) };
+  const response = await fetch(path, config);
+  let data = {};
+  try {
+    data = await response.json();
+  } catch (error) {
+    data = {};
+  }
+  if (!response.ok) throw new Error(data.error || ('Request failed (' + response.status + ')'));
+  return data;
+}
+
+/* -- formatting ---------------------------------------------------------- */
+function relativeTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < 45) return 'just now';
+  if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + 'm ago';
+  if (seconds < 86400) return Math.round(seconds / 3600) + 'h ago';
+  if (seconds < 604800) return Math.round(seconds / 86400) + 'd ago';
+  const options = { month: 'short', day: 'numeric' };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+  return date.toLocaleDateString(undefined, options);
+}
+
+function formatBytes(bytes) {
+  const number = Number(bytes) || 0;
+  if (number < 1024) return number + ' B';
+  if (number < 1048576) return (number / 1024).toFixed(1) + ' KB';
+  if (number < 1073741824) return (number / 1048576).toFixed(1) + ' MB';
+  if (number < 1099511627776) return (number / 1073741824).toFixed(1) + ' GB';
+  return (number / 1099511627776).toFixed(1) + ' TB';
+}
+
+function formatDuration(ms) {
+  if (ms == null || Number.isNaN(ms)) return '—';
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return total + 's';
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return minutes + 'm ' + (total % 60) + 's';
+  return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
+}
+
+function clock(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+function runDate(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function durationOf(run) {
+  if (!run || !run.started_at) return null;
+  const start = new Date(run.started_at).getTime();
+  const end = run.finished_at ? new Date(run.finished_at).getTime() : Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, end - start);
+}
+
+function basename(path) {
+  if (!path) return '';
+  return String(path).split('/').pop();
+}
+
+function engineLabelFrom(value) {
+  if (!value) return '—';
+  if (value === 'preview') return 'Preview';
+  if (value === 'opencode') return 'OpenCode';
+  if (value === 'cli') return 'Custom CLI';
+  if (value === 'local') return 'llama.cpp';
+  if (value === 'api') return 'Local API';
+  const plugin = (S.plugins || []).find((entry) => entry.kind === 'provider' && entry.id === value);
+  if (plugin) return plugin.name;
+  return value;
+}
+
+function runEngineLabel(run) {
+  if (!run) return '—';
+  if (run.engine) return engineLabelFrom(run.engine);
+  const template = run.command_template || '';
+  if (template.startsWith('OpenCode')) return 'OpenCode';
+  if (template.startsWith('llama.cpp')) return 'llama.cpp';
+  if (template.startsWith('Local API')) return 'Local API';
+  return 'Custom CLI';
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function statusLabel(status) {
+  if (status === 'success') return 'Succeeded';
+  if (status === 'failed') return 'Failed';
+  if (status === 'cancelled') return 'Cancelled';
+  if (status === 'skipped') return 'Skipped';
+  return status;
+}
+
+// Toast function is now in ui/toast.js
+
+function setPending(button, pending, label) {
+  if (!button) return;
+  if (pending) {
+    if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+    button.disabled = true;
+    if (label) button.textContent = label;
+  } else {
+    button.disabled = false;
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    }
+  }
+}
+
+// Theme functions are now in ui/theme.js
+
+/* -- tabs / navigation --------------------------------------------------- */
+// Tab functions are now in tabs.js
 
 function bindTabKeyboard() {
   const tablist = $('.segmented');
@@ -663,23 +782,32 @@ function renderQueue(preserveFocus = true) {
     row.setAttribute('aria-label', file.filename + (file.enabled ? '' : ' (paused)'));
     const disableAttr = running ? ' disabled' : '';
     const runTitle = running ? 'A run is already in progress' : 'Run this handoff';
+    // One compact status chip: Steps -> Model -> Paused -> Changed -> last run.
+    let statusChip = '';
+    if (file.mode === 'steps') {
+      statusChip = '<span class="badge is-steps" title="Steps mode">Steps</span>';
+    } else if (file.model) {
+      statusChip = '<span class="badge is-model" title="Model override: ' + esc(shortModel(file.model)) + '">' + esc(shortModel(file.model)) + '</span>';
+    } else if (!file.enabled) {
+      statusChip = '<span class="badge" title="Paused">Paused</span>';
+    } else if (file.changed_since_run) {
+      statusChip = '<span class="badge is-stale" title="Changed since last run">Changed</span>';
+    } else {
+      statusChip = lastRunBadge(file);
+    }
     row.innerHTML =
       '<button class="grip" type="button" tabindex="-1" aria-label="Drag to reorder">' + icon('grip') + '</button>' +
       '<span class="queue-index">' + String(index + 1).padStart(2, '0') + '</span>' +
       '<div class="queue-main">' +
         '<div class="queue-title-row">' +
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
-          (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
-          (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
-          (file.enabled ? '' : '<span class="badge">Paused</span>') +
-          (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
-          lastRunBadge(file) +
+          statusChip +
         '</div>' +
         '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
       '</div>' +
       '<div class="queue-actions">' +
         '<button class="icon-btn xs" type="button" data-act="steps-preview" title="Sub-steps" aria-label="Preview sub-steps for ' + esc(file.filename) + '">' + icon(S.stepsPreview[file.filename] ? 'chevronDown' : 'chevronRight') + '</button>' +
-        '<button class="icon-btn xs" type="button" data-act="run" title="' + runTitle + '"' + disableAttr + ' aria-label="Run ' + esc(file.filename) + '">' + icon('play') + '</button>' +
+        '<button class="icon-btn xs" type="button" data-act="edit" title="Edit" aria-label="Edit ' + esc(file.filename) + '">' + icon('edit') + '</button>' +
         '<label class="switch" title="Include in queue"><input type="checkbox" data-act="toggle"' + (file.enabled ? ' checked' : '') + ' aria-label="Include ' + esc(file.filename) + '"><span></span></label>' +
         '<button class="icon-btn xs" type="button" data-act="menu" title="More actions" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ' + esc(file.filename) + '">' + icon('more') + '</button>' +
         '<div class="row-menu" hidden>' +
@@ -712,12 +840,9 @@ function renderQueue(preserveFocus = true) {
             '<span class="queue-step-title">' + esc(task.title) + '</span>' +
             '<span class="queue-step-lines">' + esc(task.start_line) + '–' + esc(task.end_line) + '</span>' +
             (task.completed ? '<span class="badge">Done</span>' : '') +
-            (configured
-              ? '<input class="queue-step-model" data-step-model="" data-step-file="' + esc(file.filename) +
-                '" data-step-key="' + esc(task.key) + '" value="' + esc(stepValue) +
-                '" placeholder="Default · ' + esc(inherited) + '" list="stepModelOptions" aria-label="Model for ' +
-                esc(task.title) + '">' + modelIgnoredBadge(stepEngine)
-              : '') +
+            // Read-only: step models are edited from the Edit window.
+            (configured ? '<span class="queue-step-model-read-only" data-step-model="" data-step-file="' + esc(file.filename) +
+              '" data-step-key="' + esc(task.key) + '">' + esc(stepValue) + '</span>' : '') +
           '</div>';
         }).join('');
       }
@@ -1087,7 +1212,7 @@ function openDirtyRunDialog(filenames) {
   });
 }
 
-function openDirtySettingsDialog(nextTab) {
+function openDirtySettingsDialog(nextTab, after) {
   openModal({
     title: 'Unsaved settings',
     subtitle: 'You have changes that have not been saved.',
@@ -1103,6 +1228,7 @@ function openDirtySettingsDialog(nextTab) {
         setDirty(false);
         closeModal(true);
         applyTab(nextTab);
+        if (typeof after === 'function') after();
       });
       $('#saveAndLeaveBtn', root).addEventListener('click', async (event) => {
         const button = event.currentTarget;
@@ -1112,6 +1238,7 @@ function openDirtySettingsDialog(nextTab) {
         if (ok) {
           closeModal(true);
           applyTab(nextTab);
+          if (typeof after === 'function') after();
         }
       });
     },
@@ -1316,6 +1443,7 @@ function renderRunner() {
   renderApproval();
   renderLlama();
   renderRunContext();
+  renderRunnerStatusBar();
   renderHero();
   updateElapsed();
   updateDocumentTitle();
@@ -1356,6 +1484,115 @@ function renderRunContext() {
     const value = Math.max(0, Math.min(100, Number(kv)));
     $('#runKv').textContent = Math.round(value) + '%';
     kvStat.title = 'llama.cpp KV cache ' + value.toFixed(1) + '% full';
+  }
+  
+  // Render the new runner status bar
+  renderRunnerStatusBar();
+}
+
+function renderCommandReviewPanel(data) {
+  // Check if command review plugin is enabled and healthy
+  const isPluginHealthy = (S.plugins || []).some(plugin => 
+    plugin.id === 'command-review' && plugin.enabled === true && plugin.healthy === true
+  );
+  
+  // Show/hide panel based on plugin status
+  const panelSection = $('#command-review-panel-section');
+  if (panelSection) {
+    panelSection.style.display = isPluginHealthy ? 'block' : 'none';
+  }
+  
+  if (!isPluginHealthy) return;
+  
+  // Update stats
+  if (data.stats) {
+    $('#reviewed-count').textContent = data.stats.reviewed || 0;
+    $('#auto-allowed-count').textContent = data.stats.auto_allowed || 0;
+    $('#auto-denied-count').textContent = data.stats.auto_denied || 0;
+    $('#escalated-count').textContent = data.stats.escalated || 0;
+  }
+  
+  // Update judge model
+  if (data.judge_model) {
+    $('#judge-model').textContent = data.judge_model;
+  }
+  
+  // Update last verdict
+  if (data.last_verdict) {
+    const verdict = data.last_verdict;
+    $('#last-decision').textContent = verdict.decision || '-';
+    $('#last-risk').textContent = verdict.risk || '-';
+    $('#last-reason').textContent = verdict.reason || '-';
+    $('#last-source').textContent = verdict.source || '-';
+  }
+  
+  // Update last triage
+  if (data.last_triage) {
+    $('#last-triage').textContent = data.last_triage;
+  }
+}
+
+function renderRunnerStatusBar() {
+  const statusBar = $('#runnerStatusBar');
+  if (!statusBar) return;
+  
+  // Show the status bar when there's context data or run is active
+  const context = S.runner.context || {};
+  const hasContext = context.context_tokens != null || context.kv_cache_pct != null;
+  const isActive = S.runner.state === 'running' || S.runner.state === 'idle';
+  
+  if (isActive && (hasContext || S.runner.engine || S.runner.elapsed || S.runner.current)) {
+    statusBar.hidden = false;
+    statusBar.classList.add('is-active');
+    
+    // Update context info
+    const contextUsed = context.context_tokens;
+    const contextWindow = context.context_window;
+    let contextLabel = '—';
+    if (contextUsed != null) {
+      const tokens = Math.max(0, Math.round(Number(contextUsed)));
+      if (contextWindow != null && Number(contextWindow) > 0) {
+        const size = Math.round(Number(contextWindow));
+        const percent = Math.min(100, Math.round((tokens / size) * 100));
+        contextLabel = formatTokenCount(tokens) + ' / ' + formatTokenCount(size);
+      } else {
+        contextLabel = formatTokenCount(tokens) + ' tok';
+      }
+    }
+    $('#statusContext').textContent = contextLabel;
+    
+    // Update KV cache info
+    const kv = context.kv_cache_pct;
+    if (kv != null && Number.isFinite(Number(kv))) {
+      const value = Math.max(0, Math.min(100, Number(kv)));
+      $('#statusKv').textContent = Math.round(value) + '%';
+    } else {
+      $('#statusKv').textContent = '—';
+    }
+    
+    // Update engine info
+    if (S.runner.engine) {
+      $('#statusEngine').textContent = S.runner.engine;
+    } else {
+      $('#statusEngine').textContent = '—';
+    }
+    
+    // Update elapsed time
+    if (S.runner.elapsed != null) {
+      $('#statusElapsed').textContent = formatDuration(S.runner.elapsed);
+    } else {
+      $('#statusElapsed').textContent = '00:00';
+    }
+    
+    // Update current step
+    if (S.runner.current) {
+      $('#statusStep').textContent = S.runner.current;
+    } else {
+      $('#statusStep').textContent = '—';
+    }
+  } else {
+    statusBar.hidden = true;
+    statusBar.classList.remove('is-active');
   }
 }
 
@@ -1809,6 +2046,7 @@ function flushPendingLogs() {
   S.logFrame = null;
   if (!S.pendingLogs.length) return;
   const terminal = $('#terminal');
+  const autoScrollCheckbox = $('#autoScroll');
   const empty = terminal.querySelector('.terminal-empty');
   if (empty) empty.remove();
   const entries = S.pendingLogs.splice(0, S.pendingLogs.length);
@@ -1819,7 +2057,8 @@ function flushPendingLogs() {
   });
   terminal.append(fragment);
   S.termLines += entries.length;
-  while (terminal.querySelectorAll('.log-line:not(.log-partial)').length > TERM_MAX) {
+  // Optimize: use tracked count instead of querySelectorAll
+  while (S.termLines > TERM_MAX) {
     const firstLine = terminal.querySelector('.log-line:not(.log-partial)');
     if (!firstLine) break;
     firstLine.remove();
@@ -1827,7 +2066,7 @@ function flushPendingLogs() {
   }
   if (S.termEntries.length > TERM_MAX) S.termEntries = S.termEntries.slice(-TERM_MAX);
 
-  if ($('#autoScroll').checked && S.autoScrollPinned) {
+  if (autoScrollCheckbox.checked && S.autoScrollPinned) {
     terminal.scrollTop = terminal.scrollHeight;
   } else {
     S.unseenLines += entries.length;
@@ -1916,6 +2155,7 @@ const PERF_TRENDS = [
   { key: 'disk_read', label: 'Disk read', format: (value) => perfRate(value) },
   { key: 'disk_write', label: 'Disk write', format: (value) => perfRate(value) },
   { key: 'kv_cache', label: 'KV cache', format: (value) => perfPct(value) },
+  { key: 'gpu_mem_used', label: 'VRAM Used', format: (value) => formatBytes(value) },
 ];
 
 function perfPct(value) {
@@ -1994,6 +2234,51 @@ function perfSpark(values) {
   );
 }
 
+function perfChart(values, options = {}) {
+  const points = (values || [])
+    .map((value, index) => [index, value])
+    .filter(([, value]) => value != null && Number.isFinite(Number(value)));
+  if (points.length < 2) return '<span class="perf-spark-empty">not enough samples</span>';
+  
+  let min = Math.min(...points.map((point) => point[1]));
+  let max = Math.max(...points.map((point) => point[1]));
+  
+  // Adjust min/max for better visualization
+  if (max - min < 1e-9) {
+    max = min + 1;
+    min = Math.max(0, min - 1);
+  }
+  
+  // Add padding to the min/max for better visualization
+  const range = max - min;
+  min -= range * 0.1;
+  max += range * 0.1;
+  
+  const last = Math.max(1, (values || []).length - 1);
+  const coords = points
+    .map(([index, value]) => {
+      const x = (index / last) * 100;
+      const y = 30 - ((value - min) / (max - min)) * 28;
+      return x.toFixed(2) + ',' + y.toFixed(2);
+    })
+    .join(' ');
+  
+  // Create SVG with labels and reference line
+  const svg = 
+    '<svg class="perf-chart-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">' +
+    '<polyline points="' + coords + '" vector-effect="non-scaling-stroke" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"></polyline>' +
+    '</svg>';
+  
+  // Add min/max labels and reference line if requested
+  if (options.showLabels) {
+    const minLabel = '<span class="perf-chart-label perf-chart-min">' + options.format(min) + '</span>';
+    const maxLabel = '<span class="perf-chart-label perf-chart-max">' + options.format(max) + '</span>';
+    return '<div class="perf-chart-container">' + minLabel + svg + maxLabel + '</div>';
+  }
+  
+  return svg;
+}
+
 function renderPerfSparks(summary) {
   const container = $('#perfSparks');
   if (!container) return;
@@ -2011,6 +2296,27 @@ function renderPerfSparks(summary) {
     );
   });
   container.innerHTML = rows.join('') || '<p class="muted">Waiting for samples…</p>';
+}
+
+function renderPerfVramChart(summary) {
+  const container = $('#perfVramChart');
+  if (!container) return;
+  
+  const series = (summary && summary.series) || {};
+  const values = series.gpu_mem_used || [];
+  
+  if (values.length === 0) {
+    container.innerHTML = '<p class="muted">Waiting for samples…</p>';
+    return;
+  }
+  
+  // Format the chart with min/max labels
+  const chartHtml = perfChart(values, {
+    showLabels: true,
+    format: (value) => formatBytes(value)
+  });
+  
+  container.innerHTML = chartHtml;
 }
 
 function renderPerfStats(summary) {
@@ -2179,6 +2485,7 @@ function renderPerformance(summary) {
   if (!summary) return;
   renderPerfStats(summary);
   renderPerfSparks(summary);
+  renderPerfVramChart(summary);
   renderPerfMeta(summary);
   renderPerfModels(summary);
   renderPerfRuns(summary);
@@ -2418,7 +2725,17 @@ function connectEvents() {
   source.addEventListener('review', (event) => {
     let data;
     try { data = JSON.parse(event.data); } catch (error) { return; }
-    if (!data || data.kind !== 'approval' || !data.approval_id) return;
+    if (!data || !data.approval_id) return;
+    
+    // Handle command review events beyond just 'approval' kind
+    if (data.kind === 'command-review') {
+      renderCommandReviewPanel(data);
+      return;
+    }
+    
+    // Keep original approval handling for backward compatibility
+    if (data.kind !== 'approval') return;
+    
     const pending = S.runner.pending_approval;
     // Only the currently pending approval may show a verdict. A verdict for
     // an already-resolved or superseded approval must never leak into the
@@ -2454,6 +2771,11 @@ function connectEvents() {
     if (!plugin) return;
     plugin.status = data.status;
     if ($('#pluginServices')) renderPlugins();
+    
+    // Check if this is the command review plugin and update panel visibility
+    if (data.id === 'command-review') {
+      setTimeout(checkPluginStatus, 100); // Delay to ensure state is updated
+    }
   });
 
   source.addEventListener('llama', (event) => {
@@ -2534,18 +2856,41 @@ function applyRunFinished(run) {
   else toast('Run #' + run.id + ' failed. Open history for details.', 'error', {
     action: { label: 'Open history', onClick: () => setTab('history') },
   });
+  // Hide the status bar when run is finished
+  const statusBar = $('#runnerStatusBar');
+  if (statusBar) {
+    statusBar.hidden = true;
+    statusBar.classList.remove('is-active');
+  }
 }
 
 /* -- history ------------------------------------------------------------- */
+const HISTORY_PAGE_SIZE = 50;
+const HISTORY_MAX_ROWS = 500;
+
 async function loadHistory(force = false) {
   try {
-    const data = await api('/api/history?limit=' + S.historyLimit);
+    // Load the initial page of history
+    const data = await api('/api/history?limit=' + HISTORY_PAGE_SIZE);
     S.history = data.runs || [];
     S.historyLoaded = true;
     renderHistory();
   } catch (error) {
     if (force) toast(error.message, 'error');
   }
+}
+
+function loadMoreHistory() {
+  // Load more history in chunks
+  if (S.history.length >= HISTORY_MAX_ROWS || S.historyLimit >= HISTORY_MAX_ROWS) return;
+  
+  S.historyLimit = Math.min(HISTORY_MAX_ROWS, S.historyLimit + HISTORY_PAGE_SIZE);
+  api('/api/history?limit=' + S.historyLimit).then(data => {
+    S.history = data.runs || [];
+    renderHistory();
+  }).catch(error => {
+    toast(error.message, 'error');
+  });
 }
 
 function historySubtitle(run) {
@@ -2598,6 +2943,8 @@ function renderHistory() {
   const empty = $('#historyEmpty');
   const filterEmpty = $('#historyFilterEmpty');
   if (!list) return;
+  
+  // Keep filters sticky - use the same filter and status as before
   const filter = S.historyFilter.trim().toLowerCase();
   const runs = S.history.filter((run) => {
     if (S.historyStatus !== 'all' && run.status !== S.historyStatus) return false;
@@ -2632,10 +2979,18 @@ function renderHistory() {
     clear.disabled = running || !S.history.length;
     clear.title = running ? 'Stop the current run before clearing history' : 'Delete every recorded run';
   }
+  
+  // Implement bounded scroll region with Load more as fallback
   const more = $('#historyMoreBtn');
-  if (more) more.hidden = S.history.length < S.historyLimit || S.historyLimit >= HISTORY_MAX;
+  if (more) {
+    // Show load more button when we haven't reached maximum rows or limit
+    more.hidden = S.history.length < HISTORY_PAGE_SIZE || S.history.length >= HISTORY_MAX_ROWS;
+  }
 
-  runs.forEach((run) => {
+  // Only render up to the maximum rows to keep the scroll region bounded
+  const visibleRuns = runs.slice(0, HISTORY_MAX_ROWS);
+  
+  visibleRuns.forEach((run) => {
     const row = document.createElement('div');
     row.className = 'history-row';
     row.dataset.runId = run.id;
@@ -2669,6 +3024,35 @@ function renderHistory() {
       '</div>';
     list.append(row);
   });
+  
+  // Add scroll event listener to implement chunked append
+  if (list) {
+    const handleScroll = () => {
+      // Only load more when we're near the bottom and haven't reached maximum
+      if (S.history.length < S.historyLimit && 
+          list.scrollHeight - list.scrollTop - list.clientHeight < 100 && 
+          !more.hidden) {
+        loadMoreHistory();
+      }
+    };
+    
+    // Remove any existing scroll listeners to prevent duplicates
+    list.removeEventListener('scroll', handleScroll);
+    list.addEventListener('scroll', handleScroll);
+  }
+  
+  // Add click handler for Load more button
+  if (more) {
+    more.addEventListener('click', () => {
+      loadMoreHistory();
+    });
+  }
+  
+  // Ensure we don't exceed maximum rows in the UI
+  if (S.history.length > HISTORY_MAX_ROWS) {
+    S.history = S.history.slice(0, HISTORY_MAX_ROWS);
+    renderHistory();
+  }
 }
 
 function formatLogs(logs) {
@@ -2881,19 +3265,23 @@ function populateSettings(force = false) {
     renderSettingsSafety();
     return;
   }
+  
   const form = $('#settingsForm');
   if (!form) return;
+  
   Object.entries(S.settings).forEach(([key, value]) => {
     const element = form.elements[key];
     if (!element) return;
     if (element.type === 'checkbox') element.checked = Boolean(value);
     else element.value = value == null ? '' : value;
   });
+  
   const apiKey = form.elements.api_key;
   if (apiKey) {
     apiKey.value = '';
     apiKey.placeholder = S.settings.api_key_set ? 'Saved key — leave blank to keep' : 'Optional bearer token';
   }
+  
   setEngineUI(S.settings.engine || 'opencode');
   renderCliPresets();
   renderOpenCodeMeta();
@@ -2909,6 +3297,14 @@ function populateSettings(force = false) {
   S.settingsPopulated = true;
   captureSettingsSnapshot();
   setDirty(false);
+  // Initialize scrollspy after settings are populated
+  initSettingsScrollspy();
+  
+  // Initialize retention policy visibility
+  initRetentionPolicyVisibility();
+  
+  // Initialize retention policy visibility
+  initRetentionPolicyVisibility();
 }
 
 async function loadModelProfiles() {
@@ -3022,6 +3418,17 @@ function applyBackupsCollapsed(collapsed) {
   if (button) button.setAttribute('aria-expanded', String(!collapsed));
 }
 
+function applyPluginsCollapsed(collapsed) {
+  const body = $('#pluginsBody');
+  const button = $('#pluginsCollapseBtn');
+  if (body) body.hidden = collapsed;
+  if (button) {
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.innerHTML = icon(collapsed ? 'chevronDown' : 'chevronUp');
+    button.title = collapsed ? 'Expand plugins settings' : 'Collapse plugins settings';
+  }
+}
+
 function updateEnginePanels() {
   const engine = $('#engineInput') ? $('#engineInput').value : 'opencode';
   const resolved = displayEngine(engine);
@@ -3089,7 +3496,10 @@ function setDirty(dirty) {
     label.classList.toggle('is-dirty', dirty);
   });
   const savebar = $('#settingsSavebar');
-  if (savebar) savebar.classList.toggle('is-dirty', dirty);
+  if (savebar) {
+    savebar.classList.toggle('is-dirty', dirty);
+    savebar.classList.toggle('hidden', !dirty);
+  }
   const discard = $('#discardBtn');
   if (discard) discard.disabled = !dirty;
 }
@@ -3124,6 +3534,94 @@ function refreshDirty() {
     }
   }
   setDirty(dirty);
+}
+
+// Initialize scrollspy and save bar behavior
+function initSettingsScrollspy() {
+  const settingsForm = $('#settingsForm');
+  if (!settingsForm) return;
+
+  const savebar = $('#settingsSavebar');
+  if (!savebar) return;
+
+  // Get the sticky header height (topbar)
+  const topbar = document.querySelector('.topbar');
+  const topbarHeight = topbar ? topbar.offsetHeight : 0;
+  
+  // Get the save bar height
+  const savebarHeight = savebar.offsetHeight;
+  
+  // Keep track of which section is active
+  let activeSection = null;
+  
+  // Set up IntersectionObserver for scrollspy
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        // Find the corresponding jump button
+        const sectionId = entry.target.id;
+        const jumpButton = document.querySelector(`[data-settings-jump="${sectionId}"]`);
+        
+        if (jumpButton && activeSection !== sectionId) {
+          // Remove active class from all buttons
+          $$('[data-settings-jump]').forEach(btn => {
+            btn.classList.remove('is-active');
+          });
+          
+          // Add active class to current button
+          jumpButton.classList.add('is-active');
+          activeSection = sectionId;
+        }
+      }
+    });
+  }, {
+    root: null,
+    rootMargin: `-${topbarHeight + savebarHeight}px 0px -${savebarHeight}px 0px`,
+    threshold: 0.3
+  });
+
+  // Observe all setting sections
+  $$('[id^="settings-"]').forEach(section => {
+    observer.observe(section);
+  });
+
+}
+
+// Handle retention policy visibility
+function initRetentionPolicyVisibility() {
+  const retentionModeSelect = $('#backupRetentionMode');
+  if (!retentionModeSelect) return;
+
+  // Get the field containers
+  const maxBackupsField = $('#maxBackups').closest('.field-grid.two > .field');
+  const backupRetentionDaysField = $('#backupRetentionDays').closest('.field-grid.two > .field');
+
+  // Hide all fields initially to make sure they're hidden if needed
+  if (maxBackupsField) maxBackupsField.style.display = 'none';
+  if (backupRetentionDaysField) backupRetentionDaysField.style.display = 'none';
+
+  // Function to update visibility based on selected policy
+  function updateRetentionPolicyVisibility() {
+    const selectedValue = retentionModeSelect.value;
+    
+    if (maxBackupsField) maxBackupsField.style.display = selectedValue === 'keep_last' ? 'block' : 'none';
+    if (backupRetentionDaysField) backupRetentionDaysField.style.display = selectedValue === 'keep_days' ? 'block' : 'none';
+  }
+
+  // Initial update
+  updateRetentionPolicyVisibility();
+
+  // Listen for changes to the retention mode
+  retentionModeSelect.addEventListener('change', updateRetentionPolicyVisibility);
+}
+
+// Hide save bar after save or discard with animation
+function hideSaveBar() {
+  const savebar = $('#settingsSavebar');
+  if (savebar) {
+    savebar.classList.remove('is-dirty');
+    savebar.classList.add('hidden');
+  }
 }
 
 
@@ -3441,6 +3939,8 @@ async function saveSettings(options = {}) {
     renderLlama();
     renderHistory();
     setDirty(false);
+    // Hide the save bar after successful save
+    hideSaveBar();
     if (!options.silent) toast('Settings saved.', 'success');
     loadOpenCodeModels(false);
     loadSystem();
@@ -3456,6 +3956,8 @@ async function saveSettings(options = {}) {
 function discardSettings() {
   populateSettings(true);
   setDirty(false);
+  // Hide the save bar after discard
+  hideSaveBar();
   toast('Changes discarded.', 'info');
 }
 
@@ -3898,7 +4400,15 @@ function renderModelBrowser() {
   }
   container.innerHTML = S.models.models.map((model) => {
     const gated = model.gated ? '<span class="hf-badge is-warn">Gated</span>' : '';
-    return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '">' +
+    // Extract quantization info from the model name
+    const modelName = String(model.id || model.name || '');
+    const quantMatch = modelName.match(/(Q\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d)/i);
+    const quantization = quantMatch ? quantMatch[0].toUpperCase() : '';
+    
+    // Determine if model fits GPU based on size (simplified heuristic)
+    const fitsGpu = Boolean(model.size && model.size < 8 * 1024 * 1024 * 1024); // Less than 8GB
+    
+    return '<button class="hf-model-row" type="button" data-model-repo="' + esc(model.id) + '" data-model-quant="' + esc(quantization) + '" data-model-fits-gpu="' + (fitsGpu ? 'true' : 'false') + '">' +
       '<div class="hf-model-main">' +
         '<strong>' + esc(model.id) + '</strong>' +
         '<span class="hint">' + esc(model.pipeline_tag || 'GGUF') + ' · ' + Number(model.downloads || 0).toLocaleString() + ' downloads · ' + Number(model.likes || 0).toLocaleString() + ' likes</span>' +
@@ -3908,6 +4418,9 @@ function renderModelBrowser() {
     '</button>';
   }).join('') + '<div class="hf-pagination"><button class="btn btn-secondary btn-small" id="modelMoreBtn" type="button"' + (!S.models.hasMore ? ' disabled' : '') + '>Load more</button></div>';
   document.getElementById('modelMoreBtn').addEventListener('click', () => modelSearch(false));
+  
+  // Apply browser filters after rendering
+  applyBrowserModelFilters();
 }
 
 async function modelSearch(reset = true) {
@@ -3933,6 +4446,18 @@ async function modelSearch(reset = true) {
       skip: String(S.models.skip),
       limit: '30',
     });
+    
+    // Add filter parameters
+    const quantizationFilter = $('#quantizationFilter');
+    const fitsGpuFilter = $('#fitsGpuFilter');
+    
+    if (quantizationFilter && quantizationFilter.value) {
+      params.set('quantization', quantizationFilter.value);
+    }
+    if (fitsGpuFilter && fitsGpuFilter.value) {
+      params.set('fits_gpu', fitsGpuFilter.value);
+    }
+    
     const data = await api('/api/model-sources/' + encodeURIComponent(source.id) + '/search?' + params.toString());
     const received = data.models || [];
     S.models.models = reset ? received : S.models.models.concat(received);
@@ -4078,8 +4603,116 @@ async function loadLocalModels() {
       }).join('');
     }
     if (empty) empty.hidden = S.ggufModels.length > 0;
+    
+    // Apply local model filtering
+    applyLocalModelFilters();
   } catch (error) {
     toast(error.message, 'error');
+  }
+}
+
+function applyLocalModelFilters() {
+  const searchInput = $('#localModelSearch');
+  const sortSelect = $('#localModelSort');
+  if (!searchInput || !sortSelect) return;
+  
+  const searchTerm = searchInput.value.toLowerCase().trim();
+  const sortValue = sortSelect.value;
+  const listContainer = $('#modelsLocalList');
+  if (!listContainer) return;
+  
+  // Get all model data to sort properly
+  const rows = Array.from(listContainer.querySelectorAll('.hf-file-row'));
+  let visibleCount = 0;
+  
+  // Filter rows first
+  const filteredRows = rows.filter(row => {
+    const name = row.querySelector('strong').textContent.toLowerCase();
+    const isVisible = searchTerm === '' || name.includes(searchTerm);
+    return isVisible;
+  });
+  
+  // Sort based on selection
+  if (sortValue === 'size-asc') {
+    filteredRows.sort((a, b) => {
+      // Find the model sizes by matching names from S.ggufModels
+      const nameA = a.querySelector('strong').textContent;
+      const nameB = b.querySelector('strong').textContent;
+      
+      const modelA = S.ggufModels.find(model => model.name === nameA);
+      const modelB = S.ggufModels.find(model => model.name === nameB);
+      
+      const sizeA = modelA ? modelA.size || 0 : 0;
+      const sizeB = modelB ? modelB.size || 0 : 0;
+      
+      return sizeA - sizeB;
+    });
+  } else if (sortValue === 'size-desc') {
+    filteredRows.sort((a, b) => {
+      // Find the model sizes by matching names from S.ggufModels
+      const nameA = a.querySelector('strong').textContent;
+      const nameB = b.querySelector('strong').textContent;
+      
+      const modelA = S.ggufModels.find(model => model.name === nameA);
+      const modelB = S.ggufModels.find(model => model.name === nameB);
+      
+      const sizeA = modelA ? modelA.size || 0 : 0;
+      const sizeB = modelB ? modelB.size || 0 : 0;
+      
+      return sizeB - sizeA;
+    });
+  } else { // name sort
+    filteredRows.sort((a, b) => {
+      const nameA = a.querySelector('strong').textContent.toLowerCase();
+      const nameB = b.querySelector('strong').textContent.toLowerCase();
+      return nameA.localeCompare(nameB);
+    });
+  }
+  
+  // Re-append sorted rows to container
+  filteredRows.forEach(row => listContainer.appendChild(row));
+  
+  visibleCount = filteredRows.length;
+  
+  // Update empty state
+  const empty = $('#modelsLocalEmpty');
+  if (empty) {
+    empty.hidden = visibleCount > 0;
+  }
+}
+
+function applyBrowserModelFilters() {
+  const searchInput = $('#modelSearch');
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (!searchInput || !quantizationFilter || !fitsGpuFilter) return;
+  
+  const searchTerm = searchInput.value.toLowerCase().trim();
+  const quantizationValue = quantizationFilter.value;
+  const fitsGpuValue = fitsGpuFilter.value;
+  
+  const contentContainer = $('#modelContent');
+  if (!contentContainer) return;
+  
+  const rows = contentContainer.querySelectorAll('.hf-model-row');
+  let visibleCount = 0;
+  
+  rows.forEach(row => {
+    const modelId = row.dataset.modelRepo || '';
+    const isVisible = 
+      (searchTerm === '' || modelId.toLowerCase().includes(searchTerm)) &&
+      (quantizationValue === '' || row.dataset.modelQuant === quantizationValue) &&
+      (fitsGpuValue === '' || row.dataset.modelFitsGpu === fitsGpuValue);
+    
+    row.hidden = !isVisible;
+    if (isVisible) visibleCount++;
+  });
+  
+  // Update result count
+  const resultCount = $('#modelResultCount');
+  if (resultCount) {
+    resultCount.textContent = visibleCount + ' model' + (visibleCount !== 1 ? 's' : '') + ' found';
   }
 }
 
@@ -4093,6 +4726,31 @@ function loadModelsTab() {
   });
   loadLocalModels();
   renderModelDownload(S.modelDownload);
+  
+  // Set up event listeners for filters
+  const localSearch = $('#localModelSearch');
+  const localSort = $('#localModelSort');
+  
+  if (localSearch) {
+    localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  if (localSort) {
+    localSort.addEventListener('change', applyLocalModelFilters);
+  }
+  
+  const browserSearch = $('#modelSearch');
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (browserSearch) {
+    browserSearch.addEventListener('input', applyBrowserModelFilters);
+  }
+  if (quantizationFilter) {
+    quantizationFilter.addEventListener('change', applyBrowserModelFilters);
+  }
+  if (fitsGpuFilter) {
+    fitsGpuFilter.addEventListener('change', applyBrowserModelFilters);
+  }
 }
 
 function bindModelsTab() {
@@ -4143,7 +4801,28 @@ function bindModelsTab() {
     toast('Models refreshed.', 'info');
   });
   const openPlugins = $('#modelsOpenPlugins');
-  if (openPlugins) openPlugins.addEventListener('click', () => setTab('plugins'));
+  if (openPlugins) openPlugins.addEventListener('click', () => setTab('settings'));
+  
+  // Add event listeners for new filters
+  const localSearch = $('#localModelSearch');
+  const localSort = $('#localModelSort');
+  
+  if (localSearch) {
+    localSearch.addEventListener('input', applyLocalModelFilters);
+  }
+  if (localSort) {
+    localSort.addEventListener('change', applyLocalModelFilters);
+  }
+  
+  const quantizationFilter = $('#quantizationFilter');
+  const fitsGpuFilter = $('#fitsGpuFilter');
+  
+  if (quantizationFilter) {
+    quantizationFilter.addEventListener('change', applyBrowserModelFilters);
+  }
+  if (fitsGpuFilter) {
+    fitsGpuFilter.addEventListener('change', applyBrowserModelFilters);
+  }
 }
 
 /* -- plugin registry UI -------------------------------------------------- */
@@ -4194,8 +4873,8 @@ function renderProviderCards() {
       panel.hidden = true;
       panel.innerHTML =
         '<div class="note">' + esc(descriptor.description || 'External provider plugin.') + '</div>' +
-        '<p class="hint">Configure this provider in the Plugins view.</p>' +
-        '<div class="inline-actions"><button class="btn btn-secondary btn-small" type="button" data-plugin-configure="' + esc(descriptor.id) + '">Configure in Plugins</button></div>';
+        '<p class="hint">Configure this provider in Settings → Plugins.</p>' +
+        '<div class="inline-actions"><button class="btn btn-secondary btn-small" type="button" data-plugin-configure="' + esc(descriptor.id) + '">Configure in Settings</button></div>';
       panels.append(panel);
     }
   });
@@ -4251,7 +4930,7 @@ function pluginRow(descriptor) {
   if (!descriptor.healthy) badges.push('Error');
   else if (!descriptor.enabled) badges.push('Disabled');
   const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
-    descriptor.id !== 'opencode' && (!isService || descriptor.enabled);
+    descriptor.id !== 'opencode';
   return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
     '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
@@ -4259,13 +4938,15 @@ function pluginRow(descriptor) {
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
       '</div>' +
       '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
+      // Only show status lines when plugin is enabled
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
        isService && descriptor.enabled ? serviceStatusLine(descriptor.status) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
       (isModelSource ? '<button class="btn btn-small btn-secondary" type="button" data-model-browse="' + esc(descriptor.id) + '"' + (descriptor.enabled ? '' : ' disabled') + '>Browse</button>' : '') +
-      (configurable ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
+      // Only show configure button when plugin is enabled and configurable
+      (configurable && descriptor.enabled ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
       (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
     '</div>' +
   '</div>';
@@ -4367,33 +5048,11 @@ function openPluginConfig(pluginId) {
   const descriptor = pluginById(pluginId);
   if (!descriptor) return;
   const config = descriptor.config || {};
-  const fields = (descriptor.config_schema || []).map((field) => {
-    const key = field.key;
-    const value = config[key] == null ? '' : config[key];
-    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
-    if (field.type === 'switch') {
-      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
-      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
-        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
-    }
-    if (field.type === 'textarea') {
-      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
-    }
-    if (field.type === 'select') {
-      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
-        (field.options || []).map((option) =>
-          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
-        ).join('') +
-        '</select></label>';
-    }
-    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
-    const placeholder = field.type === 'secret'
-      ? (config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
-      : '';
-
-    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
-  }).join('');
-  openModal({
+  
+  // Use renderFields to generate the fields HTML
+  const fields = renderFields(descriptor.config_schema || [], config);
+  
+  openFormModal({
     title: 'Configure ' + descriptor.name,
     subtitle: 'Plugin v' + (descriptor.version || '?'),
     body: '<div class="plugin-config-form">' + fields + '</div>',
@@ -4466,6 +5125,13 @@ async function togglePlugin(pluginId, enabled) {
     renderProviderCards();
     renderEngineCard();
     updateDocumentTitle();
+    // Close any open plugin config modal if disabling a plugin
+    if (!enabled) {
+      const modal = $('#pluginConfigModal');
+      if (modal && modal.classList.contains('is-active')) {
+        closeModal(true);
+      }
+    }
     toast((enabled ? 'Enabled ' : 'Disabled ') + pluginId + '.', 'success');
   } catch (error) {
     toast(error.message, 'error');
@@ -4534,13 +5200,50 @@ function previewCliCommand() {
 }
 
 /* -- modals -------------------------------------------------------------- */
+function renderFields(fields, data = {}) {
+  return fields.map((field) => {
+    const key = field.key;
+    const value = data[key] == null ? '' : data[key];
+    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
+
+    if (field.type === 'switch') {
+      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
+      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
+        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
+    }
+
+    if (field.type === 'textarea') {
+      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
+    }
+
+    if (field.type === 'select') {
+      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
+        (field.options || []).map((option) =>
+          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
+        ).join('') +
+        '</select></label>';
+    }
+
+    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
+    const placeholder = field.type === 'secret'
+      ? (data[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
+      : '';
+
+    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
+  }).join('');
+}
+
+function openFormModal(options) {
+  openModal(options);
+}
+
 function openModal(options) {
   closeModal(true);
   const root = $('#modalRoot');
   const returnFocus = document.activeElement;
   root.innerHTML =
-    '<div class="modal-backdrop">' +
-      '<div class="modal ' + (options.wide ? 'modal-wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modalTitle"' + (options.subtitle ? ' aria-describedby="modalSub"' : '') + ' tabindex="-1">' +
+    '<div class="modal-backdrop is-active">' +
+      '<div class="modal is-active ' + (options.wide ? 'modal-wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modalTitle"' + (options.subtitle ? ' aria-describedby="modalSub"' : '') + ' tabindex="-1">' +
         '<div class="modal-head">' +
           '<div><h2 id="modalTitle"></h2>' + (options.subtitle ? '<p class="modal-sub" id="modalSub"></p>' : '') + '</div>' +
           '<button class="modal-close" type="button" data-close aria-label="Close dialog">' + icon('x') + '</button>' +
@@ -4566,6 +5269,17 @@ function openModal(options) {
     modal,
     keyHandler: null,
   };
+
+  // Handle focus trapping for the modal
+  const focusables = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', modal);
+  if (!focusables.length) {
+    // If no focusable elements, focus the modal itself
+    modal.focus();
+  } else {
+    // Focus first focusable element
+    const first = focusables[0];
+    first.focus();
+  }
 
   $$('[data-close]', root).forEach((button) => button.addEventListener('click', () => requestCloseModal()));
   $('.modal-backdrop', root).addEventListener('mousedown', (event) => {
@@ -4641,7 +5355,7 @@ function closeModal(force = false) {
 }
 
 function confirmDialog(options) {
-  openModal({
+  openFormModal({
     title: options.title,
     body: '<p class="modal-text">' + esc(options.text || '') + '</p>',
     footer:
@@ -4667,7 +5381,7 @@ function confirmDialog(options) {
 
 function openNewHandoff() {
   let dirty = false;
-  openModal({
+  openFormModal({
     title: 'New handoff',
     subtitle: 'Saved into your handoff folder and appended to the queue.',
     body:
@@ -5244,30 +5958,126 @@ async function openPreview(filename) {
   }
 }
 
-function openEditHandoff(filename, content) {
+async function openEditHandoff(filename) {
+  const file = S.files.find((entry) => entry.filename === filename);
+  if (!file) return;
+  let content = '';
+  try {
+    const data = await api('/api/files/' + encodeURIComponent(filename) + '/content');
+    content = data.content || '';
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+
+  let steps = [];
+  if (S.settings.enable_step_models) {
+    try {
+      const data = await api('/api/files/' + encodeURIComponent(filename) + '/steps');
+      steps = data.tasks || [];
+    } catch (error) {
+      steps = [];
+    }
+  }
+
   let dirty = false;
-  openModal({
+  const defaultModel = defaultModelForEngine();
+  const modelOptions = modelOptionsHtml();
+  const savedStepModels = file.step_models || {};
+  const stepValue = (key) => {
+    const saved = savedStepModels[key];
+    return typeof saved === 'string' ? saved : (saved && saved.model) || '';
+  };
+  const stepsHtml = steps.length
+    ? '<div class="edit-window-steps"><h3>Sub-steps</h3>' +
+      steps.map((task) => {
+        const saved = savedStepModels[task.key];
+        const engine = saved && typeof saved === 'object' ? saved.engine || '' : '';
+        return '<label class="field"><span>' + esc(task.title) + '</span>' +
+          '<input name="step_model:' + esc(task.key) + '" type="text" list="editModelOptions" spellcheck="false"' +
+          ' value="' + esc(stepValue(task.key)) + '"' +
+          ' placeholder="Default · ' + esc(defaultModel) + '">' +
+          modelIgnoredBadge(engine) +
+        '</label>';
+      }).join('') +
+      '</div>'
+    : '';
+
+  openFormModal({
     title: 'Edit ' + filename,
-    subtitle: 'Saving overwrites the markdown file in your handoff folder.',
+    subtitle: 'Update the handoff and the way it runs.',
     wide: true,
-    body: '<label class="field"><span>Content</span><textarea id="editContent" rows="18" spellcheck="false"></textarea></label>',
+    body:
+      '<div class="edit-window">' +
+        '<label class="field"><span>Content</span><textarea id="editContent" rows="16" spellcheck="false"></textarea></label>' +
+        '<div class="edit-window-settings">' +
+          '<label class="field"><span>Run mode</span><select name="mode">' +
+            '<option value="single">Single run</option>' +
+            '<option value="steps">Steps</option>' +
+          '</select></label>' +
+          '<label class="field"><span>Model override</span>' +
+            '<input name="model" type="text" list="editModelOptions" spellcheck="false" placeholder="Default · ' + esc(defaultModel) + '">' +
+            '<datalist id="editModelOptions">' + modelOptions + '</datalist>' +
+          '</label>' +
+          '<label class="switch-row compact"><span>Include in queue</span>' +
+            '<span class="switch"><input name="enabled" type="checkbox"><span></span></span>' +
+          '</label>' +
+        '</div>' +
+        stepsHtml +
+      '</div>',
     focus: 'first',
     footer:
-      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
+      '<button class="btn btn-secondary" type="button" id="cancelEditBtn">Cancel</button>' +
       '<button class="btn btn-primary" id="saveHandoffBtn" type="button">Save changes</button>',
     beforeClose() {
       return !dirty || window.confirm('Discard unsaved edits?');
     },
     onMount(root) {
       const textarea = $('#editContent', root);
+      const modelInput = $('[name="model"]', root);
+      const modeSelect = $('[name="mode"]', root);
+      const enabledInput = $('[name="enabled"]', root);
+      const stepInputs = $$('[name^="step_model:"]', root);
       textarea.value = content;
-      textarea.addEventListener('input', () => { dirty = true; });
+      modelInput.value = file.model || '';
+      modeSelect.value = file.mode === 'steps' ? 'steps' : 'single';
+      enabledInput.checked = Boolean(file.enabled);
+      [textarea, modelInput, modeSelect, enabledInput, ...stepInputs].forEach((input) => {
+        input.addEventListener('input', () => { dirty = true; });
+        input.addEventListener('change', () => { dirty = true; });
+      });
+
+      $('#cancelEditBtn', root).addEventListener('click', () => requestCloseModal());
       const save = async () => {
         const button = $('#saveHandoffBtn', root);
         setPending(button, true, 'Saving…');
         try {
-          const data = await api('/api/files/' + encodeURIComponent(filename), { method: 'PUT', body: { content: textarea.value } });
-          S.files = data.files;
+          if (textarea.value !== content) {
+            await api('/api/files/' + encodeURIComponent(filename), {
+              method: 'PUT',
+              body: { content: textarea.value },
+            });
+          }
+          const stepModels = {};
+          stepInputs.forEach((input) => {
+            const key = input.name.slice('step_model:'.length);
+            const value = input.value.trim();
+            if (value) stepModels[key] = { model: value };
+            else if (savedStepModels[key]) stepModels[key] = { model: '' };
+          });
+          const payload = {
+            filename,
+            model: modelInput.value.trim(),
+            mode: modeSelect.value,
+            enabled: enabledInput.checked,
+          };
+          if (Object.keys(stepModels).length) payload.step_models = stepModels;
+          const data = await api('/api/queue/files/' + encodeURIComponent(filename), {
+            method: 'PATCH',
+            body: payload,
+          });
+          S.files = data.files || S.files;
+          dirty = false;
           closeModal(true);
           renderQueue();
           toast('Handoff saved.', 'success');
@@ -5534,6 +6344,140 @@ function bindStaticEvents() {
   }
   const profileReload = $('#modelProfileReload');
   if (profileReload) profileReload.addEventListener('click', () => loadModelProfiles());
+  
+  // Save current settings as a new model profile
+  const profileSave = $('#modelProfileSave');
+  if (profileSave) {
+    profileSave.addEventListener('click', async () => {
+      const form = $('#settingsForm');
+      if (!form) return;
+      
+      // Collect current settings from the form
+      const formData = new FormData(form);
+      const settings = {};
+      for (const [key, value] of formData.entries()) {
+        if (key.startsWith('plugin.')) {
+          // Handle plugin settings
+          settings[key] = value;
+        } else if (key === 'engine') {
+          // For engine setting, we need to check if it's a custom engine or not
+          settings.engine = value;
+        } else {
+          // Standard settings
+          settings[key] = value;
+        }
+      }
+      
+      // Prompt for profile name
+      const profileName = prompt('Enter a name for this model profile:');
+      if (!profileName) return;
+      
+      try {
+        setPending(profileSave, true, 'Saving...');
+        const response = await api('/api/model-profiles', {
+          method: 'POST',
+          body: {
+            name: profileName,
+            profile: { engine: settings.engine || '', settings }
+          }
+        });
+        
+        // Reload profiles to include the new one
+        await loadModelProfiles();
+        
+        toast('Profile saved successfully.', 'success');
+      } catch (error) {
+        toast('Failed to save profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileSave, false);
+      }
+    });
+  }
+  
+  // Update the selected model profile
+  const profileUpdate = $('#modelProfileUpdate');
+  if (profileUpdate) {
+    profileUpdate.addEventListener('click', async () => {
+      const select = $('#modelProfileSelect');
+      if (!select || !select.value) {
+        toast('Please select a profile to update.', 'info');
+        return;
+      }
+      
+      const profileName = select.value;
+      const form = $('#settingsForm');
+      if (!form) return;
+      
+      // Collect current settings from the form
+      const formData = new FormData(form);
+      const settings = {};
+      for (const [key, value] of formData.entries()) {
+        if (key.startsWith('plugin.')) {
+          // Handle plugin settings
+          settings[key] = value;
+        } else if (key === 'engine') {
+          // For engine setting, we need to check if it's a custom engine or not
+          settings.engine = value;
+        } else {
+          // Standard settings
+          settings[key] = value;
+        }
+      }
+      
+      try {
+        setPending(profileUpdate, true, 'Updating...');
+        const response = await api('/api/model-profiles', {
+          method: 'POST',
+          body: {
+            name: profileName,
+            profile: { engine: settings.engine || '', settings }
+          }
+        });
+        
+        // Reload profiles to reflect changes
+        await loadModelProfiles();
+        
+        toast('Profile updated successfully.', 'success');
+      } catch (error) {
+        toast('Failed to update profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileUpdate, false);
+      }
+    });
+  }
+  
+  // Delete the selected model profile
+  const profileDelete = $('#modelProfileDelete');
+  if (profileDelete) {
+    profileDelete.addEventListener('click', async () => {
+      const select = $('#modelProfileSelect');
+      if (!select || !select.value) {
+        toast('Please select a profile to delete.', 'info');
+        return;
+      }
+      
+      const profileName = select.value;
+      if (!confirm(`Are you sure you want to delete the profile "${profileName}"?`)) {
+        return;
+      }
+      
+      try {
+        setPending(profileDelete, true, 'Deleting...');
+        await api('/api/model-profiles/' + encodeURIComponent(profileName), {
+          method: 'DELETE'
+        });
+        
+        // Reload profiles to remove the deleted one
+        await loadModelProfiles();
+        
+        toast('Profile deleted successfully.', 'success');
+      } catch (error) {
+        toast('Failed to delete profile: ' + error.message, 'error');
+      } finally {
+        setPending(profileDelete, false);
+      }
+    });
+  }
   $('#discardBtn').addEventListener('click', discardSettings);
   $('#enginePicker').addEventListener('click', (event) => {
     const button = event.target.closest('.engine-option[data-engine]');
@@ -5559,6 +6503,12 @@ function bindStaticEvents() {
     applyBackupsCollapsed(collapsed);
     prefSet('hr-backups-open', collapsed ? '0' : '1');
   });
+  $('#pluginsCollapseBtn').addEventListener('click', () => {
+    const body = $('#pluginsBody');
+    const collapsed = body ? !body.hidden : false;
+    applyPluginsCollapsed(collapsed);
+    prefSet('hr-plugins-open', collapsed ? '0' : '1');
+  });
   $$('[data-settings-jump]').forEach((button) => {
     button.addEventListener('click', () => {
       const target = document.getElementById(button.dataset.settingsJump);
@@ -5571,16 +6521,15 @@ function bindStaticEvents() {
   });
   $('.engine-panels').addEventListener('click', (event) => {
     const button = event.target.closest('[data-plugin-configure]');
-    if (button) {
-      // If the unsaved-settings guard cancels the tab switch, do not open the
-      // config modal: it would replace the guard dialog and silently defeat
-      // it. The user can click Configure again after saving or discarding.
-      const willSwitch = !(S.settingsDirty && S.tab === 'settings');
-      setTab('plugins');
-      if (willSwitch) {
-        setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
-      }
-    }
+    if (!button) return;
+    const openConfig = () => {
+      if (S.tab !== 'settings') setTab('settings');
+      setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+    };
+    // Saving plugin settings repopulates the whole settings form, so a dirty
+    // form must be resolved first instead of being silently overwritten.
+    if (S.settingsDirty) openDirtySettingsDialog('settings', openConfig);
+    else openConfig();
   });
   $('#cliPresets').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-preset]');
@@ -5917,6 +6866,7 @@ function onQueueClick(event) {
   }
   closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'edit') openEditHandoff(file.filename);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);
   else if (action === 'run' && !running) startRun([file.filename]);
@@ -6116,10 +7066,24 @@ async function refreshState() {
   }
 }
 
+// Load settings schema at startup
+async function loadSettingsSchema() {
+  try {
+    const response = await api('/api/settings/schema');
+    S.settingsSchema = response.schema;
+    console.log('Settings schema loaded:', S.settingsSchema);
+  } catch (error) {
+    console.error('Failed to load settings schema:', error);
+    // Fall back to a default empty schema if needed
+    S.settingsSchema = [];
+  }
+}
+
 async function init() {
   bindStaticEvents();
   applyEngineCollapsed(prefGet('hr-engine-open', '1') !== '1');
   applyBackupsCollapsed(prefGet('hr-backups-open', '0') !== '1');
+  applyPluginsCollapsed(prefGet('hr-plugins-open', '1') !== '1');
   applyIcons();
   applyTheme(document.documentElement.dataset.themeMode || 'system', false);
   const autoScroll = prefGet('hr-auto-scroll', '1') === '1';
@@ -6135,9 +7099,16 @@ async function init() {
   showTerminalEmpty();
   const hash = location.hash.replace('#', '');
   const [requestedTab, requestedDetail] = hash.split('/');
-  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'plugins', 'performance'].includes(requestedTab) ? requestedTab : 'queue';
+  const initialTab = ['queue', 'runner', 'history', 'models', 'settings', 'performance'].includes(requestedTab) ? requestedTab : 'queue';
+  if (initialTab === 'plugins') {
+    applyTab('settings', false);
+  }
   applyTab(initialTab, false);
+  
+  // Load settings schema first
+  await loadSettingsSchema();
   await refreshState();
+  checkPluginStatus(); // Initialize the command review panel visibility
   connectEvents();
   if (!S.historyLoaded) loadHistory();
   if (initialTab === 'history' && requestedDetail) {
@@ -6156,6 +7127,21 @@ async function init() {
       loadPerformance();
     }
   }, 60000);
+  
+  // Periodically check plugin status to update panel visibility
+  setInterval(checkPluginStatus, 5000);
+}
+
+function checkPluginStatus() {
+  const panelSection = $('#command-review-panel-section');
+  if (!panelSection) return;
+  
+  // Check if command review plugin is enabled and healthy
+  const isPluginHealthy = (S.plugins || []).some(plugin => 
+    plugin.id === 'command-review' && plugin.enabled === true && plugin.healthy === true
+  );
+  
+  panelSection.style.display = isPluginHealthy ? 'block' : 'none';
 }
 
 document.addEventListener('DOMContentLoaded', init);

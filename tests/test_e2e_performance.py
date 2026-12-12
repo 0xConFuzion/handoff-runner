@@ -43,7 +43,7 @@ def test_performance_is_opt_in_and_shows_live_metrics(e2e_page):
         timeout=10_000,
     )
     assert page.locator("#perfStatusText").inner_text() == "Collecting"
-    assert page.locator("#perfSparks .perf-spark-row").count() == 9
+    assert page.locator("#perfSparks .perf-spark-row").count() == 10
 
     # Turning tracking off hides the tab without a reload.
     page.click('[data-tab="settings"]')

@@ -218,7 +218,7 @@ def test_models_tab_without_sources_still_works(e2e_page):
 def test_model_source_token_config(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
 
     page.wait_for_selector('#pluginModelSources [data-plugin-config="huggingface"]')
     page.click('#pluginModelSources [data-plugin-config="huggingface"]')

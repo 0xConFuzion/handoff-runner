@@ -127,7 +127,7 @@ def test_queue_task_model_roundtrip(e2e_page):
     assert model_input.input_value() == "test-model"
 
 
-def test_queue_step_model_roundtrip(e2e_page):
+def test_queue_step_model_read_only(e2e_page):
     page, app = e2e_page.page, e2e_page.app
     # Model-capable engine so the step fields are available.
     app.store.set_settings({"engine": "local", "model_path": ""})
@@ -158,57 +158,30 @@ def test_queue_step_model_roundtrip(e2e_page):
     )
     assert app.store.get_settings()["enable_step_models"] == "1"
 
-    # Each previewed task gets its own model field.
+    # The steps panel is read-only: no editable step-model inputs.
     page.click("#tabQueue")
     expand_row()
-    fields = page.locator(".queue-step-model")
-    page.wait_for_function(
-        "(count) => document.querySelectorAll('.queue-step-model').length === count",
-        arg=len(TASK_TITLES),
-    )
-    assert fields.count() == len(TASK_TITLES)
+    assert page.locator(".queue-step-model").count() == 0
 
-    # Type a model into the second task and let the change event save it.
-    step_key = fields.nth(1).get_attribute("data-step-key")
+    # Step models are edited from the Edit window instead.
+    row = page.locator(f'.queue-item[data-filename="{HANDOFF_FILENAME}"]')
+    row.locator('[data-act="edit"]').click()
+    page.wait_for_selector(".modal.is-active")
+    fields = page.locator('[name^="step_model:"]')
+    assert fields.count() == len(TASK_TITLES)
+    step_key = fields.nth(1).get_attribute("name").split("step_model:", 1)[1]
     fields.nth(1).fill("child-model")
-    with page.expect_response(
-        lambda response: response.url.endswith("/api/queue/step-model")
-        and response.request.method == "POST"
-    ) as response_info:
-        fields.nth(1).press("Tab")
-    assert response_info.value.ok
-    page.wait_for_function(
-        "(value) => {"
-        " const inputs = document.querySelectorAll('.queue-step-model');"
-        " return inputs.length === 3 && inputs[1].value === value;"
-        "}",
-        arg="child-model",
-    )
+    page.click("#saveHandoffBtn")
+    page.wait_for_selector(".modal.is-active", state="detached")
     assert app.store.get_queue_entry(HANDOFF_FILENAME)["step_models"][step_key]["model"] == "child-model"
 
-    # It round-trips through SQLite: reload and expand again.
+    # It round-trips through SQLite and shows in the read-only panel.
     page.goto(e2e_page.base)
     expand_row()
-    values = page.locator(".queue-step-model").evaluate_all(
-        "(inputs) => inputs.map((input) => input.value)"
+    values = page.locator(".queue-step-model-read-only").evaluate_all(
+        "(nodes) => nodes.map((node) => node.textContent)"
     )
     assert values == ["", "child-model", ""]
-
-    # Clearing the override persists as empty.
-    field = page.locator(".queue-step-model").nth(1)
-    field.fill("")
-    with page.expect_response(
-        lambda response: response.url.endswith("/api/queue/step-model")
-        and response.request.method == "POST"
-    ) as response_info:
-        field.press("Tab")
-    assert response_info.value.ok
-    entry = app.store.get_queue_entry(HANDOFF_FILENAME)
-    assert step_key not in entry["step_models"]
-
-    page.goto(e2e_page.base)
-    expand_row()
-    assert page.locator(".queue-step-model").nth(1).input_value() == ""
 
     # Turning the setting off removes every step model field.
     page.click("#tabSettings")
@@ -223,4 +196,4 @@ def test_queue_step_model_roundtrip(e2e_page):
 
     page.goto(e2e_page.base)
     expand_row()
-    assert page.locator(".queue-step-model").count() == 0
+    assert page.locator(".queue-step-model-read-only").count() == 0
